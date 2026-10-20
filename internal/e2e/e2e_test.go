@@ -1,0 +1,912 @@
+// Package e2e exercises a real outpost binary bridging a real upstream MCP
+// server over stdio, driving it with the Go SDK client over Streamable HTTP.
+package e2e
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ADPer0705/outpost/internal/credential"
+	"github.com/ADPer0705/outpost/internal/health"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// TestListChangedPropagation verifies that a tool added by an upstream after
+// startup is propagated through Outpost to a subscribed agent.
+func TestListChangedPropagation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping e2e test in short mode")
+	}
+	dir := t.TempDir()
+	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
+	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
+
+	port := freePort(t)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf(`listen:
+  http: "127.0.0.1:%d"
+  path: "/mcp"
+agents:
+  - name: tester
+    token_hash: %q
+servers:
+  echo:
+    enabled: true
+    transport: stdio
+    command: %q
+    env:
+      ECHO_DYNAMIC: "1"
+logging:
+  level: error
+`, port, agentHash(t, agentToken), echoBin)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	cmd.Stdout = &logs
+	cmd.Stderr = &logs
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting outpost: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		if t.Failed() {
+			t.Logf("outpost logs:\n%s", logs.String())
+		}
+	})
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitReady(t, base, &logs)
+
+	changed := make(chan struct{}, 16)
+	client := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "test"}, &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		},
+	})
+	transport := &mcp.StreamableClientTransport{
+		Endpoint:             base + "/mcp",
+		HTTPClient:           &http.Client{Transport: &bearerTransport{base: http.DefaultTransport, token: agentToken}},
+		DisableStandaloneSSE: true,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sess, err := client.Connect(ctx, transport, nil)
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	defer sess.Close()
+
+	// Wait for the upstream's late tool to be advertised to this client.
+	select {
+	case <-changed:
+	case <-time.After(12 * time.Second):
+		t.Fatalf("no tools/list_changed received; logs:\n%s", logs.String())
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		names := map[string]bool{}
+		for tool, err := range sess.Tools(ctx, nil) {
+			if err != nil {
+				t.Fatalf("listing tools: %v", err)
+			}
+			names[tool.Name] = true
+		}
+		if names["echo__late"] {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("echo__late never appeared after notification; logs:\n%s", logs.String())
+}
+
+// agentToken is a valid structured token for the "tester" agent.
+var agentToken = func() string {
+	token, err := credential.NewToken("tester")
+	if err != nil {
+		panic(err)
+	}
+	return token
+}()
+
+// agentHash returns the stored hash for the shared e2e token.
+func agentHash(t *testing.T, token string) string {
+	t.Helper()
+	hash, err := credential.HashToken(token)
+	if err != nil {
+		t.Fatalf("hashing e2e token: %v", err)
+	}
+	return hash
+}
+
+func TestEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping e2e test in short mode")
+	}
+	dir := t.TempDir()
+	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
+	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
+
+	port := freePort(t)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf(`listen:
+  http: "127.0.0.1:%d"
+  path: "/mcp"
+agents:
+  - name: tester
+    token_hash: %q
+servers:
+  echo:
+    enabled: true
+    transport: stdio
+    command: %q
+logging:
+  level: error
+  format: text
+metrics:
+  enabled: true
+`, port, agentHash(t, agentToken), echoBin)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	cmd.Stdout = &logs
+	cmd.Stderr = &logs
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting outpost: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		if t.Failed() {
+			t.Logf("outpost logs:\n%s", logs.String())
+		}
+	})
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitReady(t, base, &logs)
+
+	// Health reports enabled/ready counts and an aggregate status.
+	resp, err := http.Get(base + health.Path)
+	if err != nil {
+		t.Fatalf("GET health: %v", err)
+	}
+	var hr health.Response
+	if err := json.NewDecoder(resp.Body).Decode(&hr); err != nil {
+		resp.Body.Close()
+		t.Fatalf("decoding health: %v", err)
+	}
+	resp.Body.Close()
+	if hr.Status != health.StatusOK || hr.Enabled != 1 || hr.Ready != 1 || hr.Disabled != 0 {
+		t.Fatalf("health = %+v", hr)
+	}
+
+	// Unauthenticated and wrong-token requests must be rejected.
+	if code := rawPost(t, base+"/mcp", "", "{}"); code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated request status = %d, want 401", code)
+	}
+	wrongToken, err := credential.NewToken("tester")
+	if err != nil {
+		t.Fatalf("generating wrong token: %v", err)
+	}
+	if code := rawPost(t, base+"/mcp", wrongToken, "{}"); code != http.StatusUnauthorized {
+		t.Fatalf("wrong-token request status = %d, want 401", code)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "test"}, nil)
+	transport := &mcp.StreamableClientTransport{
+		Endpoint:             base + "/mcp",
+		HTTPClient:           &http.Client{Transport: &bearerTransport{base: http.DefaultTransport, token: agentToken}},
+		DisableStandaloneSSE: true,
+	}
+	sess, err := client.Connect(ctx, transport, nil)
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	defer sess.Close()
+
+	// Tool listing: the upstream tool plus the three builtins.
+	names := listToolNames(t, ctx, sess, &logs)
+	for _, want := range []string{"echo__echo", "outpost_list_servers", "outpost_server_info", "outpost_refresh"} {
+		if !names[want] {
+			t.Fatalf("tool %q not listed; got %v", want, keys(names))
+		}
+	}
+
+	// Tool call forwarding.
+	res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "echo__echo",
+		Arguments: map[string]any{"message": "hello outpost"},
+	})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("CallTool returned error: %+v", res.Content)
+	}
+	if got := structured(t, res); got["echo"] != "hello outpost" {
+		t.Fatalf("structuredContent = %v", got)
+	}
+
+	// Prompt forwarding.
+	pres, err := sess.GetPrompt(ctx, &mcp.GetPromptParams{
+		Name:      "echo__greeting",
+		Arguments: map[string]string{"name": "Ada"},
+	})
+	if err != nil {
+		t.Fatalf("GetPrompt: %v", err)
+	}
+	if len(pres.Messages) == 0 {
+		t.Fatal("prompt returned no messages")
+	}
+	if txt := textOf(pres.Messages[0].Content); !strings.Contains(txt, "Ada") {
+		t.Fatalf("prompt text = %q", txt)
+	}
+
+	// Completion forwarding.
+	cres, err := sess.Complete(ctx, &mcp.CompleteParams{
+		Ref:      &mcp.CompleteReference{Type: "ref/prompt", Name: "echo__greeting"},
+		Argument: mcp.CompleteParamsArgument{Name: "name", Value: "A"},
+	})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if len(cres.Completion.Values) == 0 || cres.Completion.Values[0] != "Ada" {
+		t.Fatalf("completion values = %v", cres.Completion.Values)
+	}
+
+	// Resource forwarding.
+	rres, err := sess.ReadResource(ctx, &mcp.ReadResourceParams{URI: "outpost://echo/echo://about"})
+	if err != nil {
+		t.Fatalf("ReadResource: %v", err)
+	}
+	if len(rres.Contents) == 0 || !strings.Contains(rres.Contents[0].Text, "echo server") {
+		t.Fatalf("resource contents = %+v", rres.Contents)
+	}
+
+	// Builtin discovery tool.
+	bres, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "outpost_list_servers"})
+	if err != nil {
+		t.Fatalf("outpost_list_servers: %v", err)
+	}
+	if got := structured(t, bres); got["servers"] == nil {
+		t.Fatalf("outpost_list_servers structuredContent = %v", got)
+	}
+
+	refreshRes, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "outpost_refresh",
+		Arguments: map[string]any{"server": "echo"},
+	})
+	if err != nil || refreshRes.IsError {
+		t.Fatalf("outpost_refresh: result=%+v err=%v", refreshRes, err)
+	}
+	badRefresh, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "outpost_refresh",
+		Arguments: map[string]any{"server": "missing"},
+	})
+	if err != nil {
+		t.Fatalf("outpost_refresh missing: %v", err)
+	}
+	if !badRefresh.IsError {
+		t.Fatal("outpost_refresh accepted an unknown server")
+	}
+
+	// The audit trail must contain both forwarded and builtin calls.
+	audit := filepath.Join(dir, "audit.jsonl")
+	waitForAudit(t, audit, `"tool":"echo"`)
+	waitForAudit(t, audit, `"tool":"outpost_list_servers"`)
+}
+
+// TestHTTPUpstreamTemplatesAndInputRequired exercises a Streamable HTTP
+// upstream, resource-template routing/completion, result URI rewriting, and
+// transparent input-required forwarding.
+func TestHTTPUpstreamTemplatesAndInputRequired(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping e2e test in short mode")
+	}
+	dir := t.TempDir()
+	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
+
+	upstream := mcp.NewServer(&mcp.Implementation{Name: "remote", Version: "1.0.0"}, &mcp.ServerOptions{
+		CompletionHandler: func(_ context.Context, req *mcp.CompleteRequest) (*mcp.CompleteResult, error) {
+			if req.Params != nil && req.Params.Ref != nil && req.Params.Ref.Type == "ref/resource" &&
+				req.Params.Ref.URI == "demo://items/{id}" && req.Params.Argument.Name == "id" {
+				return &mcp.CompleteResult{Completion: mcp.CompletionResultDetails{Values: []string{"42"}}}, nil
+			}
+			return &mcp.CompleteResult{}, nil
+		},
+	})
+	upstream.AddTool(&mcp.Tool{
+		Name:        "link",
+		Description: "Return links to resources.",
+		InputSchema: map[string]any{"type": "object"},
+	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{
+			&mcp.ResourceLink{URI: "demo://about", Name: "about"},
+			&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: "demo://about", MIMEType: "text/plain", Text: "embedded"}},
+		}}, nil
+	})
+	upstream.AddTool(&mcp.Tool{
+		Name:        "needs_input",
+		Description: "Ask the agent for input.",
+		InputSchema: map[string]any{"type": "object"},
+	}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if req.Params != nil && (req.Params.RequestState != "" || len(req.Params.InputResponses) > 0) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "retried"}}}, nil
+		}
+		return &mcp.CallToolResult{
+			InputRequests: mcp.InputRequestMap{
+				"question": &mcp.ElicitParams{Mode: "url", Message: "Open this", URL: "https://example.com", ElicitationID: "e1"},
+			},
+			RequestState: "upstream-state",
+		}, nil
+	})
+	upstream.AddResource(&mcp.Resource{URI: "demo://about", Name: "about", MIMEType: "text/plain"},
+		func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: "demo://about", MIMEType: "text/plain", Text: "remote about"}}}, nil
+		})
+	upstream.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: "demo://items/{id}", Name: "item", MIMEType: "text/plain"},
+		func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "text/plain", Text: "item " + req.Params.URI}}}, nil
+		})
+
+	upstreamHandler := mcp.NewStreamableHTTPHandler(
+		func(*http.Request) *mcp.Server { return upstream },
+		&mcp.StreamableHTTPOptions{Stateless: true},
+	)
+	upstreamHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer upstream-token" {
+			http.Error(w, "missing upstream token", http.StatusUnauthorized)
+			return
+		}
+		upstreamHandler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		upstreamHTTP.CloseClientConnections()
+		upstreamHTTP.Close()
+	})
+
+	port := freePort(t)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf(`listen:
+  http: "127.0.0.1:%d"
+  path: "/mcp"
+agents:
+  - name: tester
+    token_hash: %q
+servers:
+  remote:
+    enabled: true
+    transport: http
+    url: %q
+    headers:
+      Authorization: "Bearer upstream-token"
+logging:
+  level: error
+`, port, agentHash(t, agentToken), upstreamHTTP.URL)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outpostCmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	var logs bytes.Buffer
+	outpostCmd.Stdout = &logs
+	outpostCmd.Stderr = &logs
+	if err := outpostCmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = outpostCmd.Process.Kill()
+		_, _ = outpostCmd.Process.Wait()
+		if t.Failed() {
+			t.Logf("outpost logs:\n%s", logs.String())
+		}
+	})
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitReady(t, base, &logs)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "test"}, &mcp.ClientOptions{
+		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+	})
+	sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:             base + "/mcp",
+		HTTPClient:           &http.Client{Transport: &bearerTransport{base: http.DefaultTransport, token: agentToken}},
+		DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	defer sess.Close()
+
+	// Resource templates are exposed under outpost:// and completion maps the
+	// exposed template URI back to the upstream template.
+	var templateURI string
+	for tmpl, err := range sess.ResourceTemplates(ctx, nil) {
+		if err != nil {
+			t.Fatalf("listing templates: %v", err)
+		}
+		if strings.Contains(tmpl.URITemplate, "demo://items/{id}") {
+			templateURI = tmpl.URITemplate
+		}
+	}
+	if templateURI != "outpost://remote/demo://items/{id}" {
+		t.Fatalf("template URI = %q", templateURI)
+	}
+	cres, err := sess.Complete(ctx, &mcp.CompleteParams{
+		Ref:      &mcp.CompleteReference{Type: "ref/resource", URI: templateURI},
+		Argument: mcp.CompleteParamsArgument{Name: "id", Value: "4"},
+	})
+	if err != nil {
+		t.Fatalf("completion: %v", err)
+	}
+	if len(cres.Completion.Values) == 0 || cres.Completion.Values[0] != "42" {
+		t.Fatalf("completion values = %v", cres.Completion.Values)
+	}
+
+	// Concrete template URIs read through the upstream template handler.
+	rres, err := sess.ReadResource(ctx, &mcp.ReadResourceParams{URI: "outpost://remote/demo://items/42"})
+	if err != nil {
+		t.Fatalf("reading template resource: %v", err)
+	}
+	if len(rres.Contents) == 0 || rres.Contents[0].URI != "outpost://remote/demo://items/42" {
+		t.Fatalf("template read result = %+v", rres.Contents)
+	}
+
+	// Tool-returned resource links and embedded resources use the exposed URI.
+	linkRes, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "remote__link"})
+	if err != nil {
+		t.Fatalf("link tool: %v", err)
+	}
+	if len(linkRes.Content) != 2 {
+		t.Fatalf("link content = %+v", linkRes.Content)
+	}
+	if link, ok := linkRes.Content[0].(*mcp.ResourceLink); !ok || link.URI != "outpost://remote/demo://about" {
+		t.Fatalf("resource link = %#v", linkRes.Content[0])
+	}
+	if embedded, ok := linkRes.Content[1].(*mcp.EmbeddedResource); !ok || embedded.Resource.URI != "outpost://remote/demo://about" {
+		t.Fatalf("embedded resource = %#v", linkRes.Content[1])
+	}
+
+	// input_required must reach the agent instead of being consumed by Outpost.
+	inputRes, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "remote__needs_input"})
+	if err != nil {
+		t.Fatalf("input-required tool: %v", err)
+	}
+	if !inputRes.NeedsInput() {
+		t.Fatalf("result did not require input: %+v", inputRes)
+	}
+	if inputRes.RequestState != "upstream-state" || len(inputRes.InputRequests) == 0 {
+		t.Fatalf("input-required result = %+v", inputRes)
+	}
+
+	// A retry must carry InputResponses and RequestState to the upstream.
+	retry, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:           "remote__needs_input",
+		RequestState:   inputRes.RequestState,
+		InputResponses: mcp.InputResponseMap{"question": &mcp.ElicitResult{Action: "accept"}},
+	})
+	if err != nil {
+		t.Fatalf("input-required retry: %v", err)
+	}
+	if got := textOf(retry.Content[0]); got != "retried" {
+		t.Fatalf("retry content = %q", got)
+	}
+}
+
+// TestStdioAgent confirms that Outpost's stdio agent interface works and that
+// stdout remains protocol-only.
+func TestStdioAgent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping e2e test in short mode")
+	}
+	dir := t.TempDir()
+	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
+	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf(`listen:
+  stdio: true
+servers:
+  echo:
+    enabled: true
+    transport: stdio
+    command: %q
+logging:
+  level: debug
+`, echoBin)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "stdio-e2e", Version: "test"}, nil)
+	var logs bytes.Buffer
+	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath, "--stdio")
+	cmd.Stderr = &logs
+	sess, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatalf("connecting over stdio: %v", err)
+	}
+	defer sess.Close()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		names := map[string]bool{}
+		for tool, err := range sess.Tools(ctx, nil) {
+			if err != nil {
+				t.Fatalf("listing stdio tools: %v", err)
+			}
+			names[tool.Name] = true
+		}
+		if names["echo__echo"] {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("echo tool never appeared; got %v; logs:\n%s", names, logs.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "echo__echo",
+		Arguments: map[string]any{"message": "stdio works"},
+	})
+	if err != nil {
+		t.Fatalf("stdio CallTool: %v", err)
+	}
+	if got := structured(t, res)["echo"]; got != "stdio works" {
+		t.Fatalf("stdio echo = %v", got)
+	}
+}
+
+// TestLegacyProtocolNegotiation verifies that the agent-facing server is not
+// pinned to the newest protocol revision. It performs a real 2024-11-05
+// initialize handshake and then lists and calls tools over Streamable HTTP.
+func TestLegacyProtocolNegotiation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping e2e test in short mode")
+	}
+	dir := t.TempDir()
+	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
+	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
+
+	port := freePort(t)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf(`listen:
+  http: "127.0.0.1:%d"
+  path: "/mcp"
+agents:
+  - name: tester
+    token_hash: %q
+servers:
+  echo:
+    enabled: true
+    transport: stdio
+    command: %q
+logging:
+  level: error
+`, port, agentHash(t, agentToken), echoBin)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	cmd.Stdout = &logs
+	cmd.Stderr = &logs
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting outpost: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		if t.Failed() {
+			t.Logf("outpost logs:\n%s", logs.String())
+		}
+	})
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitReady(t, base, &logs)
+	endpoint := base + "/mcp"
+	const legacyVersion = "2024-11-05"
+
+	initResp := postRPC(t, endpoint, agentToken, "", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion": legacyVersion,
+			"capabilities":    map[string]any{},
+			"clientInfo":      map[string]any{"name": "legacy-e2e", "version": "1"},
+		},
+	})
+	result, _ := initResp["result"].(map[string]any)
+	if got := result["protocolVersion"]; got != legacyVersion {
+		t.Fatalf("negotiated protocolVersion = %v, want %s", got, legacyVersion)
+	}
+
+	postNotification(t, endpoint, agentToken, legacyVersion, "notifications/initialized")
+
+	listResp := postRPC(t, endpoint, agentToken, legacyVersion, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/list",
+		"params":  map[string]any{},
+	})
+	listResult, _ := listResp["result"].(map[string]any)
+	tools, _ := listResult["tools"].([]any)
+	found := false
+	for _, raw := range tools {
+		tool, _ := raw.(map[string]any)
+		if tool["name"] == "echo__echo" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("echo__echo not listed under %s: %+v", legacyVersion, tools)
+	}
+
+	callResp := postRPC(t, endpoint, agentToken, legacyVersion, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "echo__echo",
+			"arguments": map[string]any{"message": "legacy"},
+		},
+	})
+	callResult, _ := callResp["result"].(map[string]any)
+	if callResult["isError"] == true {
+		t.Fatalf("legacy tool call failed: %+v", callResult)
+	}
+	structured, _ := callResult["structuredContent"].(map[string]any)
+	if structured["echo"] != "legacy" {
+		t.Fatalf("structuredContent = %+v, want echo=legacy", structured)
+	}
+}
+
+// --- helpers -----------------------------------------------------------
+
+var e2eHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
+func postRPC(t *testing.T, endpoint, token, version string, msg map[string]any) map[string]any {
+	t.Helper()
+	body, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+token)
+	if version != "" {
+		req.Header.Set("Mcp-Protocol-Version", version)
+	}
+	resp, err := e2eHTTPClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST %s: %s: %s", endpoint, resp.Status, data)
+	}
+	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
+		var payload []byte
+		scanner := bufio.NewScanner(bytes.NewReader(data))
+		for scanner.Scan() {
+			line := scanner.Text()
+			if rest, ok := strings.CutPrefix(line, "data: "); ok {
+				payload = []byte(rest)
+			}
+		}
+		if payload == nil {
+			t.Fatalf("no data event in SSE response: %s", data)
+		}
+		data = payload
+	}
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("decoding response %q: %v", data, err)
+	}
+	return out
+}
+
+func postNotification(t *testing.T, endpoint, token, version, method string) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  method,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Mcp-Protocol-Version", version)
+	resp, err := e2eHTTPClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(resp.Body)
+		t.Fatalf("notification %s: %s: %s", method, resp.Status, data)
+	}
+}
+
+func buildBinary(t *testing.T, dir, name, pkg string) string {
+	t.Helper()
+	out := filepath.Join(dir, name)
+	cmd := exec.Command("go", "build", "-o", out, pkg)
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("building %s: %v", pkg, err)
+	}
+	return out
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func waitReady(t *testing.T, base string, logs *bytes.Buffer) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, err := http.Get(base + health.Path)
+		if err == nil {
+			var health struct {
+				Ready int `json:"ready"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&health)
+			resp.Body.Close()
+			if health.Ready >= 1 {
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("outpost never became ready; logs:\n%s", logs.String())
+}
+
+func listToolNames(t *testing.T, ctx context.Context, sess *mcp.ClientSession, logs *bytes.Buffer) map[string]bool {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		names := map[string]bool{}
+		for tool, err := range sess.Tools(ctx, nil) {
+			if err != nil {
+				t.Fatalf("listing tools: %v\nlogs:\n%s", err, logs.String())
+			}
+			names[tool.Name] = true
+		}
+		if names["echo__echo"] {
+			return names
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("echo__echo never appeared; logs:\n%s", logs.String())
+	return nil
+}
+
+func waitForAudit(t *testing.T, path, substr string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(path)
+		if err == nil && strings.Contains(string(data), substr) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("audit trail did not contain %q", substr)
+}
+
+func rawPost(t *testing.T, url, token, body string) int {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode
+}
+
+func structured(t *testing.T, res *mcp.CallToolResult) map[string]any {
+	t.Helper()
+	switch v := res.StructuredContent.(type) {
+	case map[string]any:
+		return v
+	case nil:
+		// Fall back to parsing the text content.
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				var m map[string]any
+				if json.Unmarshal([]byte(tc.Text), &m) == nil {
+					return m
+				}
+			}
+		}
+	}
+	t.Fatalf("no structured content: %+v", res)
+	return nil
+}
+
+func textOf(c mcp.Content) string {
+	if tc, ok := c.(*mcp.TextContent); ok {
+		return tc.Text
+	}
+	return ""
+}
+
+func keys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+type bearerTransport struct {
+	base  http.RoundTripper
+	token string
+}
+
+func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header.Set("Authorization", "Bearer "+t.token)
+	return t.base.RoundTrip(clone)
+}

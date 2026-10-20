@@ -1,0 +1,132 @@
+package telemetry
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// AuditEvent is one record in the append-only JSONL audit trail. The schema is
+// intentionally flat and stable: later security work (taint tracking, policy
+// decisions, injection verdicts) extends it with additional optional fields
+// rather than reshaping it.
+type AuditEvent struct {
+	Time            time.Time `json:"ts"`
+	Agent           string    `json:"agent,omitempty"`
+	Client          string    `json:"client,omitempty"`
+	Server          string    `json:"server,omitempty"`
+	Method          string    `json:"method"`
+	Tool            string    `json:"tool,omitempty"`
+	Direction       string    `json:"direction"`
+	DurationMS      int64     `json:"duration_ms,omitempty"`
+	OK              bool      `json:"ok"`
+	Error           string    `json:"error,omitempty"`
+	ProtocolVersion string    `json:"protocol_version,omitempty"`
+	SessionID       string    `json:"session_id,omitempty"`
+}
+
+// Audit directions.
+const (
+	DirectionClientToProxy   = "client->proxy"
+	DirectionProxyToUpstream = "proxy->upstream"
+	DirectionUpstreamToProxy = "upstream->proxy"
+	DirectionProxyToClient   = "proxy->client"
+)
+
+// Audit is a concurrency-safe append-only JSONL writer.
+type Audit struct {
+	mu   sync.Mutex
+	path string
+	f    *os.File
+	enc  *json.Encoder
+}
+
+// OpenAudit opens (creating if needed) the audit trail at path.
+func OpenAudit(path string) (*Audit, error) {
+	if path == "" {
+		return nil, errors.New("audit path is empty")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("creating audit directory: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("opening audit trail: %w", err)
+	}
+	enc := json.NewEncoder(f)
+	enc.SetEscapeHTML(false)
+	return &Audit{path: path, f: f, enc: enc}, nil
+}
+
+// Path returns the audit file location.
+func (a *Audit) Path() string { return a.path }
+
+// Write appends one event. Callers may log the returned error, but auditing
+// must never take down the proxy.
+func (a *Audit) Write(ev AuditEvent) error {
+	if ev.Time.IsZero() {
+		ev.Time = time.Now().UTC()
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.f == nil {
+		return nil
+	}
+	return a.enc.Encode(ev)
+}
+
+// Close flushes and closes the trail.
+func (a *Audit) Close() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.f == nil {
+		return nil
+	}
+	err := a.f.Close()
+	a.f = nil
+	return err
+}
+
+// NullAudit returns an Audit whose writes are discarded. Useful in tests.
+func NullAudit() *Audit { return &Audit{} }
+
+// Tail streams existing lines from path to w and, when follow is true, blocks
+// until ctx is cancelled streaming newly appended lines.
+func Tail(ctx context.Context, path string, w io.Writer, follow bool) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	reader := bufio.NewReader(f)
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			if _, werr := io.WriteString(w, line); werr != nil {
+				return werr
+			}
+		}
+		if err == io.EOF {
+			if !follow {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+}

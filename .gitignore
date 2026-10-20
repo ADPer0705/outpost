@@ -1,0 +1,11 @@
+# Build output
+/bin/
+/outpost
+
+# Runtime artifacts
+*.log
+audit.jsonl
+
+# Editor/OS noise
+.DS_Store
+*.swp

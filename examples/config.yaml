@@ -1,0 +1,43 @@
+# Example Outpost configuration for a home lab.
+#
+# Copy to ~/.config/outpost/config.yaml (or pass --config) and edit. Upstream
+# secrets support ${VAR} expansion, e.g. Authorization: "Bearer ${REMOTE_TOKEN}".
+
+listen:
+  http: "127.0.0.1:8090"
+  path: "/mcp"
+  stdio: false
+
+namespace_separator: "__"
+
+# Add an agent with: outpost agent add NAME
+# Only the Argon2id hash is stored here; the raw token is printed once.
+agents: []
+
+servers:
+  # A local server spawned and supervised by Outpost over stdio.
+  filesystem:
+    enabled: true
+    transport: stdio
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
+    restart: on-failure
+    timeout: 60s
+
+  # A remote server reached over Streamable HTTP.
+  # remote:
+  #   enabled: true
+  #   transport: http
+  #   url: "https://mcp.example.com/mcp"
+  #   headers:
+  #     Authorization: "Bearer ${REMOTE_TOKEN}"
+  #   restart: on-failure
+
+logging:
+  level: info
+  format: json
+  audit_file: ""
+
+metrics:
+  enabled: true
+  path: "/metrics"

@@ -1,0 +1,370 @@
+// Package server wires the configuration into a running Outpost instance: the
+// upstream manager, the agent-facing gateway, the interceptor chain and the
+// observability sinks, served over Streamable HTTP or stdio.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ADPer0705/outpost/internal/agent"
+	"github.com/ADPer0705/outpost/internal/config"
+	"github.com/ADPer0705/outpost/internal/gateway"
+	"github.com/ADPer0705/outpost/internal/health"
+	"github.com/ADPer0705/outpost/internal/interceptor"
+	"github.com/ADPer0705/outpost/internal/telemetry"
+	"github.com/ADPer0705/outpost/internal/upstream"
+	"github.com/ADPer0705/outpost/internal/version"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// periodicRefresh is a safety net for upstreams that do not implement
+// list-changed notifications.
+const periodicRefresh = 5 * time.Minute
+
+// Server is a running Outpost instance.
+type Server struct {
+	cfg     *config.Config
+	cfgPath string
+
+	log     *slog.Logger
+	closers []func() error
+
+	metrics  *telemetry.Metrics
+	bus      *telemetry.Bus
+	audit    *telemetry.Audit
+	manager  *upstream.Manager
+	gateway  *gateway.Gateway
+	verifier *agent.Verifier
+
+	httpServer *http.Server
+}
+
+// New builds a server from configuration. The caller owns closing the returned
+// server via Run's lifecycle.
+func New(cfg *config.Config, cfgPath string) (*Server, error) {
+	cfg = cfg.Expanded()
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid expanded config: %w", err)
+	}
+	if err := validateHTTPPaths(cfg); err != nil {
+		return nil, err
+	}
+	verifier, err := agent.NewVerifier(cfg)
+	if err != nil {
+		return nil, err
+	}
+	logOut := os.Stderr
+	if !cfg.Listen.Stdio {
+		logOut = os.Stdout
+	}
+	log, logCloser, err := telemetry.NewLoggerTo(logOut, cfg.Logging.Level, cfg.Logging.Format, cfg.Logging.File)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{
+		cfg:      cfg,
+		cfgPath:  cfgPath,
+		log:      log,
+		metrics:  telemetry.NewMetrics(),
+		bus:      telemetry.NewBus(),
+		verifier: verifier,
+	}
+	if logCloser != nil {
+		s.closers = append(s.closers, logCloser.Close)
+	}
+
+	auditPath, err := cfg.AuditPath(cfgPath)
+	if err != nil {
+		s.closeAll()
+		return nil, err
+	}
+	audit, err := telemetry.OpenAudit(auditPath)
+	if err != nil {
+		s.closeAll()
+		return nil, err
+	}
+	s.audit = audit
+	s.closers = append(s.closers, audit.Close)
+
+	chain := interceptor.New(interceptor.NewAudit(audit, s.metrics, log))
+	s.manager = upstream.NewManager(cfg, log, s.metrics, s.bus)
+	s.gateway = gateway.New(cfg, s.manager, log, s.metrics, s.bus, chain)
+	s.manager.SetOnChange(s.gateway.Refresh)
+
+	if !s.cfg.Listen.Stdio && !s.verifier.Enabled() {
+		log.Warn("no agents configured: the HTTP interface is unauthenticated")
+	}
+	return s, nil
+}
+
+// validateHTTPPaths rejects duplicate HTTP routes, which would make
+// http.ServeMux panic while the server is starting.
+func validateHTTPPaths(cfg *config.Config) error {
+	if cfg.Listen.Stdio {
+		return nil
+	}
+	type namedPath struct {
+		name string
+		path string
+	}
+	paths := []namedPath{
+		{"mcp path", cfg.Listen.Path},
+		{"health path", health.Path},
+		{"events path", "/events"},
+	}
+	if cfg.Metrics.Enabled {
+		paths = append(paths, namedPath{"metrics path", cfg.Metrics.Path})
+	}
+	seen := make(map[string]string, len(paths))
+	for _, p := range paths {
+		if p.path == "" || !strings.HasPrefix(p.path, "/") {
+			return fmt.Errorf("%s %q must start with /", p.name, p.path)
+		}
+		if strings.ContainsAny(p.path, " \t\r\n{}?#") {
+			return fmt.Errorf("%s %q must be a static path without whitespace, wildcards, query, or fragment", p.name, p.path)
+		}
+		if previous, ok := seen[p.path]; ok {
+			return fmt.Errorf("%s %q conflicts with %s", p.name, p.path, previous)
+		}
+		seen[p.path] = p.name
+	}
+	return nil
+}
+
+// Log returns the server's logger.
+func (s *Server) Log() *slog.Logger { return s.log }
+
+// Run starts serving and blocks until ctx is cancelled or a fatal error occurs.
+func (s *Server) Run(ctx context.Context) error {
+	runCtx, cancel := context.WithCancel(ctx)
+
+	s.manager.Start(runCtx)
+	if !s.manager.WaitReady(runCtx, 5*time.Second) {
+		s.log.Warn("starting before all enabled upstreams are ready")
+	}
+	// Publish the current registry before the first agent can list it. The
+	// manager normally notifies us during startup; this is a final barrier.
+	s.gateway.Refresh()
+	go s.periodicRefreshLoop(runCtx)
+
+	if s.cfg.Listen.Stdio {
+		s.log.Info("serving MCP over stdio", "protocolVersions", mcp.SupportedProtocolVersions())
+		err := s.gateway.Server().Run(runCtx, &mcp.StdioTransport{})
+		cancel()
+		s.shutdown()
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return err
+	}
+
+	err := s.serveHTTP(runCtx)
+	cancel()
+	s.shutdown()
+	return err
+}
+
+func (s *Server) serveHTTP(ctx context.Context) error {
+	handler := mcp.NewStreamableHTTPHandler(
+		func(*http.Request) *mcp.Server { return s.gateway.Server() },
+		&mcp.StreamableHTTPOptions{
+			Stateless:                    true,
+			PropagateRequestCancellation: true,
+			Logger:                       s.log,
+		},
+	)
+
+	mux := http.NewServeMux()
+	mux.Handle(s.cfg.Listen.Path, s.verifier.Middleware()(handler))
+	mux.HandleFunc(health.Path, s.handleHealth)
+	mux.HandleFunc("/events", s.handleEvents)
+	if s.cfg.Metrics.Enabled {
+		mux.HandleFunc(s.cfg.Metrics.Path, s.handleMetrics)
+	}
+
+	ln, err := net.Listen("tcp", s.cfg.Listen.HTTP)
+	if err != nil {
+		return fmt.Errorf("listening on %s: %w", s.cfg.Listen.HTTP, err)
+	}
+
+	s.httpServer = &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+
+	s.log.Info("outpost listening",
+		"addr", ln.Addr().String(),
+		"path", s.cfg.Listen.Path,
+		"metrics", s.cfg.Metrics.Enabled,
+		"protocolVersions", mcp.SupportedProtocolVersions(),
+		"version", version.String(),
+	)
+
+	errCh := make(chan error, 1)
+	go func() {
+		if err := s.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-errCh:
+		return err
+	}
+}
+
+func (s *Server) periodicRefreshLoop(ctx context.Context) {
+	ticker := time.NewTicker(periodicRefresh)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.manager.RefreshAll()
+		}
+	}
+}
+
+func (s *Server) shutdown() {
+	if s.httpServer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = s.httpServer.Shutdown(ctx)
+		cancel()
+	}
+	s.manager.Stop()
+	s.closeAll()
+}
+
+func (s *Server) closeAll() {
+	for _, closeFn := range slices.Backward(s.closers) {
+		_ = closeFn()
+	}
+}
+
+// buildHealthResponse maps upstream snapshots to the health wire contract.
+// Disabled servers are counted separately and do not affect aggregate health.
+func buildHealthResponse(snaps []upstream.Snapshot) health.Response {
+	resp := health.Response{
+		Service: "outpost",
+		Version: version.String(),
+		Total:   len(snaps),
+	}
+	resp.Upstreams = make([]health.Upstream, 0, len(snaps))
+
+	degraded := false
+	starting := false
+	for _, sn := range snaps {
+		if sn.Enabled {
+			resp.Enabled++
+			if sn.Status == upstream.StatusReady {
+				resp.Ready++
+			} else if sn.Status == upstream.StatusConnecting {
+				starting = true
+			} else {
+				degraded = true
+			}
+		} else {
+			resp.Disabled++
+		}
+		resp.Upstreams = append(resp.Upstreams, health.Upstream{
+			Name:              sn.Name,
+			Enabled:           sn.Enabled,
+			Transport:         sn.Transport,
+			Status:            string(sn.Status),
+			Tools:             len(sn.Tools),
+			Prompts:           len(sn.Prompts),
+			Resources:         len(sn.Resources),
+			ResourceTemplates: len(sn.ResourceTemplates),
+			Restarts:          sn.Restarts,
+			Error:             sn.Error,
+		})
+	}
+
+	switch {
+	case resp.Enabled == 0 || resp.Ready == resp.Enabled:
+		resp.Status = health.StatusOK
+	case degraded:
+		resp.Status = health.StatusDegraded
+	case starting:
+		resp.Status = health.StatusStarting
+	default:
+		resp.Status = health.StatusDegraded
+	}
+	return resp
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(buildHealthResponse(s.manager.Snapshot())); err != nil {
+		s.log.Warn("writing health response", "error", err)
+	}
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	if err := s.metrics.WritePrometheus(w); err != nil {
+		s.log.Warn("writing metrics", "error", err)
+	}
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	ch, cancel := s.bus.Subscribe(128)
+	defer cancel()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			payload, err := json.Marshal(ev)
+			if err != nil {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
