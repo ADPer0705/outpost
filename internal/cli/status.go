@@ -70,6 +70,14 @@ func (a *App) status(args []string) error {
 	}
 	fmt.Fprintln(a.out, ")")
 
+	if healthResp.Security != nil {
+		fmt.Fprintf(a.out, "security: %s (prompt_injection: %s", healthResp.Security.Status, healthResp.Security.PromptInjection.Status)
+		if healthResp.Security.OCR.Enabled {
+			fmt.Fprintf(a.out, ", ocr: %s", healthResp.Security.OCR.Status)
+		}
+		fmt.Fprintln(a.out, ")")
+	}
+
 	w := newTable(a.out)
 	fmt.Fprintln(w, "SERVER\tSTATUS\tTOOLS\tPROMPTS\tRESOURCES\tTEMPLATES\tERROR")
 	for _, upstream := range healthResp.Upstreams {

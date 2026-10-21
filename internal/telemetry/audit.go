@@ -14,9 +14,9 @@ import (
 )
 
 // AuditEvent is one record in the append-only JSONL audit trail. The schema is
-// intentionally flat and stable: later security work (taint tracking, policy
-// decisions, injection verdicts) extends it with additional optional fields
-// rather than reshaping it.
+// intentionally flat and stable: later security work (taint tracking,
+// authorization decisions, additional policy verdicts) extends it with
+// optional fields rather than reshaping it.
 type AuditEvent struct {
 	Time            time.Time `json:"ts"`
 	Agent           string    `json:"agent,omitempty"`
@@ -30,6 +30,25 @@ type AuditEvent struct {
 	Error           string    `json:"error,omitempty"`
 	ProtocolVersion string    `json:"protocol_version,omitempty"`
 	SessionID       string    `json:"session_id,omitempty"`
+	// Security records the final prompt-injection verdict. It never contains
+	// inspected content, only labels, score, location and a SHA-256 hash.
+	Security *SecurityEvent `json:"security,omitempty"`
+}
+
+// SecurityEvent is the audit-safe portion of a security decision.
+type SecurityEvent struct {
+	Decision      string  `json:"decision"` // allow or block
+	Policy        string  `json:"policy"`
+	Action        string  `json:"action"`
+	Category      string  `json:"category,omitempty"`
+	Detector      string  `json:"detector,omitempty"`
+	Label         string  `json:"label,omitempty"`
+	Score         float64 `json:"score,omitempty"`
+	Path          string  `json:"path,omitempty"`
+	ContentSHA256 string  `json:"content_sha256,omitempty"`
+	Findings      int     `json:"findings,omitempty"`
+	DurationMS    int64   `json:"duration_ms,omitempty"`
+	Error         string  `json:"error,omitempty"`
 }
 
 // Audit directions.

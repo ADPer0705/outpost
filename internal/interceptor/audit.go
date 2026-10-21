@@ -77,6 +77,25 @@ func (a *AuditInterceptor) After(ctx context.Context, ev *Event) {
 	if ev.Err != nil {
 		rec.Error = ev.Err.Error()
 	}
+	if ev.Decision.Action != "" {
+		securityEvent := &telemetry.SecurityEvent{
+			Decision:   string(ev.Decision.Action),
+			Policy:     ev.Decision.Policy,
+			Action:     string(ev.Decision.Action),
+			Findings:   len(ev.Decision.Findings),
+			DurationMS: ev.Decision.Duration.Milliseconds(),
+			Error:      ev.Decision.Error,
+		}
+		if finding, ok := ev.Decision.HighestFinding(); ok {
+			securityEvent.Category = finding.Category
+			securityEvent.Detector = finding.Detector
+			securityEvent.Label = finding.Label
+			securityEvent.Score = finding.Score
+			securityEvent.Path = finding.Path
+			securityEvent.ContentSHA256 = finding.Hash
+		}
+		rec.Security = securityEvent
+	}
 	a.write(rec)
 	if a.metrics != nil {
 		labels := telemetry.Labels{

@@ -46,21 +46,22 @@ func (g *Gateway) registerBuiltins() {
 		out := make([]serverSummary, 0, len(snaps))
 		for _, s := range snaps {
 			tools, prompts, resources, templates := g.exposedFeatures(s)
+			safe := g.safeServerMeta(s.Name)
 			sum := serverSummary{
 				Name:            s.Name,
 				Enabled:         s.Enabled,
 				Status:          string(s.Status),
 				Transport:       s.Transport,
-				ProtocolVersion: s.ProtocolVersion,
+				ProtocolVersion: safe.ProtocolVersion,
 				Tools:           len(tools),
 				Prompts:         len(prompts),
 				Resources:       len(resources),
 				ResourceTmpl:    len(templates),
-				Error:           s.Error,
+				Error:           safe.Error,
 			}
-			if s.ServerInfo != nil {
-				sum.ServerName = s.ServerInfo.Name
-				sum.ServerVersion = s.ServerInfo.Version
+			if safe.ServerInfo != nil {
+				sum.ServerName = safe.ServerInfo.Name
+				sum.ServerVersion = safe.ServerInfo.Version
 			}
 			out = append(out, sum)
 		}
@@ -82,31 +83,33 @@ func (g *Gateway) registerBuiltins() {
 			Server string `json:"server"`
 		}
 		if err := unmarshalArgs(req.Params.Arguments, &args); err != nil {
-			return toolErrorf("outpost: invalid arguments: %v", err)
+			g.log.Debug("invalid builtin arguments", "tool", ToolServerInfo, "error", err)
+			return toolErrorf("outpost: invalid arguments")
 		}
 		if args.Server == "" {
 			return toolErrorf("outpost: 'server' is required")
 		}
 		snap, ok := g.mgr.Server(args.Server)
 		if !ok {
-			return toolErrorf("outpost: unknown server %q", args.Server)
+			return toolErrorf("outpost: unknown server")
 		}
 		tools, prompts, resources, templates := g.exposedFeatures(snap)
+		safe := g.safeServerMeta(snap.Name)
 		info := map[string]any{
 			"name":              snap.Name,
 			"enabled":           snap.Enabled,
 			"status":            string(snap.Status),
 			"transport":         snap.Transport,
-			"protocolVersion":   snap.ProtocolVersion,
-			"instructions":      snap.Instructions,
+			"protocolVersion":   safe.ProtocolVersion,
+			"instructions":      safe.Instructions,
 			"tools":             tools,
 			"prompts":           prompts,
 			"resources":         resources,
 			"resourceTemplates": templates,
-			"error":             snap.Error,
+			"error":             safe.Error,
 		}
-		if snap.ServerInfo != nil {
-			info["server"] = snap.ServerInfo
+		if safe.ServerInfo != nil {
+			info["server"] = safe.ServerInfo
 		}
 		return jsonResult(info)
 	}))
@@ -126,17 +129,24 @@ func (g *Gateway) registerBuiltins() {
 		}
 		if len(req.Params.Arguments) > 0 {
 			if err := unmarshalArgs(req.Params.Arguments, &args); err != nil {
-				return toolErrorf("outpost: invalid arguments: %v", err)
+				g.log.Debug("invalid builtin arguments", "tool", ToolRefresh, "error", err)
+				return toolErrorf("outpost: invalid arguments")
 			}
 		}
 		target := "all servers"
 		if args.Server != "" {
-			if err := g.mgr.RefreshNow(ctx, args.Server); err != nil {
-				return toolErrorf("outpost: %v", err)
+			snap, ok := g.mgr.Server(args.Server)
+			if !ok {
+				return toolErrorf("outpost: unknown server")
 			}
-			target = args.Server
+			if err := g.mgr.RefreshNow(ctx, snap.Name); err != nil {
+				g.log.Warn("refreshing upstream registry", "server", snap.Name, "error", err)
+				return toolErrorf("outpost: refresh failed")
+			}
+			target = snap.Name
 		} else if err := g.mgr.RefreshAllNow(ctx); err != nil {
-			return toolErrorf("outpost: %v", err)
+			g.log.Warn("refreshing all upstream registries", "error", err)
+			return toolErrorf("outpost: refresh failed")
 		}
 		return jsonResult(map[string]any{"refreshed": target})
 	}))
@@ -152,6 +162,9 @@ func (g *Gateway) wrapBuiltin(tool string, fn mcp.ToolHandler) mcp.ToolHandler {
 		}
 		res, err := fn(ctx, req)
 		g.finish(ctx, ev, res, err)
+		if ev.Decision.Blocked() {
+			return toolErrorf("outpost: result blocked by security policy")
+		}
 		return res, err
 	}
 }

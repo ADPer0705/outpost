@@ -21,6 +21,10 @@ import (
 	"github.com/ADPer0705/outpost/internal/gateway"
 	"github.com/ADPer0705/outpost/internal/health"
 	"github.com/ADPer0705/outpost/internal/interceptor"
+	"github.com/ADPer0705/outpost/internal/security"
+	"github.com/ADPer0705/outpost/internal/security/detector/tei"
+	"github.com/ADPer0705/outpost/internal/security/mcpguard"
+	"github.com/ADPer0705/outpost/internal/security/ocr"
 	"github.com/ADPer0705/outpost/internal/telemetry"
 	"github.com/ADPer0705/outpost/internal/upstream"
 	"github.com/ADPer0705/outpost/internal/version"
@@ -31,6 +35,10 @@ import (
 // list-changed notifications.
 const periodicRefresh = 5 * time.Minute
 
+// securityProbeInterval is how often Outpost re-checks the prompt-injection
+// detector's health after startup. Scans fail closed in between probes.
+const securityProbeInterval = 30 * time.Second
+
 // Server is a running Outpost instance.
 type Server struct {
 	cfg     *config.Config
@@ -39,12 +47,13 @@ type Server struct {
 	log     *slog.Logger
 	closers []func() error
 
-	metrics  *telemetry.Metrics
-	bus      *telemetry.Bus
-	audit    *telemetry.Audit
-	manager  *upstream.Manager
-	gateway  *gateway.Gateway
-	verifier *agent.Verifier
+	metrics   *telemetry.Metrics
+	bus       *telemetry.Bus
+	audit     *telemetry.Audit
+	manager   *upstream.Manager
+	gateway   *gateway.Gateway
+	verifier  *agent.Verifier
+	inspector *security.Inspector
 
 	httpServer *http.Server
 }
@@ -96,10 +105,56 @@ func New(cfg *config.Config, cfgPath string) (*Server, error) {
 	s.audit = audit
 	s.closers = append(s.closers, audit.Close)
 
-	chain := interceptor.New(interceptor.NewAudit(audit, s.metrics, log))
+	detector, err := tei.New(cfg.Security.PromptInjection.DetectorURL, cfg.Security.PromptInjection.Timeout.Std())
+	if err != nil {
+		s.closeAll()
+		return nil, fmt.Errorf("security: %w", err)
+	}
+	var extractor security.ImageExtractor
+	if cfg.Security.OCR.Enabled {
+		tesseract, err := ocr.New(cfg.Security.OCR.Command, cfg.Security.OCR.Languages, cfg.Security.OCR.Timeout.Std())
+		if err != nil {
+			s.closeAll()
+			return nil, fmt.Errorf("security OCR: %w", err)
+		}
+		if err := tesseract.Check(); err != nil {
+			s.closeAll()
+			return nil, fmt.Errorf("security OCR: %w", err)
+		}
+		extractor = tesseract
+	}
+	inspector, err := security.NewInspector(security.InspectorOptions{Detector: detector, OCR: extractor})
+	if err != nil {
+		s.closeAll()
+		return nil, fmt.Errorf("security: %w", err)
+	}
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), cfg.Security.PromptInjection.ProbeTimeout.Std())
+	probeErr := inspector.Probe(probeCtx)
+	probeCancel()
+	if probeErr != nil {
+		s.closeAll()
+		return nil, fmt.Errorf("mandatory prompt-injection detector unavailable: %w", probeErr)
+	}
+	s.inspector = inspector
+	status := inspector.Status()
+	log.Info("prompt-injection security enabled",
+		"detector", status.Detector,
+		"model", status.Model,
+		"revision", status.Revision,
+		"labels", status.Labels,
+		"ocr_enabled", status.OCRConfigured)
+	scanner := mcpguard.New(inspector)
+
+	// Security runs before audit so the audit record contains the final
+	// enforcement verdict. Prompt-injection protection is never optional.
+	chain := interceptor.New(
+		interceptor.NewSecurity(scanner, s.metrics, s.bus, log),
+		interceptor.NewAudit(audit, s.metrics, log),
+	)
 	s.manager = upstream.NewManager(cfg, log, s.metrics, s.bus)
-	s.gateway = gateway.New(cfg, s.manager, log, s.metrics, s.bus, chain)
+	s.gateway = gateway.New(cfg, s.manager, log, s.metrics, s.bus, chain, scanner)
 	s.manager.SetOnChange(s.gateway.Refresh)
+	s.updateSecurityGauge()
 
 	if !s.cfg.Listen.Stdio && !s.verifier.Enabled() {
 		log.Warn("no agents configured: the HTTP interface is unauthenticated")
@@ -149,6 +204,7 @@ func (s *Server) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 
 	s.manager.Start(runCtx)
+	go s.securityHealthLoop(runCtx)
 	if !s.manager.WaitReady(runCtx, 5*time.Second) {
 		s.log.Warn("starting before all enabled upstreams are ready")
 	}
@@ -226,6 +282,85 @@ func (s *Server) serveHTTP(ctx context.Context) error {
 	}
 }
 
+func (s *Server) securityHealthLoop(ctx context.Context) {
+	ticker := time.NewTicker(securityProbeInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			probeCtx, cancel := context.WithTimeout(ctx, s.cfg.Security.PromptInjection.ProbeTimeout.Std())
+			err := s.inspector.Probe(probeCtx)
+			cancel()
+			s.updateSecurityGauge()
+			if err != nil {
+				s.log.Warn("prompt-injection detector probe failed; scans will fail closed", "error", err)
+			}
+		}
+	}
+}
+
+func (s *Server) updateSecurityGauge() {
+	if s.metrics == nil || s.inspector == nil {
+		return
+	}
+	status := s.inspector.Status()
+	value := 0.0
+	if status.OK {
+		value = 1
+	}
+	s.metrics.SetGauge("outpost_security_detector_up",
+		"Whether the mandatory prompt-injection detector is healthy.",
+		telemetry.Labels{"detector": status.Detector}, value)
+}
+
+func (s *Server) securityHealth() *health.Security {
+	if s.inspector == nil {
+		return &health.Security{
+			Status: health.StatusDegraded,
+			PromptInjection: health.Detector{
+				Status: health.StatusDegraded,
+				Error:  "security inspector is not configured",
+			},
+			OCR: health.OCR{Status: "disabled"},
+		}
+	}
+	status := s.inspector.Status()
+	promptStatus := health.StatusOK
+	securityStatus := health.StatusOK
+	if !status.OK {
+		promptStatus = health.StatusDegraded
+		securityStatus = health.StatusDegraded
+	}
+	if status.CheckedAt.IsZero() {
+		promptStatus = health.StatusStarting
+		securityStatus = health.StatusStarting
+	}
+	ocrStatus := health.OCR{Status: "disabled", Enabled: status.OCRConfigured}
+	if status.OCRConfigured {
+		ocrStatus.Status = health.StatusOK
+		if !status.OCRReady {
+			ocrStatus.Status = health.StatusDegraded
+			ocrStatus.Error = status.OCRError
+			securityStatus = health.StatusDegraded
+		}
+	}
+	return &health.Security{
+		Status: securityStatus,
+		PromptInjection: health.Detector{
+			Status:    promptStatus,
+			Detector:  status.Detector,
+			Model:     status.Model,
+			Revision:  status.Revision,
+			Labels:    status.Labels,
+			CheckedAt: status.CheckedAt,
+			Error:     status.Error,
+		},
+		OCR: ocrStatus,
+	}
+}
+
 func (s *Server) periodicRefreshLoop(ctx context.Context) {
 	ticker := time.NewTicker(periodicRefresh)
 	defer ticker.Stop()
@@ -257,7 +392,7 @@ func (s *Server) closeAll() {
 
 // buildHealthResponse maps upstream snapshots to the health wire contract.
 // Disabled servers are counted separately and do not affect aggregate health.
-func buildHealthResponse(snaps []upstream.Snapshot) health.Response {
+func buildHealthResponse(snaps []upstream.Snapshot, securityStatus ...*health.Security) health.Response {
 	resp := health.Response{
 		Service: "outpost",
 		Version: version.String(),
@@ -267,6 +402,15 @@ func buildHealthResponse(snaps []upstream.Snapshot) health.Response {
 
 	degraded := false
 	starting := false
+	if len(securityStatus) > 0 && securityStatus[0] != nil {
+		resp.Security = securityStatus[0]
+		switch securityStatus[0].Status {
+		case health.StatusDegraded:
+			degraded = true
+		case health.StatusStarting:
+			starting = true
+		}
+	}
 	for _, sn := range snaps {
 		if sn.Enabled {
 			resp.Enabled++
@@ -295,16 +439,26 @@ func buildHealthResponse(snaps []upstream.Snapshot) health.Response {
 	}
 
 	switch {
-	case resp.Enabled == 0 || resp.Ready == resp.Enabled:
-		resp.Status = health.StatusOK
 	case degraded:
 		resp.Status = health.StatusDegraded
 	case starting:
 		resp.Status = health.StatusStarting
+	case resp.Enabled == 0 || resp.Ready == resp.Enabled:
+		resp.Status = health.StatusOK
 	default:
 		resp.Status = health.StatusDegraded
 	}
 	return resp
+}
+
+func (s *Server) healthSnapshots() []upstream.Snapshot {
+	snaps := s.manager.Snapshot()
+	for i := range snaps {
+		if snaps[i].Error != "" {
+			snaps[i].Error = s.gateway.SafeServerError(snaps[i].Name)
+		}
+	}
+	return snaps
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -315,7 +469,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(buildHealthResponse(s.manager.Snapshot())); err != nil {
+	if err := json.NewEncoder(w).Encode(buildHealthResponse(s.healthSnapshots(), s.securityHealth())); err != nil {
 		s.log.Warn("writing health response", "error", err)
 	}
 }
@@ -346,6 +500,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	flusher.Flush()
 
 	ch, cancel := s.bus.Subscribe(128)
 	defer cancel()

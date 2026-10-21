@@ -1,14 +1,43 @@
 package gateway
 
 import (
+	"bytes"
+	"context"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/ADPer0705/outpost/internal/router"
+	"github.com/ADPer0705/outpost/internal/security"
+	"github.com/ADPer0705/outpost/internal/security/mcpguard"
+	"github.com/ADPer0705/outpost/internal/telemetry"
 	"github.com/ADPer0705/outpost/internal/upstream"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+const gatewayTestMarker = "OUTPOST_GATEWAY_INJECTION"
+
+type gatewayTestDetector struct{}
+
+func (gatewayTestDetector) Name() string { return "gateway-test" }
+func (gatewayTestDetector) Probe(context.Context) (security.DetectorInfo, error) {
+	return security.DetectorInfo{
+		Model:  "gateway-test",
+		Labels: []string{security.LabelSafe, security.LabelInjection},
+	}, nil
+}
+func (gatewayTestDetector) Detect(_ context.Context, texts []string) ([]security.Assessment, error) {
+	out := make([]security.Assessment, len(texts))
+	for i, text := range texts {
+		if strings.Contains(text, gatewayTestMarker) {
+			out[i] = security.Assessment{Label: security.LabelInjection, Score: 0.99}
+			continue
+		}
+		out[i] = security.Assessment{Label: security.LabelSafe, Score: 0.01}
+	}
+	return out, nil
+}
 
 func TestReconcileAddsChangesAndRemoves(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -104,6 +133,45 @@ func TestValidToolSchema(t *testing.T) {
 	}
 	if validToolSchema(make(chan int)) {
 		t.Fatal("unmarshalable schema accepted")
+	}
+}
+
+func TestSanitizeServerMetaScansProtocolVersion(t *testing.T) {
+	inspector, err := security.NewInspector(security.InspectorOptions{Detector: gatewayTestDetector{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inspector.Probe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	g := &Gateway{
+		scanner: mcpguard.New(inspector),
+		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	safe := g.sanitizeServerMeta(context.Background(), upstream.Snapshot{
+		Name:            "server",
+		ProtocolVersion: "2025-11-25-" + gatewayTestMarker,
+	})
+	if safe.ProtocolVersion != mcpguard.Placeholder {
+		t.Fatalf("protocol version = %q, want placeholder", safe.ProtocolVersion)
+	}
+}
+
+func TestRecordMetadataDecisionCountsAllowedItems(t *testing.T) {
+	metrics := telemetry.NewMetrics()
+	g := &Gateway{
+		metrics: metrics,
+		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	g.recordMetadataDecision("server", "tool", "safe", security.Decision{Action: security.ActionAllow})
+
+	var buf bytes.Buffer
+	if err := metrics.WritePrometheus(&buf); err != nil {
+		t.Fatal(err)
+	}
+	want := `outpost_security_metadata_scans_total{kind="tool",outcome="allow",policy="prompt_injection"} 1`
+	if !strings.Contains(buf.String(), want) {
+		t.Fatalf("metrics missing %q:\n%s", want, buf.String())
 	}
 }
 

@@ -41,3 +41,21 @@ logging:
 metrics:
   enabled: true
   path: "/metrics"
+
+# Prompt-injection inspection is mandatory. There is deliberately no enabled
+# switch. Start the pinned local TEI detector before `outpost serve`; Outpost
+# exits if the detector probe fails.
+security:
+  prompt_injection:
+    detector_url: "http://127.0.0.1:8091"
+    timeout: 15s
+    probe_timeout: 5s
+
+  # Optional local image text extraction. Images are blocked when OCR is
+  # disabled or a runtime extraction fails. Enabling OCR requires the
+  # configured command to exist at startup.
+  ocr:
+    enabled: false
+    command: tesseract
+    languages: eng
+    timeout: 20s

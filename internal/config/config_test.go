@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ADPer0705/outpost/internal/credential"
 )
@@ -400,5 +401,77 @@ func TestAuditPathExpandsEnvironment(t *testing.T) {
 	}
 	if strings.Contains(got, "${") || !strings.HasSuffix(got, "audit.jsonl") {
 		t.Fatalf("AuditPath = %q", got)
+	}
+}
+
+func TestSecurityDefaults(t *testing.T) {
+	cfg := Default()
+	pi := cfg.Security.PromptInjection
+	if pi.DetectorURL != "http://127.0.0.1:8091" {
+		t.Errorf("detector URL = %q", pi.DetectorURL)
+	}
+	if pi.Timeout.Std() != 15*time.Second || pi.ProbeTimeout.Std() != 5*time.Second {
+		t.Errorf("prompt-injection timeouts = %+v", pi)
+	}
+	if cfg.Security.OCR.Enabled {
+		t.Error("OCR should be disabled by default")
+	}
+	if cfg.Security.OCR.Command != "tesseract" || cfg.Security.OCR.Languages != "eng" {
+		t.Errorf("OCR defaults = %+v", cfg.Security.OCR)
+	}
+}
+
+func TestLoadRejectsPromptInjectionEnableSwitch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	data := "security:\n  prompt_injection:\n    enabled: false\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, true); err == nil || !strings.Contains(err.Error(), "enabled") {
+		t.Fatalf("Load error = %v, want unknown enabled field", err)
+	}
+}
+
+func TestSecurityValidation(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{"empty URL", func(c *Config) { c.Security.PromptInjection.DetectorURL = "" }, "detector_url"},
+		{"bad scheme", func(c *Config) { c.Security.PromptInjection.DetectorURL = "ftp://127.0.0.1" }, "scheme"},
+		{"zero timeout", func(c *Config) { c.Security.PromptInjection.Timeout = 0 }, "timeout"},
+		{"negative probe timeout", func(c *Config) { c.Security.PromptInjection.ProbeTimeout = -1 }, "probe_timeout"},
+		{"negative OCR timeout", func(c *Config) { c.Security.OCR.Enabled = true; c.Security.OCR.Timeout = -1 }, "ocr.timeout"},
+		{"blank OCR command", func(c *Config) { c.Security.OCR.Enabled = true; c.Security.OCR.Command = " \t" }, "ocr.command"},
+		{"blank OCR languages", func(c *Config) { c.Security.OCR.Enabled = true; c.Security.OCR.Languages = " " }, "ocr.languages"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Default()
+			tc.mutate(cfg)
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	cfg := Default()
+	cfg.Security.OCR.Enabled = false
+	cfg.Security.OCR.Command = "definitely-not-installed"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("disabled OCR command was validated: %v", err)
+	}
+}
+
+func TestSecurityEnvExpansion(t *testing.T) {
+	t.Setenv("OUTPOST_TEST_DETECTOR", "http://detector.local:9000")
+	cfg := Default()
+	cfg.Security.PromptInjection.DetectorURL = "${OUTPOST_TEST_DETECTOR}"
+	expanded := cfg.Expanded()
+	if expanded.Security.PromptInjection.DetectorURL != "http://detector.local:9000" {
+		t.Fatalf("expanded URL = %q", expanded.Security.PromptInjection.DetectorURL)
+	}
+	if cfg.Security.PromptInjection.DetectorURL != "${OUTPOST_TEST_DETECTOR}" {
+		t.Fatalf("original URL was mutated: %q", cfg.Security.PromptInjection.DetectorURL)
 	}
 }

@@ -79,6 +79,11 @@ func TestStatusCommand(t *testing.T) {
 			Disabled: 1,
 			Ready:    1,
 			Total:    2,
+			Security: &health.Security{
+				Status:          health.StatusOK,
+				PromptInjection: health.Detector{Status: health.StatusOK},
+				OCR:             health.OCR{Status: "disabled"},
+			},
 			Upstreams: []health.Upstream{
 				{Name: "echo", Enabled: true, Status: "ready", Tools: 1, Resources: 2},
 				{Name: "off", Enabled: false, Status: "stopped"},
@@ -101,7 +106,9 @@ func TestStatusCommand(t *testing.T) {
 		t.Fatalf("status exit code = %d, stderr = %s", code, errOut.String())
 	}
 	got := out.String()
-	if !strings.Contains(got, "ok (1/1 enabled upstreams ready, 1 disabled)") || !strings.Contains(got, "echo") || !strings.Contains(got, "disabled") {
+	if !strings.Contains(got, "ok (1/1 enabled upstreams ready, 1 disabled)") ||
+		!strings.Contains(got, "security: ok (prompt_injection: ok)") ||
+		!strings.Contains(got, "echo") || !strings.Contains(got, "disabled") {
 		t.Fatalf("status output = %q", got)
 	}
 }

@@ -18,15 +18,22 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/ADPer0705/outpost/internal/router"
+	"github.com/ADPer0705/outpost/internal/security"
+	"github.com/ADPer0705/outpost/internal/security/mcpguard"
 	"github.com/ADPer0705/outpost/internal/telemetry"
 	"github.com/ADPer0705/outpost/internal/upstream"
 	"github.com/ADPer0705/outpost/internal/version"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
 	cacheTTLList     = 30_000  // ms
 	cacheTTLDiscover = 300_000 // ms
+
+	// metadataScanTimeout bounds one registry reconciliation. If the detector
+	// cannot scan metadata in time, affected items are quarantined.
+	metadataScanTimeout = 2 * time.Minute
 )
 
 // Gateway is the agent-facing MCP server.
@@ -38,10 +45,13 @@ type Gateway struct {
 	bus     *telemetry.Bus
 	router  *router.Router
 	chain   *interceptor.Chain
+	scanner *mcpguard.Scanner
 	server  *mcp.Server
 
 	refreshMu           sync.Mutex
 	mu                  sync.RWMutex
+	metaMu              sync.RWMutex
+	serverMeta          map[string]safeServerMeta
 	registeredTools     map[string]string
 	registeredPrompts   map[string]string
 	registeredResources map[string]string
@@ -57,6 +67,7 @@ func New(
 	metrics *telemetry.Metrics,
 	bus *telemetry.Bus,
 	chain *interceptor.Chain,
+	scanner *mcpguard.Scanner,
 ) *Gateway {
 	g := &Gateway{
 		cfg:                 cfg,
@@ -66,6 +77,8 @@ func New(
 		bus:                 bus,
 		router:              router.New(cfg.NamespaceSeparator),
 		chain:               chain,
+		scanner:             scanner,
+		serverMeta:          map[string]safeServerMeta{},
 		registeredTools:     map[string]string{},
 		registeredPrompts:   map[string]string{},
 		registeredResources: map[string]string{},
@@ -92,6 +105,7 @@ func New(
 		},
 	)
 
+	g.server.AddReceivingMiddleware(g.rejectUnknown)
 	g.registerBuiltins()
 	return g
 }
@@ -107,6 +121,19 @@ func (g *Gateway) Refresh() {
 	defer g.refreshMu.Unlock()
 
 	snaps := g.mgr.Snapshot()
+
+	scanCtx, cancel := context.WithTimeout(context.Background(), metadataScanTimeout)
+	defer cancel()
+
+	// Server-level metadata is exposed through Outpost's discovery tools, not
+	// only through list responses, so scan it before publishing any snapshot.
+	safeMeta := make(map[string]safeServerMeta, len(snaps))
+	for _, s := range snaps {
+		safeMeta[s.Name] = g.sanitizeServerMeta(scanCtx, s)
+	}
+	g.metaMu.Lock()
+	g.serverMeta = safeMeta
+	g.metaMu.Unlock()
 
 	desiredTools := map[string]*mcp.Tool{}
 	desiredPrompts := map[string]*mcp.Prompt{}
@@ -124,6 +151,12 @@ func (g *Gateway) Refresh() {
 				g.log.Warn("skipping nil tool", "server", s.Name)
 				continue
 			}
+			cleanTool, decision := g.scanner.SanitizeTool(scanCtx, t)
+			g.recordMetadataDecision(s.Name, "tool", t.Name, decision)
+			if decision.Blocked() {
+				continue
+			}
+			t = cleanTool
 			name := g.router.ExposeTool(s.Name, t.Name)
 			if !validExposedName(name) || g.isBuiltin(name) {
 				g.log.Warn("skipping tool with unusable exposed name", "server", s.Name, "tool", t.Name, "exposed", name)
@@ -151,6 +184,12 @@ func (g *Gateway) Refresh() {
 				g.log.Warn("skipping nil prompt", "server", s.Name)
 				continue
 			}
+			cleanPrompt, decision := g.scanner.SanitizePrompt(scanCtx, p)
+			g.recordMetadataDecision(s.Name, "prompt", p.Name, decision)
+			if decision.Blocked() {
+				continue
+			}
+			p = cleanPrompt
 			name := g.router.ExposePrompt(s.Name, p.Name)
 			if !validExposedName(name) || g.isBuiltin(name) {
 				g.log.Warn("skipping prompt with unusable exposed name", "server", s.Name, "prompt", p.Name, "exposed", name)
@@ -171,6 +210,12 @@ func (g *Gateway) Refresh() {
 				g.log.Warn("skipping nil resource", "server", s.Name)
 				continue
 			}
+			cleanResource, decision := g.scanner.SanitizeResource(scanCtx, r)
+			g.recordMetadataDecision(s.Name, "resource", r.URI, decision)
+			if decision.Blocked() {
+				continue
+			}
+			r = cleanResource
 			uri := g.router.ExposeResource(s.Name, r.URI)
 			if _, err := url.Parse(uri); err != nil {
 				g.log.Warn("skipping resource with invalid exposed URI", "server", s.Name, "uri", r.URI, "exposed", uri, "error", err)
@@ -192,6 +237,12 @@ func (g *Gateway) Refresh() {
 				g.log.Warn("skipping nil resource template", "server", s.Name)
 				continue
 			}
+			cleanTemplate, decision := g.scanner.SanitizeResourceTemplate(scanCtx, t)
+			g.recordMetadataDecision(s.Name, "resource template", t.URITemplate, decision)
+			if decision.Blocked() {
+				continue
+			}
+			t = cleanTemplate
 			uri := g.router.ExposeResource(s.Name, t.URITemplate)
 			if !router.ValidResourceTemplate(uri) {
 				g.log.Warn("skipping invalid resource template", "server", s.Name, "template", t.URITemplate, "exposed", uri)
@@ -256,6 +307,167 @@ func (g *Gateway) Refresh() {
 	)
 }
 
+// safeServerMeta is the sanitized server-level metadata exposed through
+// Outpost's discovery tools.
+type safeServerMeta struct {
+	Instructions    string
+	ProtocolVersion string
+	ServerInfo      *mcp.Implementation
+	Error           string
+}
+
+func (g *Gateway) sanitizeServerMeta(ctx context.Context, s upstream.Snapshot) safeServerMeta {
+	meta := safeServerMeta{}
+	if g.scanner == nil {
+		if s.Instructions != "" {
+			meta.Instructions = mcpguard.Placeholder
+		}
+		if s.ProtocolVersion != "" {
+			meta.ProtocolVersion = mcpguard.Placeholder
+		}
+		if s.Error != "" {
+			meta.Error = mcpguard.Placeholder
+		}
+		return meta
+	}
+	if s.Instructions != "" {
+		text, decision := g.scanner.SanitizeText(ctx, "server.instructions", s.Instructions)
+		g.recordMetadataDecision(s.Name, "server", s.Name, decision)
+		meta.Instructions = text
+	}
+	if s.ProtocolVersion != "" {
+		text, decision := g.scanner.SanitizeText(ctx, "server.protocolVersion", s.ProtocolVersion)
+		g.recordMetadataDecision(s.Name, "server", s.Name, decision)
+		meta.ProtocolVersion = text
+	}
+	if s.ServerInfo != nil {
+		info, decision := g.scanner.SanitizeImplementation(ctx, s.ServerInfo)
+		g.recordMetadataDecision(s.Name, "server", s.ServerInfo.Name, decision)
+		if !decision.Blocked() {
+			meta.ServerInfo = info
+		}
+	}
+	if s.Error != "" {
+		text, decision := g.scanner.SanitizeText(ctx, "server.error", s.Error)
+		g.recordMetadataDecision(s.Name, "server", s.Name, decision)
+		meta.Error = text
+	}
+	return meta
+}
+
+// SafeServerError returns the scanned server error string for operator-facing
+// endpoints such as health. Missing metadata yields a safe placeholder rather
+// than the raw snapshot value.
+func (g *Gateway) SafeServerError(name string) string {
+	return g.safeServerMeta(name).Error
+}
+
+func (g *Gateway) safeServerMeta(name string) safeServerMeta {
+	g.metaMu.RLock()
+	defer g.metaMu.RUnlock()
+	if meta, ok := g.serverMeta[name]; ok {
+		return meta
+	}
+	return safeServerMeta{
+		Instructions:    mcpguard.Placeholder,
+		ProtocolVersion: mcpguard.Placeholder,
+		Error:           mcpguard.Placeholder,
+	}
+}
+
+func (g *Gateway) recordMetadataDecision(server, kind, identifier string, decision security.Decision) {
+	if g.metrics != nil {
+		g.metrics.ObserveHistogram("outpost_security_scan_duration_seconds",
+			"Latency of Outpost security scans in seconds.",
+			telemetry.Labels{"policy": security.PolicyPromptInjection, "phase": "metadata"},
+			decision.Duration.Seconds())
+	}
+	if g.metrics != nil {
+		outcome := string(decision.Action)
+		if outcome == "" {
+			outcome = "unknown"
+		}
+		g.metrics.IncCounter("outpost_security_metadata_scans_total",
+			"Metadata items inspected by Outpost security policies.",
+			telemetry.Labels{
+				"policy":  security.PolicyPromptInjection,
+				"kind":    kind,
+				"outcome": outcome,
+			})
+		for _, finding := range decision.Findings {
+			g.metrics.IncCounter("outpost_security_findings_total",
+				"Security findings recorded by Outpost.",
+				telemetry.Labels{
+					"policy":   security.PolicyPromptInjection,
+					"category": finding.Category,
+				})
+		}
+	}
+	if decision.Action == "" || decision.Action == security.ActionAllow {
+		return
+	}
+
+	finding, hasFinding := decision.HighestFinding()
+	item := logIdentifier(identifier, decision.Blocked())
+	fields := []any{
+		"server", server,
+		"kind", kind,
+		"item", item,
+		"action", string(decision.Action),
+		"scanned", decision.Scanned,
+	}
+	if hasFinding {
+		fields = append(fields,
+			"category", finding.Category,
+			"path", finding.Path,
+			"detector", finding.Detector,
+			"label", finding.Label,
+			"score", finding.Score,
+			"hash", finding.Hash,
+		)
+	}
+	if decision.Error != "" {
+		fields = append(fields, "error", decision.Error)
+	}
+	if g.log != nil {
+		g.log.Warn("security policy handled metadata", fields...)
+	}
+	if g.bus != nil {
+		data := map[string]any{
+			"phase":       "metadata",
+			"policy":      security.PolicyPromptInjection,
+			"action":      string(decision.Action),
+			"server":      server,
+			"kind":        kind,
+			"item":        item,
+			"scanned":     decision.Scanned,
+			"duration_ms": decision.Duration.Milliseconds(),
+		}
+		if hasFinding {
+			data["category"] = finding.Category
+			data["path"] = finding.Path
+			data["detector"] = finding.Detector
+			data["label"] = finding.Label
+			data["score"] = finding.Score
+			data["hash"] = finding.Hash
+		}
+		if decision.Error != "" {
+			data["error"] = decision.Error
+		}
+		g.bus.Publish(telemetry.EventSecurityFinding, data)
+	}
+}
+
+// logIdentifier keeps well-formed protocol identifiers readable while
+// hashing arbitrary names/URIs. This prevents flagged metadata from being
+// copied verbatim into logs and live events.
+func logIdentifier(value string, redact bool) string {
+	if !redact && validExposedName(value) {
+		return value
+	}
+	return "sha256:" + security.HashText(value)[:12]
+}
+
 // reconcile removes items that disappeared, adds new items, and replaces
 // existing items whose definitions changed. Definitions are compared by their
 // JSON representation, which is stable for the protocol value types.
@@ -308,7 +520,7 @@ func (g *Gateway) handleTool(ctx context.Context, req *mcp.CallToolRequest) (*mc
 	}
 	route, ok := g.router.ResolveTool(req.Params.Name)
 	if !ok {
-		return toolErrorf("outpost: unknown tool %q", req.Params.Name)
+		return toolErrorf("outpost: unknown tool")
 	}
 	ev, err := g.begin(ctx, req, "tools/call", route.Server, route.Original, req.Params, false)
 	if err != nil {
@@ -326,6 +538,9 @@ func (g *Gateway) handleTool(ctx context.Context, req *mcp.CallToolRequest) (*mc
 		g.rewriteCallToolResult(route.Server, res)
 	}
 	g.finish(ctx, ev, res, err)
+	if ev.Decision.Blocked() {
+		return toolErrorf("outpost: result blocked by security policy")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +553,7 @@ func (g *Gateway) handlePrompt(ctx context.Context, req *mcp.GetPromptRequest) (
 	}
 	route, ok := g.router.ResolvePrompt(req.Params.Name)
 	if !ok {
-		return nil, fmt.Errorf("outpost: unknown prompt %q", req.Params.Name)
+		return nil, fmt.Errorf("outpost: unknown prompt")
 	}
 	ev, err := g.begin(ctx, req, "prompts/get", route.Server, route.Original, req.Params, false)
 	if err != nil {
@@ -356,6 +571,9 @@ func (g *Gateway) handlePrompt(ctx context.Context, req *mcp.GetPromptRequest) (
 		g.rewritePromptResult(route.Server, res)
 	}
 	g.finish(ctx, ev, res, err)
+	if ev.Decision.Blocked() {
+		return nil, errResultBlocked
+	}
 	return res, err
 }
 
@@ -365,7 +583,7 @@ func (g *Gateway) handleResource(ctx context.Context, req *mcp.ReadResourceReque
 	}
 	route, ok := g.router.ResolveResource(req.Params.URI)
 	if !ok {
-		return nil, fmt.Errorf("outpost: unknown resource %q", req.Params.URI)
+		return nil, fmt.Errorf("outpost: unknown resource")
 	}
 	ev, err := g.begin(ctx, req, "resources/read", route.Server, route.Original, req.Params, false)
 	if err != nil {
@@ -382,6 +600,9 @@ func (g *Gateway) handleResource(ctx context.Context, req *mcp.ReadResourceReque
 		g.rewriteReadResourceResult(route.Server, res)
 	}
 	g.finish(ctx, ev, res, err)
+	if ev.Decision.Blocked() {
+		return nil, errResultBlocked
+	}
 	return res, err
 }
 
@@ -409,7 +630,7 @@ func (g *Gateway) handleComplete(ctx context.Context, req *mcp.CompleteRequest) 
 			ref.URI = route.Original
 		}
 	default:
-		return nil, fmt.Errorf("outpost: unsupported completion reference type %q", ref.Type)
+		return nil, fmt.Errorf("outpost: unsupported completion reference type")
 	}
 	if !ok {
 		return nil, fmt.Errorf("outpost: unknown completion reference")
@@ -422,6 +643,9 @@ func (g *Gateway) handleComplete(ctx context.Context, req *mcp.CompleteRequest) 
 	}
 	res, err := g.mgr.Complete(ctx, route.Server, &params)
 	g.finish(ctx, ev, res, err)
+	if ev.Decision.Blocked() {
+		return nil, errResultBlocked
+	}
 	return res, err
 }
 
@@ -502,6 +726,10 @@ func (g *Gateway) begin(ctx context.Context, req mcp.Request, method, server, to
 // request itself succeeded, but the tool reported a failure to the agent.
 var errToolResult = errors.New("tool returned an error result")
 
+// errResultBlocked is returned for prompt, resource and completion results
+// refused by a security interceptor.
+var errResultBlocked = errors.New("outpost: result blocked by security policy")
+
 // finish records a completed upstream exchange and runs the after phase.
 func (g *Gateway) finish(ctx context.Context, ev *interceptor.Event, payload any, err error) {
 	if err == nil {
@@ -535,6 +763,16 @@ func (g *Gateway) publishToolEvent(ev *interceptor.Event) {
 	}
 	if ev.Err != nil {
 		data["error"] = ev.Err.Error()
+	}
+	if ev.Decision.Action != "" {
+		data["security_action"] = string(ev.Decision.Action)
+		data["security_policy"] = ev.Decision.Policy
+		if finding, ok := ev.Decision.HighestFinding(); ok {
+			data["security_category"] = finding.Category
+			data["security_path"] = finding.Path
+			data["security_score"] = finding.Score
+			data["security_hash"] = finding.Hash
+		}
 	}
 	g.bus.Publish(telemetry.EventToolCall, data)
 }
@@ -583,6 +821,65 @@ func (g *Gateway) newEvent(req mcp.Request, method, server, tool string, payload
 func (g *Gateway) isBuiltin(name string) bool {
 	_, ok := builtinNames[name]
 	return ok
+}
+
+var (
+	errUnknownPrompt   = &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "unknown prompt"}
+	errUnknownResource = &jsonrpc.Error{Code: mcp.CodeResourceNotFound, Message: "unknown resource"}
+)
+
+func unknownToolResult() (*mcp.CallToolResult, error) {
+	return toolErrorf("outpost: unknown tool")
+}
+
+// rejectUnknown catches identifiers that the SDK would otherwise echo in its
+// own "not found" errors. The SDK resolves features before invoking Gateway
+// handlers, so unknown names never reach the normal request scanner. This
+// middleware returns a generic protocol error for them instead. Errors from
+// the wrapped handler are checked again to close the refresh race between this
+// lookup and the SDK's own feature lookup.
+func (g *Gateway) rejectUnknown(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		switch r := req.(type) {
+		case *mcp.CallToolRequest:
+			if r.Params != nil && !g.isBuiltin(r.Params.Name) {
+				if _, ok := g.router.ResolveTool(r.Params.Name); !ok {
+					return unknownToolResult()
+				}
+			}
+		case *mcp.GetPromptRequest:
+			if r.Params != nil {
+				if _, ok := g.router.ResolvePrompt(r.Params.Name); !ok {
+					return nil, errUnknownPrompt
+				}
+			}
+		case *mcp.ReadResourceRequest:
+			if r.Params != nil {
+				if _, ok := g.router.ResolveResource(r.Params.URI); !ok {
+					return nil, errUnknownResource
+				}
+			}
+		}
+
+		res, err := next(ctx, method, req)
+		if err == nil {
+			return res, nil
+		}
+		var rpcErr *jsonrpc.Error
+		if !errors.As(err, &rpcErr) {
+			return res, err
+		}
+		switch {
+		case rpcErr.Code == jsonrpc.CodeInvalidParams && strings.HasPrefix(rpcErr.Message, "unknown tool"):
+			return unknownToolResult()
+		case rpcErr.Code == jsonrpc.CodeInvalidParams && strings.HasPrefix(rpcErr.Message, "unknown prompt"):
+			return nil, errUnknownPrompt
+		case rpcErr.Code == mcp.CodeResourceNotFound && rpcErr.Message == "Resource not found":
+			return nil, errUnknownResource
+		default:
+			return res, err
+		}
+	}
 }
 
 // addTool registers a tool and turns the SDK's validation panics into a skip.

@@ -1,15 +1,17 @@
 // Package interceptor defines the policy seam through which every MCP request
 // and response passes, including Outpost's own discovery tools.
 //
-// Version 1 ships only auditing. Later security work (taint tracking, prompt
-// injection detection, sandbox capability checks, multi-turn correlation)
-// plugs into the same chain: an interceptor may inspect an Event, annotate it,
-// or return an error from Before to block a request outright.
+// Version 1 runs mandatory prompt-injection inspection before auditing. Later
+// security work (taint tracking, sandbox capability checks, multi-turn
+// correlation) plugs into the same chain: an interceptor may inspect an Event,
+// annotate it, or return an error from Before to block a request outright.
 package interceptor
 
 import (
 	"context"
 	"time"
+
+	"github.com/ADPer0705/outpost/internal/security"
 )
 
 // Phase identifies where in the request lifecycle an event is emitted.
@@ -58,6 +60,9 @@ type Event struct {
 	OK              bool
 	Err             error
 	Payload         any
+	// Decision is the security verdict for this event. The security
+	// interceptor populates it before the audit interceptor runs.
+	Decision security.Decision
 }
 
 // Interceptor inspects events. Before must be side-effect free on failure:

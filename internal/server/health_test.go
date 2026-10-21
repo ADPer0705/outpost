@@ -1,12 +1,16 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/health"
+	"github.com/ADPer0705/outpost/internal/security"
 	"github.com/ADPer0705/outpost/internal/upstream"
 )
 
@@ -162,5 +166,190 @@ func TestObservabilityMethodGuards(t *testing.T) {
 				t.Fatalf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
 			}
 		})
+	}
+}
+
+func TestBuildHealthResponseSecurity(t *testing.T) {
+	securityStatus := &health.Security{
+		Status: health.StatusDegraded,
+		PromptInjection: health.Detector{
+			Status: health.StatusDegraded,
+			Error:  "detector unavailable",
+		},
+		OCR: health.OCR{Status: "disabled"},
+	}
+	got := buildHealthResponse([]upstream.Snapshot{{
+		Name:    "echo",
+		Enabled: true,
+		Status:  upstream.StatusReady,
+	}}, securityStatus)
+	if got.Status != health.StatusDegraded {
+		t.Fatalf("status = %q, want degraded", got.Status)
+	}
+	if got.Security != securityStatus {
+		t.Fatalf("security = %+v", got.Security)
+	}
+
+	got = buildHealthResponse(nil, &health.Security{Status: health.StatusStarting})
+	if got.Status != health.StatusStarting {
+		t.Fatalf("starting status = %q", got.Status)
+	}
+	got = buildHealthResponse(nil, &health.Security{Status: health.StatusOK})
+	if got.Status != health.StatusOK {
+		t.Fatalf("ok status = %q", got.Status)
+	}
+}
+
+type healthDetector struct {
+	probeErr  error
+	detectErr error
+}
+
+func (d *healthDetector) Name() string { return "fake" }
+
+func (d *healthDetector) Probe(context.Context) (security.DetectorInfo, error) {
+	if d.probeErr != nil {
+		return security.DetectorInfo{}, d.probeErr
+	}
+	return security.DetectorInfo{
+		Model:    "fake-model",
+		Revision: "rev",
+		Labels:   []string{security.LabelSafe, security.LabelInjection},
+	}, nil
+}
+
+func (d *healthDetector) Detect(_ context.Context, texts []string) ([]security.Assessment, error) {
+	if d.detectErr != nil {
+		return nil, d.detectErr
+	}
+	out := make([]security.Assessment, len(texts))
+	for i := range out {
+		out[i] = security.Assessment{Label: security.LabelSafe, Score: 0.99}
+	}
+	return out, nil
+}
+
+type healthOCR struct {
+	err error
+}
+
+func (o *healthOCR) Name() string { return "fake-ocr" }
+
+func (o *healthOCR) Extract(context.Context, string, []byte) (string, error) {
+	return "recognized text", o.err
+}
+
+func TestSecurityHealth(t *testing.T) {
+	s := &Server{}
+	if got := s.securityHealth(); got.Status != health.StatusDegraded ||
+		got.PromptInjection.Status != health.StatusDegraded || got.OCR.Status != "disabled" {
+		t.Fatalf("unconfigured security health = %+v", got)
+	}
+
+	detector := &healthDetector{}
+	inspector, err := security.NewInspector(security.InspectorOptions{Detector: detector})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.inspector = inspector
+	if got := s.securityHealth(); got.Status != health.StatusStarting ||
+		got.PromptInjection.Status != health.StatusStarting {
+		t.Fatalf("unprobed security health = %+v", got)
+	}
+	if err := inspector.Probe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := s.securityHealth()
+	if got.Status != health.StatusOK || got.PromptInjection.Model != "fake-model" ||
+		got.PromptInjection.Revision != "rev" || got.PromptInjection.Detector != "fake" {
+		t.Fatalf("healthy security health = %+v", got)
+	}
+
+	ocrInspector, err := security.NewInspector(security.InspectorOptions{
+		Detector: detector,
+		OCR:      &healthOCR{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ocrInspector.Probe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.inspector = ocrInspector
+	got = s.securityHealth()
+	if got.Status != health.StatusOK || !got.OCR.Enabled || got.OCR.Status != health.StatusOK {
+		t.Fatalf("OCR-ready security health = %+v", got)
+	}
+	_, err = ocrInspector.Scan(context.Background(), []security.Artifact{{
+		Path: "image", Kind: security.KindImage, MIME: "image/png", Data: []byte("not-an-image"),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	failingOCR, err := security.NewInspector(security.InspectorOptions{
+		Detector: detector,
+		OCR:      &healthOCR{err: errors.New("ocr failed")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := failingOCR.Probe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.inspector = failingOCR
+	_, err = failingOCR.Scan(context.Background(), []security.Artifact{{
+		Path: "image", Kind: security.KindImage, MIME: "image/png", Data: []byte("not-an-image"),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = s.securityHealth()
+	if got.Status != health.StatusDegraded || got.OCR.Status != health.StatusDegraded ||
+		!strings.Contains(got.OCR.Error, "ocr failed") {
+		t.Fatalf("OCR-degraded security health = %+v", got)
+	}
+
+	detector.detectErr = errors.New("classifier down")
+	_, err = inspector.Scan(context.Background(), []security.Artifact{{Path: "text", Kind: security.KindText, Text: "hello"}})
+	if err == nil {
+		t.Fatal("expected scan failure")
+	}
+	s.inspector = inspector
+	got = s.securityHealth()
+	if got.Status != health.StatusDegraded || got.PromptInjection.Status != health.StatusDegraded ||
+		!strings.Contains(got.PromptInjection.Error, "classifier down") {
+		t.Fatalf("detector-degraded security health = %+v", got)
+	}
+}
+
+func TestSecurityHealthSanitizesDetectorDiagnostics(t *testing.T) {
+	detector := &healthDetector{probeErr: errors.New("probe\nfailed\twithout warning")}
+	inspector, err := security.NewInspector(security.InspectorOptions{Detector: detector})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inspector.Probe(context.Background()); err == nil {
+		t.Fatal("probe succeeded")
+	}
+	s := &Server{inspector: inspector}
+	got := s.securityHealth()
+	if strings.ContainsAny(got.PromptInjection.Error, "\r\n\t") {
+		t.Fatalf("probe diagnostic was not sanitized: %q", got.PromptInjection.Error)
+	}
+
+	detector.probeErr = nil
+	if err := inspector.Probe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	detector.detectErr = errors.New("detect\rfailed\nwithout warning")
+	if _, err := inspector.Scan(context.Background(), []security.Artifact{{
+		Path: "text", Kind: security.KindText, Text: "hello",
+	}}); err == nil {
+		t.Fatal("scan succeeded")
+	}
+	got = s.securityHealth()
+	if strings.ContainsAny(got.PromptInjection.Error, "\r\n\t") {
+		t.Fatalf("scan diagnostic was not sanitized: %q", got.PromptInjection.Error)
 	}
 }

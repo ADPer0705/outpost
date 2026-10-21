@@ -88,6 +88,9 @@ type Config struct {
 	Logging Logging `yaml:"logging"`
 	// Metrics controls the Prometheus exposition endpoint.
 	Metrics Metrics `yaml:"metrics"`
+	// Security configures the mandatory security layers. Prompt-injection
+	// inspection is always on; the only optional part is local OCR.
+	Security Security `yaml:"security"`
 }
 
 // Listen configures the agent-facing transports.
@@ -151,6 +154,35 @@ type Logging struct {
 type Metrics struct {
 	Enabled bool   `yaml:"enabled"`
 	Path    string `yaml:"path"`
+}
+
+// Security configures Outpost's security layers.
+type Security struct {
+	// PromptInjection configures the mandatory prompt-injection detector. There
+	// is deliberately no enabled field.
+	PromptInjection PromptInjection `yaml:"prompt_injection"`
+	// OCR optionally enables local image text extraction. Images are blocked
+	// when OCR is disabled or fails.
+	OCR OCR `yaml:"ocr"`
+}
+
+// PromptInjection configures the local sequence-classification detector.
+type PromptInjection struct {
+	// DetectorURL is the base URL of a local Hugging Face TEI server serving the
+	// pinned prompt-injection classifier.
+	DetectorURL string `yaml:"detector_url"`
+	// Timeout bounds one detector request.
+	Timeout Duration `yaml:"timeout"`
+	// ProbeTimeout bounds detector startup and health probes.
+	ProbeTimeout Duration `yaml:"probe_timeout"`
+}
+
+// OCR configures the optional local Tesseract extractor.
+type OCR struct {
+	Enabled   bool     `yaml:"enabled"`
+	Command   string   `yaml:"command"`
+	Languages string   `yaml:"languages"`
+	Timeout   Duration `yaml:"timeout"`
 }
 
 // ========== duration ==========
@@ -234,6 +266,19 @@ func Default() *Config {
 		Metrics: Metrics{
 			Enabled: true,
 			Path:    "/metrics",
+		},
+		Security: Security{
+			PromptInjection: PromptInjection{
+				DetectorURL:  "http://127.0.0.1:8091",
+				Timeout:      Duration(15 * time.Second),
+				ProbeTimeout: Duration(5 * time.Second),
+			},
+			OCR: OCR{
+				Enabled:   false,
+				Command:   "tesseract",
+				Languages: "eng",
+				Timeout:   Duration(20 * time.Second),
+			},
 		},
 	}
 }
@@ -344,6 +389,9 @@ func (c *Config) Expanded() *Config {
 	}
 	clone.Logging.File = expandEnv(c.Logging.File)
 	clone.Logging.AuditFile = expandEnv(c.Logging.AuditFile)
+	clone.Security.PromptInjection.DetectorURL = expandEnv(c.Security.PromptInjection.DetectorURL)
+	clone.Security.OCR.Command = expandEnv(c.Security.OCR.Command)
+	clone.Security.OCR.Languages = expandEnv(c.Security.OCR.Languages)
 	return &clone
 }
 
@@ -448,6 +496,24 @@ func (c *Config) applyDefaults() {
 	if !strings.HasPrefix(c.Metrics.Path, "/") {
 		c.Metrics.Path = "/" + c.Metrics.Path
 	}
+	if c.Security.PromptInjection.DetectorURL == "" {
+		c.Security.PromptInjection.DetectorURL = def.Security.PromptInjection.DetectorURL
+	}
+	if c.Security.PromptInjection.Timeout == 0 {
+		c.Security.PromptInjection.Timeout = def.Security.PromptInjection.Timeout
+	}
+	if c.Security.PromptInjection.ProbeTimeout == 0 {
+		c.Security.PromptInjection.ProbeTimeout = def.Security.PromptInjection.ProbeTimeout
+	}
+	if c.Security.OCR.Command == "" {
+		c.Security.OCR.Command = def.Security.OCR.Command
+	}
+	if c.Security.OCR.Languages == "" {
+		c.Security.OCR.Languages = def.Security.OCR.Languages
+	}
+	if c.Security.OCR.Timeout == 0 {
+		c.Security.OCR.Timeout = def.Security.OCR.Timeout
+	}
 	for _, s := range c.Servers {
 		if s == nil {
 			continue
@@ -504,6 +570,29 @@ func (c *Config) Validate() error {
 	}
 	if !namespaceSeparatorRe.MatchString(c.NamespaceSeparator) {
 		return fmt.Errorf("namespace_separator must contain only letters, digits, '_', '-' or '.'")
+	}
+	if c.Security.PromptInjection.DetectorURL == "" {
+		return fmt.Errorf("security.prompt_injection.detector_url must not be empty")
+	}
+	if err := ValidateHTTPURL(c.Security.PromptInjection.DetectorURL); err != nil {
+		return fmt.Errorf("security.prompt_injection.detector_url: %w", err)
+	}
+	if c.Security.PromptInjection.Timeout <= 0 {
+		return fmt.Errorf("security.prompt_injection.timeout must be greater than zero")
+	}
+	if c.Security.PromptInjection.ProbeTimeout <= 0 {
+		return fmt.Errorf("security.prompt_injection.probe_timeout must be greater than zero")
+	}
+	if c.Security.OCR.Enabled {
+		if strings.TrimSpace(c.Security.OCR.Command) == "" {
+			return fmt.Errorf("security.ocr.command must not be empty when OCR is enabled")
+		}
+		if strings.TrimSpace(c.Security.OCR.Languages) == "" {
+			return fmt.Errorf("security.ocr.languages must not be empty when OCR is enabled")
+		}
+		if c.Security.OCR.Timeout <= 0 {
+			return fmt.Errorf("security.ocr.timeout must be greater than zero")
+		}
 	}
 	seenAgents := map[string]bool{}
 	for i, a := range c.Agents {

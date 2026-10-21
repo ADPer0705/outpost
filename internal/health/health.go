@@ -1,6 +1,8 @@
 // Package health defines the wire format of Outpost's health endpoint.
 package health
 
+import "time"
+
 // Path is the HTTP path of the health endpoint.
 const Path = "/health"
 
@@ -22,6 +24,32 @@ type Response struct {
 	Ready    int    `json:"ready"`    // enabled upstreams with StatusReady
 
 	Upstreams []Upstream `json:"upstreams"`
+	Security  *Security  `json:"security,omitempty"`
+}
+
+// Security reports the state of mandatory and optional security components.
+type Security struct {
+	Status          string   `json:"status"`
+	PromptInjection Detector `json:"prompt_injection"`
+	OCR             OCR      `json:"ocr"`
+}
+
+// Detector reports the prompt-injection classifier's health.
+type Detector struct {
+	Status    string    `json:"status"`
+	Detector  string    `json:"detector,omitempty"`
+	Model     string    `json:"model,omitempty"`
+	Revision  string    `json:"revision,omitempty"`
+	Labels    []string  `json:"labels,omitempty"`
+	CheckedAt time.Time `json:"checked_at,omitempty"`
+	Error     string    `json:"error,omitempty"`
+}
+
+// OCR reports whether image text extraction is enabled and available.
+type OCR struct {
+	Status  string `json:"status"`
+	Enabled bool   `json:"enabled"`
+	Error   string `json:"error,omitempty"`
 }
 
 // Upstream describes one upstream server in a health response.
