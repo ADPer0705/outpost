@@ -88,6 +88,12 @@ var commands = []command{
 		usage:   "outpost logs [--config FILE] [--follow] [--lines N]",
 		run:     (*App).logs,
 	},
+	{
+		name:    "models",
+		summary: "manage local model artifacts",
+		usage:   "outpost models pull [MODEL] [--variant VARIANT] [--force]",
+		run:     (*App).models,
+	},
 }
 
 // ============================================================================
