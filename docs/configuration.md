@@ -42,6 +42,17 @@ logging:
 metrics:
   enabled: true
   path: "/metrics"
+
+security:
+  prompt_injection:
+    detector_url: "http://127.0.0.1:8091"
+    timeout: 15s
+    probe_timeout: 5s
+  ocr:
+    enabled: false
+    command: tesseract
+    languages: eng
+    timeout: 20s
 ```
 
 ### `listen`
@@ -163,6 +174,50 @@ Metrics are served only in HTTP mode. `/health`, `/metrics` and `/events` are
 unauthenticated operator endpoints. A metrics path collision with `/mcp`,
 `/health` or `/events` is rejected at startup.
 
+### `security`
+
+Prompt-injection inspection is mandatory. There is deliberately no `enabled`
+field under `prompt_injection`; strict YAML parsing rejects one. Outpost probes
+the detector before accepting agents and exits if the probe fails.
+
+```yaml
+security:
+  prompt_injection:
+    detector_url: "http://127.0.0.1:8091"
+    timeout: 15s
+    probe_timeout: 5s
+  ocr:
+    enabled: false
+    command: tesseract
+    languages: eng
+    timeout: 20s
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `prompt_injection.detector_url` | `http://127.0.0.1:8091` | Base URL of a local Hugging Face TEI server serving the pinned classifier |
+| `prompt_injection.timeout` | `15s` | Timeout for one `/predict` classifier request |
+| `prompt_injection.probe_timeout` | `5s` | Timeout for startup and periodic `/health` + `/info` probes |
+| `ocr.enabled` | `false` | Enable local Tesseract image projection |
+| `ocr.command` | `tesseract` | Tesseract executable resolved through `PATH` or an absolute path |
+| `ocr.languages` | `eng` | Tesseract language argument (for example `eng+deu`) |
+| `ocr.timeout` | `20s` | Timeout for one OCR invocation |
+
+`detector_url` must be an absolute `http` or `https` URL without a query or
+fragment. It may contain a path prefix. It is expanded from `${VAR}` references
+at runtime.
+
+The detector must report exactly the `SAFE` and `INJECTION` labels and a
+sequence-classification model. Outpost uses the model-card threshold of `0.5`;
+the threshold, labels, chunk size, cache size and OCR projection are not
+configurable. See [security.md](security.md).
+
+If OCR is disabled, images are blocked rather than passed unscanned. If OCR is
+enabled but the configured command is unavailable at startup, Outpost exits
+with a configuration error. A runtime OCR failure marks OCR degraded and blocks
+the affected images. Unsupported audio, video and other binary content is also
+blocked. OCR reads image bytes from stdin and does not create temporary files.
+
 ## Environment references
 
 Only the braced form is expanded:
@@ -181,7 +236,9 @@ Rules:
 - A malformed reference (missing `}` or an invalid name) is left unchanged.
 - A valid reference to an unset variable expands to an empty string.
 - Expansion applies to `command`, `args`, `dir`, `url`, `env` values,
-  `headers`, `logging.file` and `logging.audit_file`.
+  `headers`, `logging.file`, `logging.audit_file`,
+  `security.prompt_injection.detector_url`, `security.ocr.command` and
+  `security.ocr.languages`.
 - The CLI saves the original, unexpanded document. It never writes expanded
   secrets back to disk.
 
@@ -219,6 +276,12 @@ servers:
     command: "/opt/outpost/bin/echo-server"
     restart: on-failure
     timeout: 30s
+
+security:
+  prompt_injection:
+    detector_url: "http://127.0.0.1:8091"
+    timeout: 15s
+    probe_timeout: 5s
 ```
 
 ### A single stdio agent
@@ -233,6 +296,12 @@ servers:
     transport: stdio
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
+
+security:
+  prompt_injection:
+    detector_url: "http://127.0.0.1:8091"
+    timeout: 15s
+    probe_timeout: 5s
 ```
 
 No agent token is needed in stdio mode. The client that launches Outpost is

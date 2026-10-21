@@ -5,7 +5,8 @@
 - Go `1.26.8` or newer (the installed toolchain used for verification was
   `go1.26.9`).
 - Network access only for `go mod download`; runtime tests use loopback and
-  temporary binaries.
+  temporary binaries. A real TEI model and Tesseract are not required for the
+  automated test suite.
 
 ## Build and test
 
@@ -41,6 +42,16 @@ directory. They cover:
   rewriting and `input_required` pass-through
 - a stdio agent interface, which also proves stdout is protocol-only
 - an older `2024-11-05` handshake against the stateless HTTP endpoint
+- security request blocking, result blocking, metadata sanitization and
+  quarantine, security health, metrics, `/events`, and startup failure without a
+  detector
+
+The e2e security tests use `internal/e2e/fake_detector_test.go`, a local
+TEI-compatible HTTP server that recognizes the `OUTPOST_E2E_INJECTION` marker.
+It implements only `/health`, `/info` and `/predict`; no model is downloaded or
+run. Unit tests cover the TEI client, Tesseract adapter, inspector, cache,
+chunking, fail-closed behavior, MCP extraction, metadata policy, interceptor
+enforcement and audit records.
 
 `go test -short ./...` skips the e2e package's expensive binary builds.
 
@@ -56,8 +67,12 @@ directory. They cover:
 | `internal/upstream` | Connection supervisors, transports, request forwarding |
 | `internal/router` | Exposed-name/URI routing and template matching |
 | `internal/gateway` | Agent-facing MCP server and registry reconciliation |
-| `internal/interceptor` | Request event model, chain and audit interceptor |
-| `internal/server` | Wiring, HTTP routes, health, startup/shutdown |
+| `internal/interceptor` | Request event model, chain, security enforcement and audit interceptor |
+| `internal/security` | Generic artifacts, detector/OCR interfaces, inspector, cache, status |
+| `internal/security/mcpguard` | MCP request/result extraction, schema/metadata walking, sanitization/quarantine |
+| `internal/security/detector/tei` | TEI classifier probe and prediction client |
+| `internal/security/ocr` | Optional Tesseract image-to-text adapter |
+| `internal/server` | Wiring, detector probe, HTTP routes, health, startup/shutdown |
 | `internal/telemetry` | Logging, audit, metrics and event bus |
 | `internal/health` | Health wire types |
 | `internal/version` | Version variables overridden by linker flags |
@@ -71,8 +86,22 @@ directory. They cover:
 - Keep raw configuration values unexpanded until runtime. Configuration saves
   must preserve `${VAR}` references.
 - Validate unknown YAML fields and invalid durations at load time.
-- Treat upstream-provided values as untrusted for shape, not for policy: skip
-  nil items, malformed schemas and invalid templates rather than crashing.
+- Treat upstream-provided values as untrusted for both shape and content: skip
+  nil items, malformed schemas and invalid templates rather than crashing, and
+  route every text-bearing request/result/metadata field through the security
+  adapter. New MCP fields or protocol types must be added to extraction and
+  tests; do not assume an unlisted field is safe.
+- Security must stay fail-closed. A missing inspector, detector error, malformed
+  detector response, unscannable binary content or unknown label is a blocking
+  condition, never a bypass. Prompt-injection protection has no configuration
+  switch.
+- Keep policy-independent primitives in `internal/security`; put MCP-specific
+  field knowledge in `internal/security/mcpguard`. Report findings by path and
+  content hash, never by copying flagged content into logs, events or audit.
+- Preserve the fixed detector contract: labels `SAFE`/`INJECTION`, model-card
+  threshold `0.5`, no training, benchmarking or threshold calibration in this
+  repository. Pin external model/tool revisions in documentation and deployment
+  examples.
 - Preserve MCP params and result fields when forwarding. When adding a new
   method, copy `_meta`, `inputResponses` and `requestState` where the SDK type
   provides them.

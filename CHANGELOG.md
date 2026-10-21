@@ -41,9 +41,27 @@ Initial release.
 
 - `/mcp` requires a bearer token when agents are configured; `/health`,
   `/metrics` and `/events` remain unauthenticated operator endpoints.
+- Mandatory, non-disableable prompt-injection inspection of MCP requests,
+  results, error strings, structured content, schemas, annotations, icons,
+  server instructions and discovery metadata using a local classifier served by
+  TEI (`Horizon-Labs/prompt-injection-guard-base`, pinned revision, `SAFE`/
+  `INJECTION` labels, model-card threshold `0.5`).
+- Fail-closed enforcement: content findings block whole requests/results,
+  descriptive metadata is replaced with a placeholder, structural metadata
+  quarantines the item, unsupported binary content is blocked, and detector
+  failures block scans. Startup fails if the detector cannot be probed.
+- Optional local Tesseract OCR for image text projection; images are blocked
+  when OCR is disabled or fails.
+- Security health, `outpost_security_*` Prometheus metrics, `security.finding`
+  SSE events and audit security records that contain labels, scores, paths and
+  content hashes but never flagged content.
+- Unit, regression and end-to-end security coverage using a local
+  TEI-compatible fake detector, including request/result blocking, metadata
+  sanitization/quarantine, health, metrics, events and startup failure.
 - Audit records intentionally contain request metadata rather than full
   request/response payloads.
-- No sandbox or per-agent authorization policy is included yet. See
+- No sandbox, per-agent authorization policy, taint tracking or multi-turn
+  semantic detection is included yet. See
   [Known limitations](README.md#known-limitations) and
   [docs/security.md](docs/security.md).
 

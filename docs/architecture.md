@@ -7,10 +7,14 @@ Outpost is a process that owns two kinds of MCP connections at once:
 - **Upstream-facing:** one MCP client per configured server, over stdio or
   Streamable HTTP.
 
-The design goal in `0.0.1` is transparency, not policy enforcement. Names,
-arguments, metadata, input-required state and result content are preserved as
-far as the MCP wire types allow; only names and resource URIs are deliberately
-rewritten to avoid collisions.
+The design goal in `0.0.1` is transparent forwarding with mandatory security
+inspection. Names, arguments, metadata, input-required state and result content
+are preserved as far as the MCP wire types allow; only names and resource URIs
+are deliberately rewritten to avoid collisions, and content that the security
+layer refuses is not forwarded. The security design is layered: generic
+artifact/detector/OCR primitives live in `internal/security`, MCP-specific
+extraction and policy live in `internal/security/mcpguard`, and enforcement is
+an interceptor that runs before audit.
 
 ## Components
 
@@ -22,8 +26,12 @@ rewritten to avoid collisions.
 | Transports | `internal/upstream/transport.go` | Build stdio and Streamable HTTP clients; inject headers; manage child process groups |
 | Router | `internal/router` | Map exposed tool/prompt names and resource URIs back to upstream items |
 | Gateway | `internal/gateway` | Agent-facing MCP server, registry reconciliation, forwarding and URI rewriting |
-| Interceptors | `internal/interceptor` | Request lifecycle seam; currently audit + metrics |
-| Server wiring | `internal/server` | Startup barrier, HTTP mux, health/metrics/events, shutdown |
+| Interceptors | `internal/interceptor` | Request lifecycle seam; mandatory security enforcement, audit and metrics |
+| Security core | `internal/security` | Artifacts, detector/OCR interfaces, fail-closed inspector, cache, health |
+| MCP security adapter | `internal/security/mcpguard` | Request/result extraction, schema/metadata walking, sanitization and quarantine |
+| Detector client | `internal/security/detector/tei` | Local TEI `/health`, `/info` and `/predict` client |
+| OCR adapter | `internal/security/ocr` | Optional local Tesseract image-to-text projection |
+| Server wiring | `internal/server` | Startup probe, HTTP mux, health/metrics/events, shutdown |
 | Telemetry | `internal/telemetry` | Logging, audit JSONL, in-process event bus, Prometheus exposition |
 | Identity | `internal/agent`, `internal/credential` | Bearer-token verification and Argon2id storage |
 
@@ -31,16 +39,19 @@ rewritten to avoid collisions.
 
 1. The CLI loads the raw YAML, applies command-line overrides and validates it.
 2. `server.New` expands `${VAR}` references, validates the runtime config,
-   opens the audit trail and log sinks, constructs the upstream manager, the
-   gateway and the interceptor chain.
-3. `Server.Run` starts one supervisor for each enabled upstream.
-4. Outpost waits up to **five seconds** for every enabled upstream to become
+   opens the audit trail and log sinks, and constructs the detector, optional
+   OCR extractor, inspector and interceptor chain.
+3. Outpost probes the detector. It must be reachable, serve a sequence
+   classifier, and expose exactly `SAFE` and `INJECTION`. Failure is fatal:
+   there is no unprotected mode.
+4. `Server.Run` starts one supervisor for each enabled upstream.
+5. Outpost waits up to **five seconds** for every enabled upstream to become
    ready. This makes the first agent `tools/list` include upstream features
    instead of only Outpost's built-ins. If the deadline expires, Outpost logs a
    warning and starts anyway.
-5. The gateway reconciles the registry once more, then Outpost starts either
-   the stdio server or the HTTP listener.
-6. On cancellation (SIGINT/SIGTERM or EOF on stdio), Outpost shuts down the HTTP
+6. The gateway scans server and feature metadata, reconciles the registry once
+   more, then Outpost starts either the stdio server or the HTTP listener.
+7. On cancellation (SIGINT/SIGTERM or EOF on stdio), Outpost shuts down the HTTP
    server, stops upstream supervisors, closes child connections and closes the
    audit/log files.
 
@@ -57,7 +68,8 @@ Each `ServerConn` owns its configuration and an independent supervisor loop:
    capabilities.
 4. Discover tools, prompts, resources and resource templates (only for the
    capabilities the upstream advertised).
-5. Publish the registry and set state to `ready`.
+5. Publish the snapshot and set state to `ready`. Before the gateway exposes
+   any of it, every metadata field, schema string and server string is scanned.
 6. Wait for the session to end, or for list-change notifications that trigger a
    refresh pump.
 7. On disconnect, keep the last lists for diagnostics but stop exposing them
@@ -72,7 +84,9 @@ upstream is never published as `ready` with an empty registry.
 
 The manager serializes refreshes per connection with `refreshMu`. Registry
 reconciliation is serialized by the gateway with its own `refreshMu`, so a slow
-list cannot overwrite a newer registry.
+list cannot overwrite a newer registry. Metadata inspection is bounded by a
+two-minute context; if the detector cannot complete the scan, affected items
+are quarantined rather than exposed unscanned.
 
 There is also a five-minute periodic refresh across all connected upstreams, a
 safety net for servers that do not emit list-change notifications.
@@ -127,12 +141,16 @@ gateway.
 On every change, the gateway:
 
 1. Takes an immutable snapshot of every upstream.
-2. Selects only `ready` upstreams.
-3. Builds desired maps of names/URIs and their fingerprints.
-4. Rebuilds the router atomically.
-5. Removes items that disappeared, adds new items, and replaces definitions
+2. Scans server-level instructions, implementation metadata and error strings;
+   sanitized copies are used by discovery tools and health.
+3. Selects only `ready` upstreams and scans every tool, prompt, resource and
+   resource-template definition.
+4. Drops quarantined items and builds desired maps of names/URIs and their
+   fingerprints.
+5. Rebuilds the router atomically.
+6. Removes items that disappeared, adds new items, and replaces definitions
    whose JSON fingerprint changed.
-6. Publishes a `registry.refresh` event for the operator SSE stream.
+7. Publishes a `registry.refresh` event for the operator SSE stream.
 
 The SDK's list-change notifications are emitted by the underlying MCP server as
 items are added or removed. Agents that subscribe receive them; older protocol
@@ -143,14 +161,20 @@ revisions may observe changes only on their next list request.
 ### Tool call
 
 ```
-agent -> gateway.handleTool
-      -> router.ResolveTool
-      -> interceptor.Before (audit)
+agent -> gateway.rejectUnknown (SDK-level unknown identifiers get a generic error)
+      -> gateway.handleTool
+      -> router.ResolveTool (unknown identifiers are not echoed)
+      -> interceptor.Before (security, then audit)
       -> manager.CallTool -> upstream session.CallTool
       -> result URI rewriting
-      -> interceptor.After (audit, metrics, event)
+      -> interceptor.After (security result/error scan, then audit/metrics/event)
       -> agent
 ```
+
+The security interceptor is first in the chain. Its request decision is in the
+event before the audit interceptor writes the request record; its result/error
+decision is final before the audit record is written. A finding replaces the
+agent-visible error with a generic policy error.
 
 Prompt, resource and completion paths follow the same pattern with their
 respective SDK types. The gateway copies `_meta`, `inputResponses` and
@@ -168,9 +192,10 @@ elicitation or sampling requests itself.
 ### Built-in tools
 
 Built-in tools go through the same interceptor chain as forwarded tools for
-audit and metrics, with `server: outpost` and the built-in tool name. Their
-structured content is JSON, and their text content is the same JSON pretty
-printed.
+security, audit and metrics, with `server: outpost` and the built-in tool name.
+Their structured content is JSON, and their text content is the same JSON pretty
+printed. Server metadata returned by the discovery tools is always the scanned
+copy, never the raw upstream snapshot.
 
 ## Concurrency and failure handling
 
@@ -188,11 +213,19 @@ printed.
 - Upstream calls are bounded by the configured per-server timeout (default
   `60s`). Connection establishment and list operations have separate 30-second
   bounds.
+- Detector calls are bounded by `security.prompt_injection.timeout` (default
+  `15s`); health probes use `probe_timeout` (default `5s`). A detector failure
+  is a blocking condition, not a pass-through.
+- The verdict cache is a bounded LRU with a 24-hour TTL. It is bypassed for
+  cache hits while detector health is false.
 
 ## Deliberate non-goals in this version
 
 - No legacy HTTP+SSE, WebSocket or multi-version compatibility shim beyond what
   the Go SDK provides.
-- No policy decisions, sandboxing or capability authorization.
+- No multi-turn semantic attack detection, taint tracking, sandboxing,
+  per-agent capability authorization or rate limiting.
+- No model training, benchmarking or threshold calibration; the detector is a
+  pinned existing model served locally.
 - No persistent session state for the agent-facing HTTP endpoint.
 - No built-in TLS listener or GUI.

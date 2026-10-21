@@ -6,11 +6,12 @@ Outpost is an MCP proxy for home labs. It presents many upstream MCP servers
 as one MCP server, so an agent can discover and use tools, prompts, resources,
 resource templates and completions from a single endpoint.
 
-It is deliberately a **plain proxy** in this version: a transparent bridge, not
-a policy engine. Every proxied call and result already passes through one
-interceptor seam, so auditing exists today and sandboxing, prompt-injection
-detection, taint tracking and per-agent policy can be added later without
-rewiring the transports or routing layer.
+It is a transparent bridge with a mandatory security layer. Every proxied
+request and result passes through one interceptor seam, and every text-bearing
+MCP value is inspected by a local prompt-injection classifier before it reaches
+an agent or an upstream. Auditing, sandboxing, taint tracking and per-agent
+policy can be added through the same security architecture without rewiring the
+transports or routing layer.
 
 ## What it does
 
@@ -23,8 +24,13 @@ rewiring the transports or routing layer.
   resource URIs and completion requests.
 - Supervises upstream connections and reconnects on failure.
 - Propagates upstream list changes to agents that subscribe to them.
+- Inspects requests, results, errors, schemas and metadata for prompt injection
+  with a local classifier; blocks or quarantines findings and fails closed if
+  the detector is unavailable.
+- Optionally projects images through local Tesseract OCR; unsupported binary
+  content is blocked rather than passed unscanned.
 - Records structured logs, a JSONL audit trail, Prometheus metrics and an SSE
-  event stream.
+  event stream, including security verdicts.
 
 There is no legacy HTTP+SSE transport, no WebSocket transport, and no MCP
 protocol-version pinning. The Go MCP SDK negotiates a revision independently
@@ -45,7 +51,8 @@ upgrading the SDK widens support.
    ┌─────────────────────────────────────────────────────────────────┐
    │                            O U T P O S T                        │
    │  gateway  │  router  │  upstream manager  │  interceptors       │
-   │  (mcp.Server)  (names)   (mcp.Client × N)      (audit)            │
+   │  (mcp.Server)  (names)   (mcp.Client × N)   (security, audit)    │
+   │                    security inspector (TEI classifier)           │
    └─────────────────────────────────────────────────────────────────┘
                                  │
                      slog · JSONL audit · Prometheus · event bus
@@ -59,8 +66,14 @@ upgrading the SDK widens support.
 - **Upstream manager** runs one supervisor per configured server: connect,
   discover capabilities and lists, notify the gateway, watch for list changes,
   and reconnect with backoff according to the restart policy.
-- **Interceptors** wrap forwarded and built-in calls. Version `0.0.1` ships the
-  audit interceptor, which writes audit records and request metrics.
+- **Interceptors** wrap forwarded and built-in calls. The mandatory
+  prompt-injection interceptor runs before the audit interceptor, so audit
+  records contain the final enforcement decision. The audit interceptor writes
+  audit records and request metrics.
+- **Security** (`internal/security`) is policy-independent inspection:
+  artifacts, detector and OCR interfaces, fail-closed decisions, caching and
+  health. `internal/security/mcpguard` maps MCP requests, results, schemas and
+  metadata onto that pipeline.
 - **Telemetry** provides structured logs, the audit trail, Prometheus metrics
   and the `/events` bus.
 
@@ -91,6 +104,13 @@ make example-server
 
 # Add an agent identity. The bearer token is printed once.
 ./bin/outpost agent add claude
+
+# Start the mandatory prompt-injection detector (local TEI on port 8091).
+# Outpost refuses to start if this probe fails.
+docker run --rm --name outpost-detector -p 127.0.0.1:8091:80 \
+  ghcr.io/huggingface/text-embeddings-inference:cpu-1.9 \
+  --model-id Horizon-Labs/prompt-injection-guard-base \
+  --revision 495ee67524911c8409f7aec7b5f135b94aef15ea
 
 # Run the HTTP interface (default 127.0.0.1:8090/mcp)
 ./bin/outpost serve
@@ -192,15 +212,28 @@ logging:
 metrics:
   enabled: true
   path: "/metrics"
+
+# Prompt-injection inspection is mandatory; there is no enabled switch.
+security:
+  prompt_injection:
+    detector_url: "http://127.0.0.1:8091"
+    timeout: 15s
+    probe_timeout: 5s
+  ocr:                       # optional; disabled means images are blocked
+    enabled: false
+    command: tesseract
+    languages: eng
+    timeout: 20s
 ```
 
 ### Environment references
 
 Upstream secrets and paths may use `${VAR}` references. Expansion happens at
 runtime, in `command`, `args`, `dir`, `url`, environment values, headers,
-`logging.file` and `logging.audit_file`. Only the braced form is expanded; a
-bare `$VAR` stays literal. An unset but syntactically valid reference becomes
-an empty string.
+`logging.file`, `logging.audit_file`,
+`security.prompt_injection.detector_url`, `security.ocr.command` and
+`security.ocr.languages`. Only the braced form is expanded; a bare `$VAR` stays
+literal. An unset but syntactically valid reference becomes an empty string.
 
 The CLI always writes the **unexpanded** document back to disk, so secrets are
 not persisted accidentally. Treat the configuration as a secret store: it is
@@ -212,6 +245,8 @@ credentials.
 - HTTP bind `127.0.0.1:8090`, MCP path `/mcp`, metrics path `/metrics`.
 - Namespace separator `__`; logging level `info`, format `json`.
 - Per-upstream timeout `60s`; restart policy `on-failure`.
+- Detector URL `http://127.0.0.1:8091`, request timeout `15s`, probe timeout
+  `5s`; OCR disabled by default.
 - Server names allow letters, digits, `_` and `-`.
 - HTTP upstream URLs must be absolute `http`/`https` URLs with a hostname.
 - HTTP paths must be static, begin with `/`, and must not collide.
@@ -220,10 +255,12 @@ credentials.
 
 ## Runtime behavior
 
-**Startup.** Outpost starts all enabled upstream supervisors, waits up to five
-seconds for them to become ready, and publishes the registry before accepting
-agents. If an upstream is slow or unavailable, Outpost logs a warning and
-starts serving anyway; built-in discovery tools remain available. A failure
+**Startup.** Outpost probes the mandatory detector first and exits if it is
+unreachable or does not expose exactly the `SAFE` and `INJECTION` labels. It
+then starts all enabled upstream supervisors, waits up to five seconds for them
+to become ready, scans upstream metadata, and publishes the registry before
+accepting agents. If an upstream is slow or unavailable, Outpost logs a warning
+and starts serving anyway; built-in discovery tools remain available. A failure
 during the initial feature discovery is treated as a failed connection, so an
 upstream is never reported as `ready` with an undiscovered or empty registry.
 
@@ -243,7 +280,10 @@ Resource reads and completions are forwarded with the original names/URIs.
 Resource links and embedded resources returned in results are rewritten into
 the `outpost://` namespace.
 
-**Caching.** Agent-facing list operations advertise a 30-second cache TTL;
+**Caching.** In addition to the MCP list caches, the security inspector keeps a
+bounded in-memory cache of classifier verdicts keyed by exact content. It only
+avoids repeated detector calls; it never bypasses the detector while detector
+health is failing. Agent-facing list operations advertise a 30-second cache TTL;
 discovery responses advertise five minutes. Upstream list-change notifications
 invalidate the registry and are delivered to agents that support/subscribe to
 them. Agents that do not receive unsolicited list-change notifications observe
@@ -265,15 +305,24 @@ not the MCP transport.
   outcome, protocol version and session ID), not full request/response
   payloads. By default it is `audit.jsonl` beside the config file.
 - **Metrics.** Prometheus text format at `/metrics` when enabled:
-  `outpost_requests_total`, `outpost_request_duration_seconds` and
-  `outpost_upstream_up`. Metrics are process-local and reset on restart.
+  `outpost_requests_total`, `outpost_request_duration_seconds`,
+  `outpost_upstream_up`, `outpost_security_detector_up`,
+  `outpost_security_scans_total`, `outpost_security_blocks_total`,
+  `outpost_security_findings_total`, `outpost_security_metadata_scans_total`
+  and `outpost_security_scan_duration_seconds`. Metrics are process-local and
+  reset on restart.
 - **Health.** `GET /health` always returns HTTP 200. Read the `status` field:
   `ok`, `starting` or `degraded`. It reports configured/enabled/disabled/ready
   counts and per-upstream discovered feature counts, restarts and the last
-  connection/refresh error. Disabled upstreams do not affect aggregate status.
-- **Events.** `GET /events` streams best-effort `upstream.state`,
-  `tool.call` and `registry.refresh` events. Slow subscribers drop events
-  rather than blocking the proxy.
+  connection/refresh error. It also reports `security.prompt_injection` and
+  `security.ocr` status. Security degradation takes precedence over upstream
+  readiness in the aggregate status. Disabled upstreams do not affect
+  aggregate status.
+- **Events.** `GET /events` streams best-effort `upstream.state`, `tool.call`,
+  `registry.refresh` and `security.finding` events. Security events identify the
+  phase (`request`, `result` or `metadata`), action, category, detector, path
+  and content hash; they never contain the flagged content. Slow subscribers
+  drop events rather than blocking the proxy.
 
 The discovery tools count only features that were successfully registered on
 the agent-facing server. `/health` counts discovered features, which can be
@@ -292,9 +341,16 @@ or `outpost_server_info` for the agent-visible view.
   access control when exposing it beyond localhost.
 - **No TLS listener.** Terminate TLS in a reverse proxy if the HTTP interface
   crosses an untrusted network.
+- **Prompt-injection inspection.** A local sequence classifier examines all
+  text-bearing request, result, error, schema and metadata fields. Content
+  findings block the whole request or result; descriptive metadata is replaced
+  with a placeholder; names, URIs, schema keys and other structural strings
+  quarantine the affected item. Images are OCR'd only when OCR is enabled and
+  working; audio, video and other binary content are blocked. See
+  [docs/security.md](docs/security.md).
 - **No authorization policy.** Every authenticated agent can use every exposed
-  upstream tool, prompt and resource. The interceptor seam exists, but policy
-  enforcement and sandboxing are not implemented in `0.0.1`.
+  upstream tool, prompt and resource. The interceptor seam exists, but per-agent
+  policy and sandboxing are not implemented in `0.0.1`.
 - **Stdio trust.** Stdio has no bearer authentication; it trusts the local
   process that launches it and the child processes configured as upstreams.
 
@@ -303,8 +359,9 @@ notes.
 
 ## Known limitations
 
-- `0.0.1` is a bridge. There is no sandbox, per-agent capability policy,
-  prompt-injection detection, taint tracking or rate limiting yet.
+- Prompt-injection detection is single-turn and probabilistic. It does not
+  implement multi-turn semantic detection, taint tracking, per-agent capability
+  policy, sandboxing or rate limiting yet.
 - Only stdio and Streamable HTTP are supported. Legacy HTTP+SSE and WebSocket
   transports are not exposed.
 - MCP protocol versions follow the Go SDK. There is no per-instance version
@@ -327,6 +384,10 @@ notes.
   name collisions or invalid schemas can make the agent-visible set smaller.
 - Health, metrics and events are unauthenticated; there is no built-in TLS,
   mTLS or custom CA configuration, and no GUI yet.
+- The detector, OCR projection, chunking and classifier threshold are fixed in
+  code; there is no off switch or per-deployment tuning. A real TEI/model smoke
+  test is not part of the automated suite because it requires Docker and a model
+  download; tests use a TEI-compatible fake detector.
 
 ## Development
 
@@ -345,8 +406,11 @@ make tidy
 The end-to-end tests build the real binaries and cover HTTP and stdio agent
 interfaces, HTTP and stdio upstreams, resource templates and completion,
 result URI rewriting, input-required forwarding, list-change propagation and
-legacy protocol negotiation. See [docs/development.md](docs/development.md) for
-the package layout and testing notes.
+legacy protocol negotiation. Security tests use a local TEI-compatible fake
+detector and cover request/result blocking, metadata sanitization and
+quarantine, health, metrics, events and startup failure without a detector.
+See [docs/development.md](docs/development.md) for the package layout and
+testing notes.
 
 ## Documentation
 
