@@ -4,8 +4,12 @@
 
 - Go `1.26.8` or newer (the installed toolchain used for verification was
   `go1.26.9`).
-- Network access only for `go mod download`; runtime tests use loopback and
-  temporary binaries. A real TEI model and Tesseract are not required for the
+- Rust and Cargo for the detector worker (`make detector`). The Go build and
+  the automated test suite run without them; only the opt-in real-model test
+  and manual runs need the worker binary.
+- Network access only for `go mod download` and the first `cargo build`
+  (crates plus the ORT archive). Runtime tests use loopback and temporary
+  binaries. Real model artifacts and Tesseract are not required for the
   automated test suite.
 
 ## Build and test
@@ -13,6 +17,7 @@
 ```sh
 make build            # bin/outpost
 make example-server   # bin/echo-server
+make detector         # bin/outpost-detector (Rust; needs cargo)
 make test             # all unit and e2e tests
 make test-short       # skips tests marked testing.Short
 make vet
@@ -43,15 +48,30 @@ directory. They cover:
 - a stdio agent interface, which also proves stdout is protocol-only
 - an older `2024-11-05` handshake against the stateless HTTP endpoint
 - security request blocking, result blocking, metadata sanitization and
-  quarantine, security health, metrics, `/events`, and startup failure without a
-  detector
+  quarantine, security health, metrics, `/events`, and startup failure without
+  model artifacts or a working worker
 
-The e2e security tests use `internal/e2e/fake_detector_test.go`, a local
-TEI-compatible HTTP server that recognizes the `OUTPOST_E2E_INJECTION` marker.
-It implements only `/health`, `/info` and `/predict`; no model is downloaded or
-run. Unit tests cover the TEI client, Tesseract adapter, inspector, cache,
+The e2e security tests build `internal/testutil/fakeworker`, a small Go binary
+that speaks the worker's stdio protocol and classifies by the
+`OUTPOST_E2E_INJECTION` marker. It also implements several failure modes (hang,
+exit, die mid-response, malformed frames) used by the supervisor tests. No
+model is downloaded or run. Unit tests cover the worker client, model
+resolution and pull verification, the Tesseract adapter, inspector, cache,
 chunking, fail-closed behavior, MCP extraction, metadata policy, interceptor
 enforcement and audit records.
+
+An opt-in test runs the real Rust worker against real artifacts:
+
+```sh
+make detector
+OUTPOST_REAL_MODEL=1 \
+OUTPOST_REAL_MODEL_DIR=/path/to/dir-with-model.onnx-and-tokenizer.json \
+OUTPOST_DETECTOR_PATH=$PWD/detector/target/release/outpost-detector \
+go test ./internal/security/detector/worker/ -run TestRealModel
+```
+
+It only checks the plumbing — labels for one benign and one obviously malicious
+string — not model quality.
 
 `go test -short ./...` skips the e2e package's expensive binary builds.
 
@@ -70,8 +90,11 @@ enforcement and audit records.
 | `internal/interceptor` | Request event model, chain, security enforcement and audit interceptor |
 | `internal/security` | Generic artifacts, detector/OCR interfaces, inspector, cache, status |
 | `internal/security/mcpguard` | MCP request/result extraction, schema/metadata walking, sanitization/quarantine |
-| `internal/security/detector/tei` | TEI classifier probe and prediction client |
+| `internal/security/detector/worker` | Supervised ONNX worker client; probe and classify protocol |
+| `internal/security/models` | Pinned model manifest, cache resolution, verified `models pull` downloads |
+| `detector/` | Rust ONNX worker: tokenizer windowing and batched local inference |
 | `internal/security/ocr` | Optional Tesseract image-to-text adapter |
+| `internal/testutil` | Fake worker binary and shared test helpers |
 | `internal/server` | Wiring, detector probe, HTTP routes, health, startup/shutdown |
 | `internal/telemetry` | Logging, audit, metrics and event bus |
 | `internal/health` | Health wire types |
@@ -100,8 +123,9 @@ enforcement and audit records.
   content hash, never by copying flagged content into logs, events or audit.
 - Preserve the fixed detector contract: labels `SAFE`/`INJECTION`, model-card
   threshold `0.5`, no training, benchmarking or threshold calibration in this
-  repository. Pin external model/tool revisions in documentation and deployment
-  examples.
+  repository. External model artifacts are pinned in
+  `internal/security/models` (repository revision, SHA-256 and size); change a
+  pin only deliberately, together with its documentation.
 - Preserve MCP params and result fields when forwarding. When adding a new
   method, copy `_meta`, `inputResponses` and `requestState` where the SDK type
   provides them.

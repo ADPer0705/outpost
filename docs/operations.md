@@ -11,14 +11,10 @@ registries, and shutting it down cleanly.
 outpost serve --config /etc/outpost/config.yaml
 ```
 
-Start the local detector first; Outpost exits if its startup probe fails:
-
-```sh
-docker run --rm --name outpost-detector -p 127.0.0.1:8091:80 \
-  ghcr.io/huggingface/text-embeddings-inference:cpu-1.9 \
-  --model-id Horizon-Labs/prompt-injection-guard-base \
-  --revision 495ee67524911c8409f7aec7b5f135b94aef15ea
-```
+Outpost starts its detector worker itself. Build it with `make detector` and
+install the model artifacts once with `outpost models pull` (see
+[security.md](security.md)). Outpost exits if the worker or the artifacts are
+missing or the startup probe fails.
 
 The default endpoint is `http://127.0.0.1:8090/mcp`, with `/health`, `/metrics`
 and `/events` on the same listener. Logs go to stdout; when
@@ -39,11 +35,11 @@ logs go to stderr. Do not add wrapper scripts that print to stdout.
 
 ### Startup behavior
 
-Outpost probes the mandatory prompt-injection detector before doing anything
-else. If the detector is unreachable, is not a sequence classifier, or does not
-expose exactly `SAFE` and `INJECTION`, startup fails with
-`mandatory prompt-injection detector unavailable`. There is no unprotected
-mode.
+Outpost starts its mandatory prompt-injection detector worker before doing
+anything else. If the configured model artifacts are missing, the worker
+cannot start, or its probe does not report exactly `SAFE` and `INJECTION`,
+startup fails with `mandatory prompt-injection detector unavailable`. There is
+no unprotected mode.
 
 After the probe succeeds, Outpost starts enabled upstreams and waits up to five
 seconds for all of them to become ready. It scans upstream metadata, publishes
@@ -92,7 +88,7 @@ contains:
   "status": "ok",
   "prompt_injection": {
     "status": "ok",
-    "detector": "tei",
+    "detector": "onnx",
     "model": "...",
     "revision": "...",
     "labels": ["INJECTION", "SAFE"],
@@ -184,29 +180,30 @@ names are hashed when the item is quarantined.
 
 ### Detector lifecycle
 
-The detector is part of the security boundary and must be running before
-Outpost. Outpost probes it at startup and every 30 seconds. A failed probe marks
-the detector degraded, sets `outpost_security_detector_up` to `0`, and makes
-content scans fail closed. A successful scan or probe restores health; the gauge
-updates at the next probe.
+The detector is a supervised child process of Outpost; there is nothing to
+start separately. Outpost starts it, probes it at startup and every 30 seconds,
+and restarts it if it exits. A failed probe marks the detector degraded, sets
+`outpost_security_detector_up` to `0`, and makes content scans fail closed. A
+successful scan or probe restores health; the gauge updates at the next probe.
 
-If the detector is restarted, keep the endpoint stable (`127.0.0.1:8091` by
-default). Outpost reconnects on the next probe/scan; there is no manual reset.
-A failed scan during the outage blocks the request/result; the operator sees a
-security finding with `category: unscannable` or a scan error in health.
+If the worker exits unexpectedly, scans fail closed until a probe or scan
+succeeds and the supervisor restarts it. There is no manual reset. A worker
+binary that cannot be found or started is a startup error.
 
-### Model and detector pinning
+### Model and worker pinning
 
-Outpost expects TEI serving
-`Horizon-Labs/prompt-injection-guard-base` at revision
-`495ee67524911c8409f7aec7b5f135b94aef15ea`. The compiled client validates only
-that the endpoint advertises a sequence-classification model with `SAFE` and
-`INJECTION` labels; it does not compare the model ID or revision at runtime.
-Pin both in your container command so a restart does not silently change
-detection behavior.
+Model artifacts are pinned in Outpost's compiled manifest: repository revision,
+SHA-256 and exact size of every file. `outpost models pull` verifies each file
+before installing it, and Outpost resolves the configured `model` and
+`variant` from that manifest at startup. No runtime path downloads or swaps a
+model silently.
 
-Do not expose the detector port to untrusted networks. It receives inspected
-text. There is no detector authentication in the current client.
+The worker binary is located through `OUTPOST_DETECTOR_PATH`, next to the
+`outpost` executable, or `bin/outpost-detector`. Keep it on local disk with the
+rest of the installation. It is statically linked against ONNX Runtime and has
+no additional shared libraries to carry. A custom `model_dir` bypasses the
+cache and the manifest download, so it is the operator's responsibility to pin
+those files.
 
 ### OCR
 
@@ -289,8 +286,8 @@ Check this deliberately before exposing the listener.
 | Upstream repeatedly restarts | Inspect the `error` field and structured logs; verify command, URL, headers and environment; check timeout |
 | Resource read returns unknown resource | Resource must be in the discovered list; use `outpost_server_info` for the exact exposed URI; templates need a matching concrete URI |
 | Audit file is empty | Requests must reach the proxy; audit path is beside the config unless `logging.audit_file` is set; check file permissions |
-| Startup says detector unavailable | Start TEI on `security.prompt_injection.detector_url`; check `/health` and `/info`; confirm it serves a sequence classifier with `SAFE` and `INJECTION` labels |
-| Everything is blocked after detector restart | Outpost fails closed until its next probe/scan succeeds; check `outpost_security_detector_up` and `/health.security` |
+| Startup says detector unavailable | Model artifacts installed for the configured `model`/`variant` (`outpost models pull`); worker binary present (`make detector`, `OUTPOST_DETECTOR_PATH`); `security.prompt_injection` in `/health` for the probe error |
+| Everything is blocked after the detector worker exits | Outpost fails closed until a restart/probe succeeds; check `outpost_security_detector_up` and `/health.security.prompt_injection` |
 | Images are blocked | OCR is disabled, the command failed, or the image content was flagged; check `security.ocr` health and Outpost logs |
 | Tool disappears after an upstream change | Its name/URI/schema may contain flagged structural metadata and was quarantined; inspect security metadata events and logs |
 | A benign result was blocked | The fixed classifier threshold flagged it; inspect the security event hash/path and the upstream content, then change the upstream content or accept the block |

@@ -43,11 +43,14 @@ metrics:
   path: "/metrics"
 
 # Prompt-injection inspection is mandatory. There is deliberately no enabled
-# switch. Start the pinned local TEI detector before `outpost serve`; Outpost
-# exits if the detector probe fails.
+# switch. Install the pinned model artifacts once with `outpost models pull`;
+# Outpost starts its local detector worker itself and exits if the startup
+# probe fails.
 security:
   prompt_injection:
-    detector_url: "http://127.0.0.1:8091"
+    model: prompt-injection-guard-small
+    variant: fp32
+    # model_dir: ""          # optional: use artifacts from this directory
     timeout: 15s
     probe_timeout: 5s
 

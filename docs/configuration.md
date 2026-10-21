@@ -45,7 +45,8 @@ metrics:
 
 security:
   prompt_injection:
-    detector_url: "http://127.0.0.1:8091"
+    model: prompt-injection-guard-small
+    variant: fp32
     timeout: 15s
     probe_timeout: 5s
   ocr:
@@ -177,13 +178,16 @@ unauthenticated operator endpoints. A metrics path collision with `/mcp`,
 ### `security`
 
 Prompt-injection inspection is mandatory. There is deliberately no `enabled`
-field under `prompt_injection`; strict YAML parsing rejects one. Outpost probes
-the detector before accepting agents and exits if the probe fails.
+field under `prompt_injection`; strict YAML parsing rejects one. Outpost starts
+the detector worker, verifies its labels and exits if the model, the worker or
+the probe is missing.
 
 ```yaml
 security:
   prompt_injection:
-    detector_url: "http://127.0.0.1:8091"
+    model: prompt-injection-guard-small
+    variant: fp32
+    # model_dir: ""            # optional: overrides the model cache
     timeout: 15s
     probe_timeout: 5s
   ocr:
@@ -195,22 +199,26 @@ security:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `prompt_injection.detector_url` | `http://127.0.0.1:8091` | Base URL of a local Hugging Face TEI server serving the pinned classifier |
-| `prompt_injection.timeout` | `15s` | Timeout for one `/predict` classifier request |
-| `prompt_injection.probe_timeout` | `5s` | Timeout for startup and periodic `/health` + `/info` probes |
+| `prompt_injection.model` | `prompt-injection-guard-small` | Pinned classifier from Outpost's manifest (`prompt-injection-guard-small` or `prompt-injection-guard-base`) |
+| `prompt_injection.variant` | `fp32` | Artifact precision: `fp32` or `int8` |
+| `prompt_injection.model_dir` | empty | Override the model cache with a directory containing `model.onnx` and `tokenizer.json` |
+| `prompt_injection.timeout` | `15s` | Timeout for one classifier request |
+| `prompt_injection.probe_timeout` | `5s` | Timeout for startup and periodic worker probes |
 | `ocr.enabled` | `false` | Enable local Tesseract image projection |
 | `ocr.command` | `tesseract` | Tesseract executable resolved through `PATH` or an absolute path |
 | `ocr.languages` | `eng` | Tesseract language argument (for example `eng+deu`) |
 | `ocr.timeout` | `20s` | Timeout for one OCR invocation |
 
-`detector_url` must be an absolute `http` or `https` URL without a query or
-fragment. It may contain a path prefix. It is expanded from `${VAR}` references
-at runtime.
+`model` must name a model in Outpost's manifest and `variant` must exist for
+it. `model_dir` is expanded from `${VAR}` references at runtime.
 
-The detector must report exactly the `SAFE` and `INJECTION` labels and a
-sequence-classification model. Outpost uses the model-card threshold of `0.5`;
-the threshold, labels, chunk size, cache size and OCR projection are not
-configurable. See [security.md](security.md).
+Model artifacts are installed explicitly with `outpost models pull`; Outpost
+never downloads models at startup, and missing artifacts are a startup error.
+See [security.md](security.md).
+
+The detector must report exactly the `SAFE` and `INJECTION` labels. Outpost
+uses the model-card threshold of `0.5`; the threshold, labels, chunk size,
+cache size and OCR projection are not configurable.
 
 If OCR is disabled, images are blocked rather than passed unscanned. If OCR is
 enabled but the configured command is unavailable at startup, Outpost exits
@@ -237,7 +245,7 @@ Rules:
 - A valid reference to an unset variable expands to an empty string.
 - Expansion applies to `command`, `args`, `dir`, `url`, `env` values,
   `headers`, `logging.file`, `logging.audit_file`,
-  `security.prompt_injection.detector_url`, `security.ocr.command` and
+  `security.prompt_injection.model_dir`, `security.ocr.command` and
   `security.ocr.languages`.
 - The CLI saves the original, unexpanded document. It never writes expanded
   secrets back to disk.
@@ -279,7 +287,8 @@ servers:
 
 security:
   prompt_injection:
-    detector_url: "http://127.0.0.1:8091"
+    model: prompt-injection-guard-small
+    variant: fp32
     timeout: 15s
     probe_timeout: 5s
 ```
@@ -299,7 +308,8 @@ servers:
 
 security:
   prompt_injection:
-    detector_url: "http://127.0.0.1:8091"
+    model: prompt-injection-guard-small
+    variant: fp32
     timeout: 15s
     probe_timeout: 5s
 ```

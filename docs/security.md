@@ -19,7 +19,7 @@ untrusted network
       ▼
  Outpost process            same OS user as the operator
       │
-      ├── local TEI detector (loopback HTTP)
+      ├── detector worker    ONNX Runtime child process (stdio)
       ├── optional Tesseract OCR (local process)
       ├── stdio child       full command execution as that user
       └── HTTP upstream     headers and URLs from config
@@ -28,13 +28,14 @@ untrusted network
 - The **agent** is authenticated only when at least one agent is configured and
   it connects over HTTP with a valid bearer token.
 - The **operator** controls the config file and therefore every upstream
-  command, URL, environment variable and header, as well as the detector URL
-  and OCR command.
+  command, URL, environment variable and header, as well as the installed
+  model artifacts and OCR command.
 - The **upstream** is not trusted to return safe content. Its text, metadata,
   schemas, images and error strings pass through inspection before Outpost uses
   them or forwards them.
-- The **detector** is a local service trusted to return classifier verdicts. It
-  must not be exposed to untrusted networks. It sees the text being inspected.
+- The **detector** is a local worker process trusted to return classifier
+  verdicts. It runs as a child of Outpost, speaks newline-delimited JSON over
+  stdio and never opens a network port. It sees the text being inspected.
 - Stdio mode has no token authentication. The local process that launched
   Outpost and everything it can read is inside the OS trust boundary.
 
@@ -42,23 +43,30 @@ untrusted network
 
 Protection is mandatory. There is no configuration switch to disable it, and
 there is no per-agent bypass. `security.prompt_injection` has deliberate
-settings for the detector endpoint and timeouts, but no `enabled` field; the
-strict YAML loader rejects an unknown `enabled` key.
+settings for the model, its artifact precision and timeouts, but no `enabled`
+field; the strict YAML loader rejects an unknown `enabled` key.
 
 ### Detector and model
 
-Outpost uses a local sequence-classification model served by Hugging Face Text
-Embeddings Inference (TEI):
+Outpost runs inference locally through a bundled Rust worker,
+`outpost-detector`, linked against ONNX Runtime. The worker is a child process:
+Outpost starts it at startup and exchanges newline-delimited JSON over stdio.
+There is no network port, no container runtime and no external inference
+service.
 
 | Property | Value |
 | --- | --- |
-| Model | `Horizon-Labs/prompt-injection-guard-base` |
-| Revision | `495ee67524911c8409f7aec7b5f135b94aef15ea` |
-| Parameters | approximately 308M |
-| License | Apache-2.0 |
-| Context | 8,192 tokens |
+| Default model | `prompt-injection-guard-small` (`Horizon-Labs/prompt-injection-guard-small`) |
+| Revision | `0e3774536debbcd71dbb8534ef71451b583853b8` |
+| Variant | `fp32` (default) or `int8` |
 | Labels | `SAFE`, `INJECTION` |
+| Context | 8,192 tokens |
 | Threshold | `0.5` |
+
+The larger `prompt-injection-guard-base` model
+(`Horizon-Labs/prompt-injection-guard-base`, revision
+`495ee67524911c8409f7aec7b5f135b94aef15ea`) can be selected with
+`security.prompt_injection.model`.
 
 The threshold is the model-card threshold and is fixed in code. Outpost does
 not train, fine-tune, benchmark or calibrate the model in this version. It does
@@ -69,9 +77,8 @@ an inspection failure.
 
 The detector must pass two checks at startup:
 
-1. `/health` is reachable.
-2. `/info` reports a sequence-classification model whose labels are exactly
-   `SAFE` and `INJECTION`.
+1. The worker binary starts and answers a `probe` request.
+2. The probe reports labels that are exactly `SAFE` and `INJECTION`.
 
 If either check fails, Outpost exits instead of serving without protection. It
 checks again every 30 seconds. A failed probe marks the detector degraded and
@@ -140,9 +147,11 @@ not-found error, which would otherwise include the raw name or URI.
 ### Chunking, batching and caching
 
 Long text is split into overlapping chunks of 6,000 runes with 512 runes of
-overlap. Chunks are sent to the detector in batches of 16. Findings retain the
-chunk path (for example `params.arguments[0]#chunk-2`) and a SHA-256 hash of the
-flagged chunk.
+overlap. Chunks are sent to the inspector's detector in batches of 16. The
+worker further windows each chunk at 2,048 tokens with 512 tokens of overlap
+and caps one request at 256 windows; beyond that the inspection fails closed.
+Findings retain the chunk path (for example `params.arguments[0]#chunk-2`) and
+a SHA-256 hash of the flagged chunk.
 
 The inspector keeps a bounded in-memory cache of 4,096 verdicts with a 24-hour
 TTL. It only avoids repeated calls for identical text. It does not bypass the
@@ -163,28 +172,37 @@ restart.
 
 ## Setup
 
-### Detector
+### Model artifacts and worker
 
-Start a local TEI instance before Outpost. The default URL is
-`http://127.0.0.1:8091`:
+Outpost needs two things installed locally: the detector worker binary and the
+model artifacts. Nothing runs in a container and nothing is downloaded at
+startup.
+
+`make detector` builds `outpost-detector` with Cargo and copies it into `bin/`.
+Outpost locates the worker in this order:
+
+1. `$OUTPOST_DETECTOR_PATH`, if set.
+2. `outpost-detector` next to the `outpost` executable.
+3. `bin/outpost-detector` under the current directory.
+
+Install the model artifacts once per machine:
 
 ```sh
-docker run --rm --name outpost-detector -p 127.0.0.1:8091:80 \
-  ghcr.io/huggingface/text-embeddings-inference:cpu-1.9 \
-  --model-id Horizon-Labs/prompt-injection-guard-base \
-  --revision 495ee67524911c8409f7aec7b5f135b94aef15ea
+outpost models pull                       # prompt-injection-guard-small, fp32
+outpost models pull --variant int8        # smaller quantized weights
+outpost models pull prompt-injection-guard-base
 ```
 
-TEI downloads the pinned model on first start and serves inference locally on
-CPU. The image tag and model revision are pinned deliberately. Verify the
-endpoint before starting Outpost:
+`models pull` downloads into the user cache directory
+(`~/.cache/outpost/models/<model>/<revision>/<variant>` on Linux), verifies
+every file against SHA-256 hashes and exact sizes compiled into Outpost, and
+installs it atomically. Outpost itself never downloads anything. Re-running
+`pull` is cheap: files that still verify are skipped unless `--force` is given,
+and a file whose content no longer verifies is re-downloaded.
 
-```sh
-curl -s http://127.0.0.1:8091/info
-```
-
-Do not expose the detector port beyond loopback. The detector receives the
-text being inspected.
+To use artifacts you manage yourself, point
+`security.prompt_injection.model_dir` at a directory containing `model.onnx`
+and `tokenizer.json`. The worker reads only those two files.
 
 ### OCR
 
@@ -214,7 +232,9 @@ readiness.
 ```yaml
 security:
   prompt_injection:
-    detector_url: "http://127.0.0.1:8091"
+    model: prompt-injection-guard-small
+    variant: fp32
+    # model_dir: /srv/outpost/models/pi-guard-small   # optional override
     timeout: 15s
     probe_timeout: 5s
   ocr:
@@ -253,9 +273,9 @@ trail. Flagged content is never copied into those records.
     "status": "ok",
     "prompt_injection": {
       "status": "ok",
-      "detector": "tei",
-      "model": "Horizon-Labs/prompt-injection-guard-base",
-      "revision": "495ee67524911c8409f7aec7b5f135b94aef15ea",
+      "detector": "onnx",
+      "model": "prompt-injection-guard-small",
+      "revision": "0e3774536debbcd71dbb8534ef71451b583853b8",
       "labels": ["INJECTION", "SAFE"],
       "checked_at": "2026-10-20T00:00:00Z"
     },
@@ -267,7 +287,7 @@ trail. Flagged content is never copied into those records.
 }
 ```
 
-The exact model/revision strings come from the detector's `/info` response.
+The model ID and revision come from the installed manifest entry.
 
 ## Agent authentication
 
@@ -297,7 +317,7 @@ Operational properties:
 
 Upstream credentials may use `${VAR}` references in `command`, `args`, `dir`,
 `url`, environment values, headers, `logging.file`, `logging.audit_file`,
-`security.prompt_injection.detector_url`, `security.ocr.command` and
+`security.prompt_injection.model_dir`, `security.ocr.command` and
 `security.ocr.languages`. Expansion happens in memory at runtime. The CLI saves
 the original references, not the expanded values, and writes the config with
 mode `0600`. The config parent directory is created with mode `0700` when
@@ -366,9 +386,10 @@ externally.
 - **OCR is not universal.** Images without readable text, adversarial images,
   audio, video and arbitrary binary formats are not inspected. Unsupported
   binary content is blocked, which may reject legitimate use cases.
-- **Local detector trust.** The detector is a trusted component with access to
-  inspected text. Compromise of the detector or model supply chain is outside
-  Outpost's enforcement boundary.
+- **Local detector trust.** The detector worker and model artifacts are trusted
+  components with access to inspected text. Compromise of the worker binary,
+  ONNX Runtime or the model supply chain is outside Outpost's enforcement
+  boundary.
 - **No authorization policy.** Every authenticated agent can use every exposed
   upstream tool, prompt and resource. There is no per-agent capability policy,
   rate limit, request-size limit or sandbox.
@@ -385,7 +406,8 @@ distrusting agents in this version.
 
 ## Deployment checklist
 
-1. Start the pinned local TEI detector and confirm `/health` and `/info`.
+1. Build the detector worker (`make detector`) and install the pinned model
+   artifacts (`outpost models pull`).
 2. Start Outpost; confirm it logs `prompt-injection security enabled` and
    `/health` reports `security.prompt_injection.status: ok`.
 3. Bind HTTP to loopback, or put it behind a TLS reverse proxy.
@@ -403,5 +425,6 @@ distrusting agents in this version.
     upstream selection and OS containment.
 11. Rotate or remove agent tokens through the CLI and restart Outpost after a
     suspected leak.
-12. Update the Go MCP SDK, TEI image and model revision deliberately; behavior
-    and detection quality change with them.
+12. Update the Go MCP SDK, the ONNX Runtime dependency, the worker and the
+    model revision deliberately; behavior and detection quality change with
+    them.

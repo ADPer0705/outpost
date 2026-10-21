@@ -29,21 +29,43 @@ an interceptor that runs before audit.
 | Interceptors | `internal/interceptor` | Request lifecycle seam; mandatory security enforcement, audit and metrics |
 | Security core | `internal/security` | Artifacts, detector/OCR interfaces, fail-closed inspector, cache, health |
 | MCP security adapter | `internal/security/mcpguard` | Request/result extraction, schema/metadata walking, sanitization and quarantine |
-| Detector client | `internal/security/detector/tei` | Local TEI `/health`, `/info` and `/predict` client |
+| Detector worker client | `internal/security/detector/worker` | Supervise the ONNX worker, probe labels, batch classification over stdio |
+| Detector worker | `detector/` (Rust) | ONNX Runtime inference, tokenizer windowing, batched classification |
+| Model artifacts | `internal/security/models` | Pinned manifest, cache resolution, verified `models pull` downloads |
 | OCR adapter | `internal/security/ocr` | Optional local Tesseract image-to-text projection |
 | Server wiring | `internal/server` | Startup probe, HTTP mux, health/metrics/events, shutdown |
 | Telemetry | `internal/telemetry` | Logging, audit JSONL, in-process event bus, Prometheus exposition |
 | Identity | `internal/agent`, `internal/credential` | Bearer-token verification and Argon2id storage |
 
+## Detector worker
+
+The prompt-injection classifier runs in a Rust worker (`detector/`, binary
+`outpost-detector`) linked against ONNX Runtime. Outpost starts it as a child
+process and speaks newline-delimited JSON over stdio: `probe` at startup and
+every 30 seconds, `classify` for batches of text, and `shutdown` on exit. The
+worker loads `model.onnx` and `tokenizer.json` from the resolved model
+directory, disables tokenizer truncation, and windows each text at 2,048
+tokens with 512 tokens of overlap, capping one request at 256 windows and
+failing closed beyond that. It returns one verdict per input: the most
+injection-like window wins and ties prefer `INJECTION`. The Go client validates
+every response — count, label set, score range and request ID — and treats any
+mismatch as an inspection failure.
+
+Model artifacts are pinned in `internal/security/models`: repository revision
+and per-file SHA-256 and size. `outpost models pull` verifies and installs
+them; Outpost resolves them from the user cache (or a `model_dir` override) at
+startup and never downloads anything itself.
+
 ## Startup sequence
 
 1. The CLI loads the raw YAML, applies command-line overrides and validates it.
 2. `server.New` expands `${VAR}` references, validates the runtime config,
-   opens the audit trail and log sinks, and constructs the detector, optional
-   OCR extractor, inspector and interceptor chain.
-3. Outpost probes the detector. It must be reachable, serve a sequence
-   classifier, and expose exactly `SAFE` and `INJECTION`. Failure is fatal:
-   there is no unprotected mode.
+   resolves the installed model artifacts, opens the audit trail and log
+   sinks, and constructs the detector worker client, optional OCR extractor,
+   inspector and interceptor chain.
+3. Outpost starts the detector worker and probes it. The worker must start and
+   report exactly `SAFE` and `INJECTION`. Failure is fatal: there is no
+   unprotected mode.
 4. `Server.Run` starts one supervisor for each enabled upstream.
 5. Outpost waits up to **five seconds** for every enabled upstream to become
    ready. This makes the first agent `tools/list` include upstream features
@@ -214,8 +236,9 @@ copy, never the raw upstream snapshot.
   `60s`). Connection establishment and list operations have separate 30-second
   bounds.
 - Detector calls are bounded by `security.prompt_injection.timeout` (default
-  `15s`); health probes use `probe_timeout` (default `5s`). A detector failure
-  is a blocking condition, not a pass-through.
+  `15s`); health probes use `probe_timeout` (default `5s`). The worker is a
+  supervised child process and is restarted if it exits; a detector failure is
+  a blocking condition, not a pass-through.
 - The verdict cache is a bounded LRU with a 24-hour TTL. It is bypassed for
   cache hits while detector health is false.
 
@@ -225,7 +248,7 @@ copy, never the raw upstream snapshot.
   the Go SDK provides.
 - No multi-turn semantic attack detection, taint tracking, sandboxing,
   per-agent capability authorization or rate limiting.
-- No model training, benchmarking or threshold calibration; the detector is a
-  pinned existing model served locally.
+- No model training, benchmarking or threshold calibration; the detector runs a
+  pinned existing model locally through the bundled ONNX worker.
 - No persistent session state for the agent-facing HTTP endpoint.
 - No built-in TLS listener or GUI.

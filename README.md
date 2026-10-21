@@ -52,7 +52,7 @@ upgrading the SDK widens support.
    │                            O U T P O S T                        │
    │  gateway  │  router  │  upstream manager  │  interceptors       │
    │  (mcp.Server)  (names)   (mcp.Client × N)   (security, audit)    │
-   │                    security inspector (TEI classifier)           │
+   │            security inspector (local ONNX worker)                │
    └─────────────────────────────────────────────────────────────────┘
                                  │
                      slog · JSONL audit · Prometheus · event bus
@@ -95,22 +95,19 @@ unknown or not-ready server returns a tool error.
 ## Quick start
 
 ```sh
-# Build the proxy and the example upstream
+# Build the proxy, the example upstream and the detector worker
 make build
 make example-server
+make detector
+
+# Install the pinned prompt-injection model (verified download; once per machine)
+./bin/outpost models pull
 
 # Add an upstream server. Transport is inferred from --command/--url.
 ./bin/outpost server add echo --transport stdio --command "$PWD/bin/echo-server"
 
 # Add an agent identity. The bearer token is printed once.
 ./bin/outpost agent add claude
-
-# Start the mandatory prompt-injection detector (local TEI on port 8091).
-# Outpost refuses to start if this probe fails.
-docker run --rm --name outpost-detector -p 127.0.0.1:8091:80 \
-  ghcr.io/huggingface/text-embeddings-inference:cpu-1.9 \
-  --model-id Horizon-Labs/prompt-injection-guard-base \
-  --revision 495ee67524911c8409f7aec7b5f135b94aef15ea
 
 # Run the HTTP interface (default 127.0.0.1:8090/mcp)
 ./bin/outpost serve
@@ -155,6 +152,7 @@ is `$OUTPOST_CONFIG`, then `$XDG_CONFIG_HOME/outpost/config.yaml` (usually
 | `outpost agent remove NAME` | Remove an agent |
 | `outpost status [--endpoint URL]` | Query the running `/health` endpoint |
 | `outpost logs [--follow] [--lines N]` | Read or follow the audit trail |
+| `outpost models pull [MODEL] [--variant V] [--force]` | Download and verify pinned model artifacts |
 | `outpost version` | Print the build version |
 
 `server add` accepts `--arg`, `--env KEY=VALUE`, `--header KEY=VALUE`,
@@ -216,7 +214,9 @@ metrics:
 # Prompt-injection inspection is mandatory; there is no enabled switch.
 security:
   prompt_injection:
-    detector_url: "http://127.0.0.1:8091"
+    model: prompt-injection-guard-small
+    variant: fp32
+    # model_dir: ""          # optional: overrides the model cache
     timeout: 15s
     probe_timeout: 5s
   ocr:                       # optional; disabled means images are blocked
@@ -231,7 +231,7 @@ security:
 Upstream secrets and paths may use `${VAR}` references. Expansion happens at
 runtime, in `command`, `args`, `dir`, `url`, environment values, headers,
 `logging.file`, `logging.audit_file`,
-`security.prompt_injection.detector_url`, `security.ocr.command` and
+`security.prompt_injection.model_dir`, `security.ocr.command` and
 `security.ocr.languages`. Only the braced form is expanded; a bare `$VAR` stays
 literal. An unset but syntactically valid reference becomes an empty string.
 
@@ -245,8 +245,8 @@ credentials.
 - HTTP bind `127.0.0.1:8090`, MCP path `/mcp`, metrics path `/metrics`.
 - Namespace separator `__`; logging level `info`, format `json`.
 - Per-upstream timeout `60s`; restart policy `on-failure`.
-- Detector URL `http://127.0.0.1:8091`, request timeout `15s`, probe timeout
-  `5s`; OCR disabled by default.
+- Model `prompt-injection-guard-small` (`fp32`), request timeout `15s`, probe
+  timeout `5s`; OCR disabled by default.
 - Server names allow letters, digits, `_` and `-`.
 - HTTP upstream URLs must be absolute `http`/`https` URLs with a hostname.
 - HTTP paths must be static, begin with `/`, and must not collide.
@@ -385,17 +385,20 @@ notes.
 - Health, metrics and events are unauthenticated; there is no built-in TLS,
   mTLS or custom CA configuration, and no GUI yet.
 - The detector, OCR projection, chunking and classifier threshold are fixed in
-  code; there is no off switch or per-deployment tuning. A real TEI/model smoke
-  test is not part of the automated suite because it requires Docker and a model
-  download; tests use a TEI-compatible fake detector.
+  code; there is no off switch or per-deployment tuning. Model artifacts are
+  pinned by revision, size and SHA-256 and must be installed with
+  `outpost models pull`; a real-model test is opt-in, and the automated suite
+  uses a fake worker.
 
 ## Development
 
-Requires Go `1.26.8` or newer.
+Requires Go `1.26.8` or newer. Building the detector worker additionally
+requires Rust and Cargo.
 
 ```sh
 make build            # bin/outpost, version 0.0.1 by default
 make example-server   # bin/echo-server
+make detector         # bin/outpost-detector (Rust; needs cargo)
 make test             # unit + end-to-end tests
 make test-short       # skip e2e tests
 make vet
@@ -406,9 +409,9 @@ make tidy
 The end-to-end tests build the real binaries and cover HTTP and stdio agent
 interfaces, HTTP and stdio upstreams, resource templates and completion,
 result URI rewriting, input-required forwarding, list-change propagation and
-legacy protocol negotiation. Security tests use a local TEI-compatible fake
-detector and cover request/result blocking, metadata sanitization and
-quarantine, health, metrics, events and startup failure without a detector.
+legacy protocol negotiation. Security tests use a local fake worker and cover
+request/result blocking, metadata sanitization and quarantine, health, metrics,
+events and startup failure without model artifacts or a working worker.
 See [docs/development.md](docs/development.md) for the package layout and
 testing notes.
 

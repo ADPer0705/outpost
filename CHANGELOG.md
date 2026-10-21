@@ -36,6 +36,11 @@ Initial release.
   routing, gateway forwarding, HTTP and stdio upstreams, resource templates,
   completion, URI rewriting, input-required forwarding and legacy protocol
   negotiation.
+- Bundled Rust detector worker (`make detector`, `outpost-detector`) linked
+  against ONNX Runtime, supervised by Outpost over stdio and restarted on
+  exit. Model artifacts are installed explicitly with
+  `outpost models pull`, which verifies every file against pinned revisions,
+  sizes and SHA-256 hashes; Outpost never downloads models at startup.
 
 ### Security
 
@@ -43,9 +48,10 @@ Initial release.
   `/metrics` and `/events` remain unauthenticated operator endpoints.
 - Mandatory, non-disableable prompt-injection inspection of MCP requests,
   results, error strings, structured content, schemas, annotations, icons,
-  server instructions and discovery metadata using a local classifier served by
-  TEI (`Horizon-Labs/prompt-injection-guard-base`, pinned revision, `SAFE`/
-  `INJECTION` labels, model-card threshold `0.5`).
+  server instructions and discovery metadata using a local ONNX classifier
+  served by the bundled worker (`Horizon-Labs/prompt-injection-guard-small` by
+  default, pinned revision, SHA-256 and size, `SAFE`/`INJECTION` labels,
+  model-card threshold `0.5`). No Docker or external service is required.
 - Fail-closed enforcement: content findings block whole requests/results,
   descriptive metadata is replaced with a placeholder, structural metadata
   quarantines the item, unsupported binary content is blocked, and detector
@@ -55,9 +61,9 @@ Initial release.
 - Security health, `outpost_security_*` Prometheus metrics, `security.finding`
   SSE events and audit security records that contain labels, scores, paths and
   content hashes but never flagged content.
-- Unit, regression and end-to-end security coverage using a local
-  TEI-compatible fake detector, including request/result blocking, metadata
-  sanitization/quarantine, health, metrics, events and startup failure.
+- Unit, regression and end-to-end security coverage using a local fake worker,
+  including request/result blocking, metadata sanitization/quarantine, health,
+  metrics, events and startup failure.
 - Audit records intentionally contain request metadata rather than full
   request/response payloads.
 - No sandbox, per-agent authorization policy, taint tracking or multi-turn
