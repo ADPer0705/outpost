@@ -1,6 +1,7 @@
 # Build output
 /bin/
 /outpost
+/detector/target/
 
 # Runtime artifacts
 *.log
