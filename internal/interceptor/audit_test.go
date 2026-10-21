@@ -72,7 +72,7 @@ func TestAuditRecordsSecurityDecisionWithoutContent(t *testing.T) {
 			Findings: []security.Finding{{
 				Path:     "result.content[0].text",
 				Category: security.CategoryPromptInjection,
-				Detector: "tei",
+				Detector: "onnx",
 				Label:    security.LabelInjection,
 				Score:    0.99,
 				Hash:     security.HashText("poison"),

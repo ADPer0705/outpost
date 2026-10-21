@@ -21,6 +21,8 @@ import (
 
 	"github.com/ADPer0705/outpost/internal/credential"
 	"github.com/ADPer0705/outpost/internal/health"
+	"github.com/ADPer0705/outpost/internal/security/detector/worker"
+	"github.com/ADPer0705/outpost/internal/testutil"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -33,7 +35,7 @@ func TestListChangedPropagation(t *testing.T) {
 	dir := t.TempDir()
 	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
 	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
-	detectorURL := startFakeDetector(t)
+	detector := startFakeDetector(t)
 
 	port := freePort(t)
 	cfgPath := filepath.Join(dir, "config.yaml")
@@ -53,13 +55,14 @@ servers:
 logging:
   level: error
 `, port, agentHash(t, agentToken), echoBin)
-	cfg += fmt.Sprintf("security:\n  prompt_injection:\n    detector_url: %q\n    timeout: 5s\n    probe_timeout: 2s\n", detectorURL)
+	cfg += detector.configYAML()
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	var logs bytes.Buffer
 	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	cmd.Env = append(os.Environ(), detector.env()...)
 	cmd.Stdout = &logs
 	cmd.Stderr = &logs
 	if err := cmd.Start(); err != nil {
@@ -148,7 +151,7 @@ func TestEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
 	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
-	detectorURL := startFakeDetector(t)
+	detector := startFakeDetector(t)
 
 	port := freePort(t)
 	cfgPath := filepath.Join(dir, "config.yaml")
@@ -169,13 +172,14 @@ logging:
 metrics:
   enabled: true
 `, port, agentHash(t, agentToken), echoBin)
-	cfg += fmt.Sprintf("security:\n  prompt_injection:\n    detector_url: %q\n    timeout: 5s\n    probe_timeout: 2s\n", detectorURL)
+	cfg += detector.configYAML()
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	var logs bytes.Buffer
 	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	cmd.Env = append(os.Environ(), detector.env()...)
 	cmd.Stdout = &logs
 	cmd.Stderr = &logs
 	if err := cmd.Start(); err != nil {
@@ -208,8 +212,8 @@ metrics:
 	}
 	if hr.Security == nil || hr.Security.Status != health.StatusOK ||
 		hr.Security.PromptInjection.Status != health.StatusOK ||
-		hr.Security.PromptInjection.Detector != "tei" ||
-		hr.Security.PromptInjection.Model != "outpost/fake-prompt-injection" ||
+		hr.Security.PromptInjection.Detector != "onnx" ||
+		hr.Security.PromptInjection.Model != "prompt-injection-guard-small" ||
 		hr.Security.OCR.Enabled {
 		t.Fatalf("security health = %+v", hr.Security)
 	}
@@ -346,7 +350,7 @@ metrics:
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`outpost_security_detector_up{detector="tei"} 1`,
+		`outpost_security_detector_up{detector="onnx"} 1`,
 		`outpost_security_scans_total{outcome="blocked",phase="request",policy="prompt_injection"} 1`,
 		`outpost_security_scans_total{outcome="blocked",phase="result",policy="prompt_injection"} 1`,
 		`outpost_security_metadata_scans_total{kind="tool",outcome="quarantine",policy="prompt_injection"} `,
@@ -451,7 +455,7 @@ func TestHTTPUpstreamTemplatesAndInputRequired(t *testing.T) {
 	}
 	dir := t.TempDir()
 	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
-	detectorURL := startFakeDetector(t)
+	detector := startFakeDetector(t)
 
 	upstream := mcp.NewServer(&mcp.Implementation{Name: "remote", Version: "1.0.0"}, &mcp.ServerOptions{
 		CompletionHandler: func(_ context.Context, req *mcp.CompleteRequest) (*mcp.CompleteResult, error) {
@@ -530,11 +534,12 @@ servers:
 logging:
   level: error
 `, port, agentHash(t, agentToken), upstreamHTTP.URL)
-	cfg += fmt.Sprintf("security:\n  prompt_injection:\n    detector_url: %q\n    timeout: 5s\n    probe_timeout: 2s\n", detectorURL)
+	cfg += detector.configYAML()
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	outpostCmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	outpostCmd.Env = append(os.Environ(), detector.env()...)
 	var logs bytes.Buffer
 	outpostCmd.Stdout = &logs
 	outpostCmd.Stderr = &logs
@@ -650,7 +655,7 @@ func TestStdioAgent(t *testing.T) {
 	dir := t.TempDir()
 	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
 	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
-	detectorURL := startFakeDetector(t)
+	detector := startFakeDetector(t)
 	cfgPath := filepath.Join(dir, "config.yaml")
 	cfg := fmt.Sprintf(`listen:
   stdio: true
@@ -662,7 +667,7 @@ servers:
 logging:
   level: debug
 `, echoBin)
-	cfg += fmt.Sprintf("security:\n  prompt_injection:\n    detector_url: %q\n    timeout: 5s\n    probe_timeout: 2s\n", detectorURL)
+	cfg += detector.configYAML()
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -672,6 +677,7 @@ logging:
 	client := mcp.NewClient(&mcp.Implementation{Name: "stdio-e2e", Version: "test"}, nil)
 	var logs bytes.Buffer
 	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath, "--stdio")
+	cmd.Env = append(os.Environ(), detector.env()...)
 	cmd.Stderr = &logs
 	sess, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {
@@ -718,7 +724,7 @@ func TestLegacyProtocolNegotiation(t *testing.T) {
 	dir := t.TempDir()
 	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
 	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
-	detectorURL := startFakeDetector(t)
+	detector := startFakeDetector(t)
 
 	port := freePort(t)
 	cfgPath := filepath.Join(dir, "config.yaml")
@@ -736,13 +742,14 @@ servers:
 logging:
   level: error
 `, port, agentHash(t, agentToken), echoBin)
-	cfg += fmt.Sprintf("security:\n  prompt_injection:\n    detector_url: %q\n    timeout: 5s\n    probe_timeout: 2s\n", detectorURL)
+	cfg += detector.configYAML()
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	var logs bytes.Buffer
 	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	cmd.Env = append(os.Environ(), detector.env()...)
 	cmd.Stdout = &logs
 	cmd.Stderr = &logs
 	if err := cmd.Start(); err != nil {
@@ -1086,13 +1093,14 @@ func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(clone)
 }
 
-func TestStartupFailsWithoutDetector(t *testing.T) {
+// TestStartupFailsWithoutModelArtifacts verifies that Outpost refuses to run
+// without installed model artifacts instead of starting with a dead scanner.
+func TestStartupFailsWithoutModelArtifacts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping e2e test in short mode")
 	}
 	dir := t.TempDir()
 	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
-	closedPort := freePort(t)
 	cfgPath := filepath.Join(dir, "config.yaml")
 	cfg := fmt.Sprintf(`listen:
   http: "127.0.0.1:%d"
@@ -1101,17 +1109,57 @@ logging:
   level: error
 security:
   prompt_injection:
-    detector_url: "http://127.0.0.1:%d"
+    model_dir: %q
     timeout: 1s
     probe_timeout: 500ms
-`, freePort(t), closedPort)
+`, freePort(t), t.TempDir())
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
 	output, err := cmd.CombinedOutput()
 	if err == nil {
-		t.Fatalf("outpost started without a detector:\n%s", output)
+		t.Fatalf("outpost started without model artifacts:\n%s", output)
+	}
+	if !strings.Contains(string(output), "not installed") {
+		t.Fatalf("startup error did not name the missing model files:\n%s", output)
+	}
+}
+
+// TestStartupFailsWithoutDetector verifies that a worker that cannot start
+// keeps Outpost from serving: prompt-injection protection is mandatory.
+func TestStartupFailsWithoutDetector(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping e2e test in short mode")
+	}
+	dir := t.TempDir()
+	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
+	modelDir := testutil.DummyModelDir(t)
+	workerBin := testutil.BuildFakeWorker(t, dir)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf(`listen:
+  http: "127.0.0.1:%d"
+  path: "/mcp"
+logging:
+  level: error
+security:
+  prompt_injection:
+    model_dir: %q
+    timeout: 1s
+    probe_timeout: 500ms
+`, freePort(t), modelDir)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The fake worker exits immediately, so the startup probe cannot succeed.
+	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	cmd.Env = append(os.Environ(),
+		worker.DetectorPathEnv+"="+workerBin,
+		"FAKEWORKER_MODE=exit",
+	)
+	output, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("outpost started without a working detector:\n%s", output)
 	}
 	if !strings.Contains(string(output), "prompt-injection detector unavailable") {
 		t.Fatalf("startup error did not name the detector:\n%s", output)

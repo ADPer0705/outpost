@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/credential"
+	"github.com/ADPer0705/outpost/internal/security/models"
 )
 
 func testHash(t *testing.T, token string) string {
@@ -407,8 +408,14 @@ func TestAuditPathExpandsEnvironment(t *testing.T) {
 func TestSecurityDefaults(t *testing.T) {
 	cfg := Default()
 	pi := cfg.Security.PromptInjection
-	if pi.DetectorURL != "http://127.0.0.1:8091" {
-		t.Errorf("detector URL = %q", pi.DetectorURL)
+	if pi.Model != models.DefaultModel {
+		t.Errorf("model = %q, want %q", pi.Model, models.DefaultModel)
+	}
+	if pi.Variant != models.DefaultVariant {
+		t.Errorf("variant = %q, want %q", pi.Variant, models.DefaultVariant)
+	}
+	if pi.ModelDir != "" {
+		t.Errorf("model dir = %q, want empty", pi.ModelDir)
 	}
 	if pi.Timeout.Std() != 15*time.Second || pi.ProbeTimeout.Std() != 5*time.Second {
 		t.Errorf("prompt-injection timeouts = %+v", pi)
@@ -438,8 +445,8 @@ func TestSecurityValidation(t *testing.T) {
 		mutate func(*Config)
 		want   string
 	}{
-		{"empty URL", func(c *Config) { c.Security.PromptInjection.DetectorURL = "" }, "detector_url"},
-		{"bad scheme", func(c *Config) { c.Security.PromptInjection.DetectorURL = "ftp://127.0.0.1" }, "scheme"},
+		{"unknown model", func(c *Config) { c.Security.PromptInjection.Model = "no-such-model" }, "model"},
+		{"unknown variant", func(c *Config) { c.Security.PromptInjection.Variant = "no-such-variant" }, "variant"},
 		{"zero timeout", func(c *Config) { c.Security.PromptInjection.Timeout = 0 }, "timeout"},
 		{"negative probe timeout", func(c *Config) { c.Security.PromptInjection.ProbeTimeout = -1 }, "probe_timeout"},
 		{"negative OCR timeout", func(c *Config) { c.Security.OCR.Enabled = true; c.Security.OCR.Timeout = -1 }, "ocr.timeout"},
@@ -464,14 +471,14 @@ func TestSecurityValidation(t *testing.T) {
 }
 
 func TestSecurityEnvExpansion(t *testing.T) {
-	t.Setenv("OUTPOST_TEST_DETECTOR", "http://detector.local:9000")
+	t.Setenv("OUTPOST_TEST_MODELS", "/srv/outpost-models")
 	cfg := Default()
-	cfg.Security.PromptInjection.DetectorURL = "${OUTPOST_TEST_DETECTOR}"
+	cfg.Security.PromptInjection.ModelDir = "${OUTPOST_TEST_MODELS}/pi-guard"
 	expanded := cfg.Expanded()
-	if expanded.Security.PromptInjection.DetectorURL != "http://detector.local:9000" {
-		t.Fatalf("expanded URL = %q", expanded.Security.PromptInjection.DetectorURL)
+	if expanded.Security.PromptInjection.ModelDir != "/srv/outpost-models/pi-guard" {
+		t.Fatalf("expanded model dir = %q", expanded.Security.PromptInjection.ModelDir)
 	}
-	if cfg.Security.PromptInjection.DetectorURL != "${OUTPOST_TEST_DETECTOR}" {
-		t.Fatalf("original URL was mutated: %q", cfg.Security.PromptInjection.DetectorURL)
+	if cfg.Security.PromptInjection.ModelDir != "${OUTPOST_TEST_MODELS}/pi-guard" {
+		t.Fatalf("original model dir was mutated: %q", cfg.Security.PromptInjection.ModelDir)
 	}
 }

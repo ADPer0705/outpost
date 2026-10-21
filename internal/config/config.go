@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/credential"
+	"github.com/ADPer0705/outpost/internal/security/models"
 	"gopkg.in/yaml.v3"
 )
 
@@ -166,11 +167,18 @@ type Security struct {
 	OCR OCR `yaml:"ocr"`
 }
 
-// PromptInjection configures the local sequence-classification detector.
+// PromptInjection configures the local ONNX prompt-injection detector. There
+// is deliberately no enabled field: inspection is mandatory.
 type PromptInjection struct {
-	// DetectorURL is the base URL of a local Hugging Face TEI server serving the
-	// pinned prompt-injection classifier.
-	DetectorURL string `yaml:"detector_url"`
+	// Model is the pinned classifier from Outpost's model manifest. Artifacts
+	// are installed with "outpost models pull"; Outpost never downloads them
+	// on its own.
+	Model string `yaml:"model"`
+	// Variant selects the artifact precision, fp32 or int8.
+	Variant string `yaml:"variant"`
+	// ModelDir overrides the model cache with a directory that contains
+	// model.onnx and tokenizer.json.
+	ModelDir string `yaml:"model_dir,omitempty"`
 	// Timeout bounds one detector request.
 	Timeout Duration `yaml:"timeout"`
 	// ProbeTimeout bounds detector startup and health probes.
@@ -269,7 +277,8 @@ func Default() *Config {
 		},
 		Security: Security{
 			PromptInjection: PromptInjection{
-				DetectorURL:  "http://127.0.0.1:8091",
+				Model:        models.DefaultModel,
+				Variant:      models.DefaultVariant,
 				Timeout:      Duration(15 * time.Second),
 				ProbeTimeout: Duration(5 * time.Second),
 			},
@@ -389,7 +398,7 @@ func (c *Config) Expanded() *Config {
 	}
 	clone.Logging.File = expandEnv(c.Logging.File)
 	clone.Logging.AuditFile = expandEnv(c.Logging.AuditFile)
-	clone.Security.PromptInjection.DetectorURL = expandEnv(c.Security.PromptInjection.DetectorURL)
+	clone.Security.PromptInjection.ModelDir = expandEnv(c.Security.PromptInjection.ModelDir)
 	clone.Security.OCR.Command = expandEnv(c.Security.OCR.Command)
 	clone.Security.OCR.Languages = expandEnv(c.Security.OCR.Languages)
 	return &clone
@@ -496,8 +505,11 @@ func (c *Config) applyDefaults() {
 	if !strings.HasPrefix(c.Metrics.Path, "/") {
 		c.Metrics.Path = "/" + c.Metrics.Path
 	}
-	if c.Security.PromptInjection.DetectorURL == "" {
-		c.Security.PromptInjection.DetectorURL = def.Security.PromptInjection.DetectorURL
+	if c.Security.PromptInjection.Model == "" {
+		c.Security.PromptInjection.Model = def.Security.PromptInjection.Model
+	}
+	if c.Security.PromptInjection.Variant == "" {
+		c.Security.PromptInjection.Variant = def.Security.PromptInjection.Variant
 	}
 	if c.Security.PromptInjection.Timeout == 0 {
 		c.Security.PromptInjection.Timeout = def.Security.PromptInjection.Timeout
@@ -571,11 +583,12 @@ func (c *Config) Validate() error {
 	if !namespaceSeparatorRe.MatchString(c.NamespaceSeparator) {
 		return fmt.Errorf("namespace_separator must contain only letters, digits, '_', '-' or '.'")
 	}
-	if c.Security.PromptInjection.DetectorURL == "" {
-		return fmt.Errorf("security.prompt_injection.detector_url must not be empty")
+	model, err := models.Lookup(c.Security.PromptInjection.Model)
+	if err != nil {
+		return fmt.Errorf("security.prompt_injection.model: %w", err)
 	}
-	if err := ValidateHTTPURL(c.Security.PromptInjection.DetectorURL); err != nil {
-		return fmt.Errorf("security.prompt_injection.detector_url: %w", err)
+	if _, err := model.Variant(c.Security.PromptInjection.Variant); err != nil {
+		return fmt.Errorf("security.prompt_injection.variant: %w", err)
 	}
 	if c.Security.PromptInjection.Timeout <= 0 {
 		return fmt.Errorf("security.prompt_injection.timeout must be greater than zero")

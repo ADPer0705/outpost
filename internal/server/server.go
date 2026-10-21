@@ -22,8 +22,9 @@ import (
 	"github.com/ADPer0705/outpost/internal/health"
 	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/ADPer0705/outpost/internal/security"
-	"github.com/ADPer0705/outpost/internal/security/detector/tei"
+	"github.com/ADPer0705/outpost/internal/security/detector/worker"
 	"github.com/ADPer0705/outpost/internal/security/mcpguard"
+	"github.com/ADPer0705/outpost/internal/security/models"
 	"github.com/ADPer0705/outpost/internal/security/ocr"
 	"github.com/ADPer0705/outpost/internal/telemetry"
 	"github.com/ADPer0705/outpost/internal/upstream"
@@ -105,11 +106,37 @@ func New(cfg *config.Config, cfgPath string) (*Server, error) {
 	s.audit = audit
 	s.closers = append(s.closers, audit.Close)
 
-	detector, err := tei.New(cfg.Security.PromptInjection.DetectorURL, cfg.Security.PromptInjection.Timeout.Std())
+	resolved, err := models.Resolve(
+		cfg.Security.PromptInjection.Model,
+		cfg.Security.PromptInjection.Variant,
+		cfg.Security.PromptInjection.ModelDir,
+	)
 	if err != nil {
 		s.closeAll()
 		return nil, fmt.Errorf("security: %w", err)
 	}
+	log.Debug("prompt-injection model resolved",
+		"model", resolved.Model.ID,
+		"variant", resolved.Variant.Name,
+		"dir", resolved.Dir)
+	detector, err := worker.New(worker.Config{
+		ModelPath:     resolved.ModelPath,
+		TokenizerPath: resolved.TokenizerPath,
+		Model:         resolved.Model.ID,
+		Revision:      resolved.Model.Revision,
+		Labels:        resolved.Model.Labels,
+		MaxTokens:     resolved.Model.MaxTokens,
+		Window:        resolved.Model.Window,
+		Overlap:       resolved.Model.Overlap,
+		Batch:         resolved.Model.Batch,
+		Timeout:       cfg.Security.PromptInjection.Timeout.Std(),
+		Logger:        log,
+	})
+	if err != nil {
+		s.closeAll()
+		return nil, fmt.Errorf("security: %w", err)
+	}
+	s.closers = append(s.closers, detector.Close)
 	var extractor security.ImageExtractor
 	if cfg.Security.OCR.Enabled {
 		tesseract, err := ocr.New(cfg.Security.OCR.Command, cfg.Security.OCR.Languages, cfg.Security.OCR.Timeout.Std())
