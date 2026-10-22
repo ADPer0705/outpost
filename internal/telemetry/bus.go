@@ -16,10 +16,11 @@ type Event struct {
 
 // Event kinds.
 const (
-	EventUpstreamState   = "upstream.state"
-	EventToolCall        = "tool.call"
-	EventRefresh         = "registry.refresh"
-	EventSecurityFinding = "security.finding"
+	EventUpstreamState    = "upstream.state"
+	EventToolCall         = "tool.call"
+	EventRefresh          = "registry.refresh"
+	EventSecurityFinding  = "security.finding"
+	EventCapabilityChange = "capability.change"
 )
 
 // Bus is a minimal fan-out pub/sub hub.

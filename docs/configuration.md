@@ -31,6 +31,8 @@ namespace_separator: "__"
 
 agents: []
 
+credentials: {}
+
 servers: {}
 
 logging:
@@ -54,6 +56,9 @@ security:
     command: tesseract
     languages: eng
     timeout: 20s
+  capability_integrity:
+    mode: enforce
+    initial_trust: tofu
 ```
 
 ### `listen`
@@ -89,6 +94,57 @@ bytes. `token_hash` is an Argon2id PHC string. Generate both with
 If `agents` is empty, the HTTP MCP endpoint has no authentication. This is
 intended only for a loopback/trusted environment.
 
+### `credentials`
+
+`credentials` declares where upstream secret values live. It contains source
+descriptions, not secret values:
+
+```yaml
+credentials:
+  github:
+    source: env
+    name: GITHUB_MCP_TOKEN
+  internal:
+    source: file
+    path: /run/secrets/outpost-internal-token
+```
+
+| Field | Source | Meaning |
+| --- | --- | --- |
+| `source` | both | `env` or `file` |
+| `name` | `env` | Environment variable to read |
+| `path` | `file` | Secret file path; absolute or containing `${VAR}` |
+
+Names may contain letters, digits, `_`, `.` and `-`, and must start with a
+letter or digit. A file source must be absolute or use a `${VAR}` reference; a
+relative path is rejected so a working-directory change cannot redirect a
+secret. File contents are read afresh for every connection attempt. Trailing
+CR/LF is removed, empty files are errors, and the maximum size is 1 MiB.
+
+Reference a declaration with `${credential:NAME}`. References are accepted only
+in these value positions:
+
+- a server's `env` values;
+- a server's `headers` values;
+- `auth.token` for `auth.type: bearer`;
+- `auth.client_secret` for `auth.type: oauth`.
+
+References are rejected in names, commands, arguments, URLs, paths, logging,
+security settings, OAuth client IDs, scopes and redirect URLs. `auth.token` and
+`auth.client_secret` must each be exactly one reference. Outpost resolves
+referenced secrets when it builds a connection; it never writes the values back
+to the config.
+
+For an enabled server, a missing or empty static credential is a startup error.
+For stdio servers, Outpost removes every declared env-backed credential variable
+from the inherited process environment before spawning the child, then injects
+only the variables that server explicitly references. This prevents an
+unrelated credential from leaking into a child environment.
+
+Rotating a file source takes effect on the next connection attempt; restart
+Outpost or force a reconnect. Rotating an environment variable requires
+restarting Outpost. OAuth tokens refresh automatically.
+
 ### `servers`
 
 Servers are keyed by name. Names may contain letters, digits, `_` and `-`, must
@@ -103,6 +159,7 @@ servers:
     args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
     env:
       LOG_LEVEL: info
+      # API_KEY: "${credential:filesystem-token}"
     dir: ""
     restart: on-failure
     timeout: 60s
@@ -112,7 +169,25 @@ servers:
     transport: http
     url: "https://mcp.example.com/mcp"
     headers:
-      Authorization: "Bearer ${REMOTE_TOKEN}"
+      X-Tenant: "${TENANT_ID}"          # ${VAR} expansion
+      # X-Internal-Token: "${credential:internal-token}"
+    auth:
+      type: bearer
+      token: "${credential:remote-token}"
+    restart: on-failure
+    timeout: 60s
+
+  oauth-remote:
+    enabled: true
+    transport: http
+    url: "https://mcp.example.net/mcp"
+    auth:
+      type: oauth
+      # client_id: "pre-registered-client"
+      # client_secret: "${credential:oauth-client-secret}"
+      # scopes: ["read", "offline_access"]
+      # redirect_url: "http://127.0.0.1:0/callback"
+      # token_file: "oauth/oauth-remote.json"
     restart: on-failure
     timeout: 60s
 ```
@@ -127,6 +202,7 @@ servers:
 | `dir` | stdio | Child working directory |
 | `url` | http | Absolute `http://` or `https://` Streamable HTTP endpoint |
 | `headers` | http | Headers added to every upstream HTTP request |
+| `auth` | http | Structured authentication; see below |
 | `restart` | supervised | `on-failure`, `always` or `never`; default `on-failure` |
 | `timeout` | all | Per forwarded request; `60s` when omitted |
 
@@ -143,8 +219,84 @@ does not bound initial connection or list discovery, which use separate
 30-second internal limits. Negative and out-of-range durations are rejected.
 
 `env` values are overlaid on the process environment. Existing keys are
-replaced; new keys are appended in sorted order. This is useful for upstream
-credentials without changing the global environment.
+replaced; new keys are appended in sorted order. Declared env-backed credentials
+are stripped from the inherited environment first; only variables referenced by
+this server are injected.
+
+#### `auth`
+
+`auth.type` selects structured upstream authentication. An empty `auth` block
+means no built-in authentication; `headers` can still carry a custom
+`Authorization` value for backward compatibility, but structured auth is
+preferred. `auth.type` cannot be combined with URL userinfo or an
+`Authorization` header.
+
+`type: bearer`:
+
+```yaml
+auth:
+  type: bearer
+  token: "${credential:remote-token}"
+```
+
+`token` must be exactly one `${credential:NAME}` reference. Outpost sends
+`Authorization: Bearer <resolved value>`. The value is resolved at connection
+time and is not persisted in the config or in OAuth token files.
+
+`type: oauth`:
+
+```yaml
+auth:
+  type: oauth
+  # client_id: "pre-registered-client"
+  # client_secret: "${credential:oauth-client-secret}"
+  # scopes: ["read", "offline_access"]
+  # redirect_url: "http://127.0.0.1:0/callback"
+  # token_file: "oauth/remote.json"
+```
+
+| Field | Meaning |
+| --- | --- |
+| `type` | Must be `oauth` when this block is present |
+| `client_id` | Optional pre-registered client ID. When omitted, Outpost uses dynamic client registration |
+| `client_secret` | Optional exactly-one `${credential:NAME}` reference; requires `client_id` |
+| `scopes` | Optional list of scope tokens. When empty, Outpost uses the server's discovered scopes |
+| `redirect_url` | Optional loopback HTTP callback for `outpost auth login`; query/fragment and non-loopback hosts are rejected. `http://127.0.0.1:0/callback` selects a free port |
+| `token_file` | Optional per-server token path. Relative paths are relative to the config directory; default `oauth/<server>.json` |
+
+OAuth discovery, PKCE, dynamic client registration, issuer validation, token
+refresh and step-up reauthorization are handled by the Go MCP SDK. Login is
+always explicit:
+
+```sh
+outpost auth login remote
+outpost auth login --no-browser remote   # print the URL instead of opening a browser
+outpost auth status
+outpost auth logout remote
+```
+
+`serve` never prompts and never opens a browser. If the token file is missing,
+expired without a refresh token, or does not match the configured resource or
+client ID, that upstream is degraded; run `auth login` and reconnect or restart
+Outpost. A successful refresh is written back to the token file automatically.
+
+Token files are versioned JSON, mode `0600`, in a directory created `0700`, and
+are replaced atomically. They are not encrypted: file permissions and the host
+account are the boundary. They contain access/refresh tokens, discovery
+endpoints, the client ID, and a dynamically registered client secret when one
+was issued. A configured `auth.client_secret` is resolved from its external
+source for each refresh and is not copied into the token file.
+
+Two OAuth servers may not share a token file. The check includes defaults and
+explicit `token_file` values. `auth login` creates the token file and parent
+directory as needed, but refuses to write through a group- or world-writable
+directory.
+
+URL userinfo is supported only for HTTP servers without `auth.type` or an
+`Authorization` header. At transport build time Outpost converts
+`https://user:password@host/mcp` to a Basic `Authorization` header and removes
+the userinfo from the endpoint so it does not appear in logs or error messages.
+Do not use URL userinfo with OAuth or bearer auth.
 
 ### `logging`
 
@@ -195,6 +347,9 @@ security:
     command: tesseract
     languages: eng
     timeout: 20s
+  capability_integrity:
+    mode: enforce              # enforce | observe
+    initial_trust: tofu        # tofu | manual
 ```
 
 | Field | Default | Meaning |
@@ -208,6 +363,8 @@ security:
 | `ocr.command` | `tesseract` | Tesseract executable resolved through `PATH` or an absolute path |
 | `ocr.languages` | `eng` | Tesseract language argument (for example `eng+deu`) |
 | `ocr.timeout` | `20s` | Timeout for one OCR invocation |
+| `capability_integrity.mode` | `enforce` | `enforce` quarantines untrusted items; `observe` records changes but exposes them |
+| `capability_integrity.initial_trust` | `tofu` | `tofu` trusts the first successful discovery; `manual` requires approval of every initial item |
 
 `model` must name a model in Outpost's manifest and `variant` must exist for
 it. `model_dir` is expanded from `${VAR}` references at runtime.
@@ -225,6 +382,108 @@ enabled but the configured command is unavailable at startup, Outpost exits
 with a configuration error. A runtime OCR failure marks OCR degraded and blocks
 the affected images. Unsupported audio, video and other binary content is also
 blocked. OCR reads image bytes from stdin and does not create temporary files.
+
+## Capability integrity
+
+Capability integrity records the raw definitions advertised by each upstream
+and quarantines definitions that are not in that server's trusted baseline.
+It covers tools, prompts, resources, resource templates and server
+instructions. It does not grant authorization or enforce argument policy; see
+[security.md](security.md).
+
+Defaults:
+
+```yaml
+security:
+  capability_integrity:
+    mode: enforce
+    initial_trust: tofu
+```
+
+| Mode | Behavior |
+| --- | --- |
+| `enforce` | Expose only unchanged baseline items. New and changed items are hidden per item. Capability errors and enforced pending changes degrade `/health`. |
+| `observe` | Record and report changes but expose all complete definitions. Diagnostic only; do not use it as an alternative secure default. |
+
+| Initial trust | Behavior |
+| --- | --- |
+| `tofu` | The first successful discovery is written to the baseline and trusted. Only complete kinds are recorded; an incomplete kind becomes pending when it recovers. |
+| `manual` | No baseline exists yet; new items are pending until approved. Approving them creates the baseline. |
+
+Baseline and pending files live beside the config file:
+
+```
+<config-dir>/capabilities/<server>.json
+<config-dir>/capabilities/<server>.pending.json
+```
+
+The baseline is the trust source. The pending report is an operator-facing
+diff written by `serve`; agents never receive it. Both are JSON files written
+atomically with mode `0600` in a directory created `0700`. On Unix, Outpost
+rejects group/other-readable files, symlinked files and group/world-writable
+directories. The baseline contains raw upstream definitions and may include
+upstream-controlled text; protect it as sensitive operator data. It does not
+contain credentials or OAuth tokens.
+
+Definitions are canonicalized before hashing. Material fields include names,
+titles, descriptions, schemas, annotations, `_meta`, resource URIs/templates,
+MIME types and server instructions. Icons, resource sizes and
+`annotations.lastModified` are excluded. Definitions are fingerprinted before
+prompt-injection sanitization, so a scanner rewrite cannot make an unchanged
+upstream item look new.
+
+### Review and approval
+
+```sh
+outpost capability status
+outpost capability status SERVER
+outpost capability list SERVER
+outpost capability diff SERVER
+outpost capability approve SERVER --all
+outpost capability approve SERVER --item tool:search --item prompt:review
+```
+
+`capability status` shows baseline item count, pending additions/changes,
+removed count and status. `capability list` shows trusted item kinds, keys and
+SHA-256 hashes. `capability diff` prints old and new definitions for pending
+changes, with terminal control characters escaped and long output truncated.
+`capability approve` recomputes every selected definition hash from the pending
+document before writing the baseline, then removes or rewrites the pending
+report.
+
+Approval requires exactly one of `--all` or one or more `--item KIND:KEY`
+selectors. `--item` supports `tool:`, `prompt:`, `resource:`, `template:` and
+`server:instructions`. Keys can contain colons; the first colon separates the
+kind. A removed item cannot be approved away: removals stay in the baseline and
+the pending report so a remove-and-readd sequence cannot silently reset trust.
+There is no command yet to forget a retained baseline item.
+
+A running `serve` reads the baseline on its next refresh (list-change
+notification, five-minute periodic refresh, `outpost_refresh` tool or restart).
+There is no live admin socket. If the baseline is corrupt or unreadable, a
+permission check fails or the baseline disappears after first use, capability
+integrity fails closed and `/health` reports an error. A corrupt pending report
+affects CLI review but not the trusted baseline; the next refresh rewrites it.
+Deleting the baseline and restarting treats the next observed inventory as first
+use, so do not use deletion as a routine trust reset.
+
+### Incomplete discovery
+
+If a list call fails or returns only a partial list, Outpost discards the
+partial list for that kind, hides that kind for the server and does not report
+its baseline items as removed. Other kinds continue to be exposed based on
+their own discovery. This prevents a transient upstream failure from erasing
+trust or exposing stale capabilities. Incomplete discovery and storage errors
+degrade health.
+
+### Limitations
+
+A definition hash detects protocol-level additions, removals and material
+metadata changes. It cannot detect an upstream whose unchanged tool definition
+now behaves differently, nor a compromised server that keeps its advertised
+metadata stable. It also cannot prevent a malicious first-contact server under
+`tofu`. Use sandboxing, network egress controls, independent server integrity
+monitoring and `initial_trust: manual` where the risk requires them.
 
 ## Environment references
 
@@ -244,20 +503,37 @@ Rules:
 - A malformed reference (missing `}` or an invalid name) is left unchanged.
 - A valid reference to an unset variable expands to an empty string.
 - Expansion applies to `command`, `args`, `dir`, `url`, `env` values,
-  `headers`, `logging.file`, `logging.audit_file`,
-  `security.prompt_injection.model_dir`, `security.ocr.command` and
-  `security.ocr.languages`.
+  `headers`, `credentials[].path`, `auth.client_id`, `auth.redirect_url`,
+  `auth.token_file`, `logging.file`, `logging.audit_file`,
+  `security.prompt_injection.model_dir`,
+  `security.ocr.command` and `security.ocr.languages`.
 - The CLI saves the original, unexpanded document. It never writes expanded
   secrets back to disk.
 
+`${credential:NAME}` is a separate credential reference, not an environment
+reference. It is resolved only in the allowed value positions listed under
+`credentials`, after `${VAR}` expansion and after the config is validated.
+
 If an expanded value is empty in a required field, validation fails at startup
-(for example a stdio server with an empty `command`).
+(for example a stdio server with an empty `command`). An unresolved credential
+reference in a disallowed field is a configuration error.
 
 ## File permissions and saving
 
-Config saves are atomic (write a temporary file, then rename) and use mode
-`0600`. The parent directory is created with mode `0700` if needed. Treat the
-file as a secret store: it contains token hashes and may contain upstream
+Config saves are atomic (write a unique temporary file, set mode `0600`, sync,
+then rename). The parent directory is created with mode `0700` if needed. Treat
+the file as secret-bearing: it contains token hashes and may contain literal
+legacy credentials you chose to write inline. Prefer `${credential:NAME}` or
+`${VAR}` references.
+
+Static credential files are operator-managed and should be readable only by the
+Outpost account (for example mode `0600`). OAuth token files are created with
+mode `0600`; their directory is created with `0700`, and Outpost rejects token
+files readable by group or others on Unix. Token files are unencrypted and
+should be included in host backup and permission reviews as secrets.
+Capability baselines and pending reports are written with mode `0600` in a
+`0700` directory and are rejected if group/world-readable, symlinked or stored
+in a group/world-writable directory. They contain raw upstream definitions, not
 credentials.
 
 CLI saves re-encode the document with YAML marshaling. Comments and manual
@@ -320,13 +596,22 @@ trusted by the operating system, not authenticated by Outpost.
 ### Multiple upstreams
 
 ```yaml
+credentials:
+  github:
+    source: env
+    name: GITHUB_MCP_TOKEN
+  filesystem:
+    source: file
+    path: /run/secrets/filesystem-token
+
 servers:
   github:
     enabled: true
     transport: http
     url: "https://mcp.example.com/mcp"
-    headers:
-      Authorization: "Bearer ${GITHUB_MCP_TOKEN}"
+    auth:
+      type: bearer
+      token: "${credential:github}"
     timeout: 60s
 
   filesystem:
@@ -334,8 +619,35 @@ servers:
     transport: stdio
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
+    env:
+      API_KEY: "${credential:filesystem}"
     timeout: 60s
 ```
 
 Tools become `github__<tool>` and `filesystem__<tool>`. Resource URIs become
 `outpost://github/...` and `outpost://filesystem/...`.
+
+### OAuth-protected remote server
+
+```yaml
+servers:
+  linear:
+    enabled: true
+    transport: http
+    url: "https://mcp.linear.example/mcp"
+    auth:
+      type: oauth
+      scopes: ["read"]
+```
+
+Authorize it once on the machine that runs Outpost:
+
+```sh
+outpost auth login linear
+outpost auth status linear
+```
+
+With no `client_id`, Outpost uses dynamic client registration if the server
+supports it. Add `client_id` and a `client_secret` credential for a
+pre-registered confidential client. Run `auth login` before `serve`, or expect
+the upstream to start degraded until login is complete.

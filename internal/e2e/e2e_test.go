@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ADPer0705/outpost/internal/capability"
 	"github.com/ADPer0705/outpost/internal/credential"
 	"github.com/ADPer0705/outpost/internal/health"
 	"github.com/ADPer0705/outpost/internal/security/detector/worker"
@@ -56,6 +57,9 @@ logging:
   level: error
 `, port, agentHash(t, agentToken), echoBin)
 	cfg += detector.configYAML()
+	// Late tools must be exposed for this notification-propagation test. Other
+	// tests exercise the default enforced quarantine.
+	cfg += "  capability_integrity:\n    mode: observe\n"
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +127,197 @@ logging:
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("echo__late never appeared after notification; logs:\n%s", logs.String())
+}
+
+// TestCapabilityQuarantineAndApprove verifies the default enforced workflow:
+// an upstream addition is hidden, reported through health, approved with the
+// CLI, and then exposed after a refresh.
+func TestCapabilityQuarantineAndApprove(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping e2e test in short mode")
+	}
+	dir := t.TempDir()
+	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
+	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
+	detector := startFakeDetector(t)
+
+	trigger := filepath.Join(dir, "add-late")
+	port := freePort(t)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf(`listen:
+  http: "127.0.0.1:%d"
+  path: "/mcp"
+agents:
+  - name: tester
+    token_hash: %q
+servers:
+  echo:
+    enabled: true
+    transport: stdio
+    command: %q
+    env:
+      ECHO_DYNAMIC_TRIGGER: %q
+logging:
+  level: error
+`, port, agentHash(t, agentToken), echoBin, trigger)
+	cfg += detector.configYAML()
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	cmd.Env = append(os.Environ(), detector.env()...)
+	cmd.Stdout = &logs
+	cmd.Stderr = &logs
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting outpost: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		if t.Failed() {
+			t.Logf("outpost logs:\n%s", logs.String())
+		}
+	})
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitReady(t, base, &logs)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	changed := make(chan struct{}, 16)
+	client := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "test"}, &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		},
+	})
+	transport := &mcp.StreamableClientTransport{
+		Endpoint:             base + "/mcp",
+		HTTPClient:           &http.Client{Transport: &bearerTransport{base: http.DefaultTransport, token: agentToken}},
+		DisableStandaloneSSE: true,
+	}
+	sess, err := client.Connect(ctx, transport, nil)
+	if err != nil {
+		t.Fatalf("connecting: %v", err)
+	}
+	defer sess.Close()
+
+	// The initial tool list ensures the TOFU baseline has been recorded before
+	// the upstream adds a tool.
+	names := listToolNames(t, ctx, sess, &logs)
+	if names["echo__late"] {
+		t.Fatalf("late tool was exposed before its trigger: %v", keys(names))
+	}
+	if err := os.WriteFile(trigger, []byte("add"), 0o600); err != nil {
+		t.Fatalf("triggering late tool: %v", err)
+	}
+
+	capDir, err := capability.DirForConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("capability dir: %v", err)
+	}
+	pendingPath := filepath.Join(capDir, "echo.pending.json")
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		data, err := os.ReadFile(pendingPath)
+		if err == nil && strings.Contains(string(data), `"key": "late"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("late tool was not reported as pending; logs:\n%s", logs.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	// Default enforcement hides the untrusted tool and degrades health.
+	names = listToolNames(t, ctx, sess, &logs)
+	if names["echo__late"] {
+		t.Fatalf("untrusted late tool was exposed: %v", keys(names))
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	pendingReported := false
+	for !pendingReported {
+		resp, err := http.Get(base + health.Path)
+		if err == nil {
+			var hr health.Response
+			decodeErr := json.NewDecoder(resp.Body).Decode(&hr)
+			resp.Body.Close()
+			if decodeErr == nil && hr.Status == health.StatusDegraded {
+				for _, up := range hr.Upstreams {
+					if up.Name == "echo" && up.CapabilityStatus == "pending" && up.CapabilityPending == 1 {
+						pendingReported = true
+						break
+					}
+				}
+			}
+		}
+		if pendingReported {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("health did not report the pending capability; logs:\n%s", logs.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	approve := exec.Command(outpostBin, "capability", "approve", "echo", "--all", "--config", cfgPath)
+	output, err := approve.CombinedOutput()
+	if err != nil {
+		t.Fatalf("capability approve: %v\n%s", err, output)
+	}
+	if !strings.Contains(string(output), "approved 1 capability change") {
+		t.Fatalf("capability approve output = %s", output)
+	}
+
+	refreshed, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "outpost_refresh",
+		Arguments: map[string]any{"server": "echo"},
+	})
+	if err != nil || refreshed.IsError {
+		t.Fatalf("outpost_refresh: result=%+v err=%v", refreshed, err)
+	}
+	// The agent learns about the newly approved tool through list_changed. The
+	// Go SDK client caches list results until that notification arrives.
+	select {
+	case <-changed:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("no tools/list_changed received after approval; logs:\n%s", logs.String())
+	}
+
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		found := false
+		for tool, err := range sess.Tools(ctx, nil) {
+			if err != nil {
+				t.Fatalf("listing tools: %v", err)
+			}
+			if tool.Name == "echo__late" {
+				found = true
+			}
+		}
+		if found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("approved late tool was not exposed; logs:\n%s", logs.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	late, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "echo__late",
+		Arguments: map[string]any{"message": "approved"},
+	})
+	if err != nil || late.IsError {
+		t.Fatalf("calling approved late tool: result=%+v err=%v", late, err)
+	}
+	if got := structured(t, late); got["echo"] != "late:approved" {
+		t.Fatalf("late tool result = %v", got)
+	}
 }
 
 // agentToken is a valid structured token for the "tester" agent.
@@ -233,7 +428,15 @@ metrics:
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	client := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "test"}, nil)
+	changed := make(chan struct{}, 16)
+	client := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "test"}, &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		},
+	})
 	transport := &mcp.StreamableClientTransport{
 		Endpoint:             base + "/mcp",
 		HTTPClient:           &http.Client{Transport: &bearerTransport{base: http.DefaultTransport, token: agentToken}},

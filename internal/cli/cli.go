@@ -77,6 +77,24 @@ var commands = []command{
 		run:     (*App).agent,
 	},
 	{
+		name:    "credential",
+		summary: "declare upstream credential sources",
+		usage:   "outpost credential add|list|remove",
+		run:     (*App).credential,
+	},
+	{
+		name:    "auth",
+		summary: "manage upstream OAuth logins",
+		usage:   "outpost auth login|status|logout",
+		run:     (*App).auth,
+	},
+	{
+		name:    "capability",
+		summary: "review and approve upstream capability changes",
+		usage:   "outpost capability status|list|diff|approve",
+		run:     (*App).capability,
+	},
+	{
 		name:    "status",
 		summary: "show upstream health",
 		usage:   "outpost status [--config FILE] [--endpoint URL]",

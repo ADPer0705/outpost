@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/config"
+	"github.com/ADPer0705/outpost/internal/credential/resolver"
+	"github.com/ADPer0705/outpost/internal/oauth"
 	"github.com/ADPer0705/outpost/internal/telemetry"
 	"github.com/ADPer0705/outpost/internal/version"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -55,16 +57,22 @@ type Snapshot struct {
 	Prompts           []*mcp.Prompt
 	Resources         []*mcp.Resource
 	ResourceTemplates []*mcp.ResourceTemplate
-	ConnectedAt       time.Time
-	Restarts          int
+	// DiscoveryErrors records capability kinds whose latest list call failed.
+	// A failed list must not leave the previous definitions trusted as if the
+	// upstream still advertised them.
+	DiscoveryErrors map[string]string
+	ConnectedAt     time.Time
+	Restarts        int
 }
 
 // Manager owns every upstream connection.
 type Manager struct {
 	cfg     *config.Config
+	cfgPath string
 	log     *slog.Logger
 	metrics *telemetry.Metrics
 	bus     *telemetry.Bus
+	creds   *resolver.Resolver
 
 	lifecycleMu sync.Mutex
 	cancel      context.CancelFunc
@@ -94,6 +102,13 @@ func NewManager(cfg *config.Config, log *slog.Logger, metrics *telemetry.Metrics
 		m.conns[name] = newServerConn(m, name, *s)
 	}
 	return m
+}
+
+// SetCredentials installs the runtime credential resolver. It must be called
+// before Start so the first connection uses the credential-aware transport.
+func (m *Manager) SetCredentials(creds *resolver.Resolver, cfgPath string) {
+	m.creds = creds
+	m.cfgPath = cfgPath
 }
 
 // SetOnChange registers a callback invoked whenever the aggregate registry may
@@ -282,7 +297,8 @@ func (m *Manager) CallTool(ctx context.Context, server string, params *mcp.CallT
 	}
 	ctx, cancel := context.WithTimeout(ctx, sc.callTimeout())
 	defer cancel()
-	return sess.CallTool(ctx, params)
+	result, err := sess.CallTool(ctx, params)
+	return result, sc.callError(err)
 }
 
 // GetPrompt forwards a prompt request to the owning upstream server.
@@ -293,7 +309,8 @@ func (m *Manager) GetPrompt(ctx context.Context, server string, params *mcp.GetP
 	}
 	ctx, cancel := context.WithTimeout(ctx, sc.callTimeout())
 	defer cancel()
-	return sess.GetPrompt(ctx, params)
+	result, err := sess.GetPrompt(ctx, params)
+	return result, sc.callError(err)
 }
 
 // ReadResource forwards a resource read to the owning upstream server.
@@ -304,7 +321,8 @@ func (m *Manager) ReadResource(ctx context.Context, server string, params *mcp.R
 	}
 	ctx, cancel := context.WithTimeout(ctx, sc.callTimeout())
 	defer cancel()
-	return sess.ReadResource(ctx, params)
+	result, err := sess.ReadResource(ctx, params)
+	return result, sc.callError(err)
 }
 
 // Complete forwards a completion request to the owning upstream server.
@@ -315,7 +333,22 @@ func (m *Manager) Complete(ctx context.Context, server string, params *mcp.Compl
 	}
 	ctx, cancel := context.WithTimeout(ctx, sc.callTimeout())
 	defer cancel()
-	return sess.Complete(ctx, params)
+	result, err := sess.Complete(ctx, params)
+	return result, sc.callError(err)
+}
+
+// callError converts an upstream authorization failure into a safe agent-facing
+// error and closes the session so the supervisor enters its degraded state. The
+// operator hint is logged locally; agents do not receive token or client data.
+func (sc *ServerConn) callError(err error) error {
+	if err == nil || !errors.Is(err, oauth.ErrReauthRequired) {
+		return err
+	}
+	sc.mgr.log.Warn("upstream authorization expired or was revoked",
+		"server", sc.name,
+		"hint", fmt.Sprintf("run outpost auth login %s", sc.name))
+	go sc.disconnect()
+	return fmt.Errorf("server %q requires reauthorization by the Outpost operator", sc.name)
 }
 
 func (m *Manager) session(server string) (*ServerConn, *mcp.ClientSession, error) {
@@ -353,6 +386,7 @@ type ServerConn struct {
 	prompts      []*mcp.Prompt
 	resources    []*mcp.Resource
 	templates    []*mcp.ResourceTemplate
+	discoveryErr map[string]string
 	connectedAt  time.Time
 	restarts     int
 	capabilities *mcp.ServerCapabilities
@@ -544,7 +578,7 @@ func (sc *ServerConn) connect(ctx context.Context) error {
 		},
 	)
 
-	transport, err := buildTransport(sc.name, sc.cfg, sc.mgr.log)
+	transport, err := buildTransport(ctx, sc.name, sc.cfg, sc.mgr.creds, sc.mgr.cfgPath, sc.mgr.log)
 	if err != nil {
 		return err
 	}
@@ -576,6 +610,14 @@ func (sc *ServerConn) connect(ctx context.Context) error {
 		sc.client = client
 		sc.session = r.sess
 		sc.cancel = cancel
+		// A new session starts a new discovery generation. Do not let
+		// definitions from the old session remain visible while fresh lists
+		// are fetched.
+		sc.tools = nil
+		sc.prompts = nil
+		sc.resources = nil
+		sc.templates = nil
+		sc.discoveryErr = nil
 		if init := r.sess.InitializeResult(); init != nil {
 			sc.capabilities = init.Capabilities
 			sc.serverInfo = init.ServerInfo
@@ -673,13 +715,19 @@ func (sc *ServerConn) refresh(ctx context.Context) error {
 		prompts   []*mcp.Prompt
 		resources []*mcp.Resource
 		templates []*mcp.ResourceTemplate
-		err       error
+		coreErrs  []error
+		optional  []error
 	)
+	discoveryErrors := make(map[string]string)
 
 	if caps.Tools != nil {
 		for t, e := range sess.Tools(callCtx, nil) {
 			if e != nil {
-				err = fmt.Errorf("list tools: %w", e)
+				// Discard a partial list: the definitions are not a complete
+				// inventory and must never be treated as authoritative.
+				tools = nil
+				discoveryErrors["tool"] = e.Error()
+				coreErrs = append(coreErrs, fmt.Errorf("list tools: %w", e))
 				break
 			}
 			if t != nil {
@@ -687,10 +735,12 @@ func (sc *ServerConn) refresh(ctx context.Context) error {
 			}
 		}
 	}
-	if err == nil && caps.Prompts != nil {
+	if caps.Prompts != nil {
 		for p, e := range sess.Prompts(callCtx, nil) {
 			if e != nil {
-				err = fmt.Errorf("list prompts: %w", e)
+				prompts = nil
+				discoveryErrors["prompt"] = e.Error()
+				coreErrs = append(coreErrs, fmt.Errorf("list prompts: %w", e))
 				break
 			}
 			if p != nil {
@@ -698,10 +748,12 @@ func (sc *ServerConn) refresh(ctx context.Context) error {
 			}
 		}
 	}
-	if err == nil && caps.Resources != nil {
+	if caps.Resources != nil {
 		for r, e := range sess.Resources(callCtx, nil) {
 			if e != nil {
-				err = fmt.Errorf("list resources: %w", e)
+				resources = nil
+				discoveryErrors["resource"] = e.Error()
+				coreErrs = append(coreErrs, fmt.Errorf("list resources: %w", e))
 				break
 			}
 			if r != nil {
@@ -713,7 +765,12 @@ func (sc *ServerConn) refresh(ctx context.Context) error {
 				// Resource templates are optional in practice even when an
 				// upstream advertises the resources capability. Keep the
 				// resources we already listed rather than dropping the whole
-				// registry because templates/list is unsupported.
+				// registry because templates/list is unsupported. The failed
+				// template list is still marked incomplete so capability
+				// integrity never treats it as an empty authoritative list.
+				templates = nil
+				discoveryErrors["template"] = e.Error()
+				optional = append(optional, fmt.Errorf("list resource templates: %w", e))
 				sc.mgr.log.Warn("upstream resource templates unavailable",
 					"server", sc.name, "error", e)
 				break
@@ -724,20 +781,22 @@ func (sc *ServerConn) refresh(ctx context.Context) error {
 		}
 	}
 
-	if err != nil {
-		sc.setError(err)
-		sc.mgr.log.Warn("upstream refresh failed", "server", sc.name, "error", err)
-		sc.mgr.notify()
-		return err
-	}
-
+	allErr := errors.Join(append(append([]error(nil), coreErrs...), optional...)...)
 	sc.mu.Lock()
 	sc.tools = tools
 	sc.prompts = prompts
 	sc.resources = resources
 	sc.templates = templates
-	sc.err = nil
+	sc.discoveryErr = discoveryErrors
+	sc.err = allErr
 	sc.mu.Unlock()
+	sc.mgr.notify()
+
+	if len(coreErrs) > 0 {
+		err := errors.Join(coreErrs...)
+		sc.mgr.log.Warn("upstream refresh failed", "server", sc.name, "error", err)
+		return err
+	}
 	sc.mgr.log.Debug("upstream registry refreshed",
 		"server", sc.name,
 		"tools", len(tools),
@@ -745,7 +804,6 @@ func (sc *ServerConn) refresh(ctx context.Context) error {
 		"resources", len(resources),
 		"templates", len(templates),
 	)
-	sc.mgr.notify()
 	return nil
 }
 
@@ -777,6 +835,7 @@ func (sc *ServerConn) snapshot() Snapshot {
 		Prompts:           sc.prompts,
 		Resources:         sc.resources,
 		ResourceTemplates: sc.templates,
+		DiscoveryErrors:   cloneStringMap(sc.discoveryErr),
 		ConnectedAt:       sc.connectedAt,
 		Restarts:          sc.restarts,
 	}
@@ -784,6 +843,17 @@ func (sc *ServerConn) snapshot() Snapshot {
 		s.Error = sc.err.Error()
 	}
 	return s
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 func nextBackoff(d time.Duration) time.Duration {

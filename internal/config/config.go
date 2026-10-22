@@ -4,10 +4,11 @@
 // The file is the source of truth. Outpost targets home labs, so a plain,
 // human-editable, diffable file is preferred over a database; the CLI edits the
 // same file for convenience. Agent bearer tokens are stored as Argon2id hashes;
-// upstream secrets may use ${VAR} references. Load seeds defaults, decodes and
-// validates the file without resolving references; Expanded resolves them for
-// the running process. Keeping the two separate means a CLI edit never writes
-// expanded secrets back to disk.
+// upstream credentials are declared as external env/file sources and referenced
+// with ${credential:NAME}; OAuth tokens live in separate per-server files. Load
+// seeds defaults, decodes and validates the file without resolving references;
+// Expanded resolves them for the running process. Keeping the two separate means
+// a CLI edit never writes expanded secrets back to disk.
 package config
 
 import (
@@ -16,10 +17,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -42,6 +45,34 @@ const (
 	RestartOnFailure = "on-failure"
 	RestartAlways    = "always"
 	RestartNever     = "never"
+)
+
+// Credential sources supported by the declarative credential layer.
+const (
+	CredentialSourceEnv  = "env"
+	CredentialSourceFile = "file"
+)
+
+// Upstream authentication modes.
+const (
+	AuthTypeBearer = "bearer"
+	AuthTypeOAuth  = "oauth"
+)
+
+// DefaultOAuthDir is the directory, relative to the config file, holding
+// per-server OAuth token files.
+const DefaultOAuthDir = "oauth"
+
+// Capability-integrity modes.
+const (
+	CapabilityModeEnforce = "enforce"
+	CapabilityModeObserve = "observe"
+)
+
+// Initial-trust policies for a server with no capability baseline.
+const (
+	CapabilityInitialTOFU   = "tofu"
+	CapabilityInitialManual = "manual"
 )
 
 // DefaultNamespaceSeparator is the default namespace_separator, joining a
@@ -83,6 +114,10 @@ type Config struct {
 	// bearer tokens are stored as hashes. When empty, the HTTP interface is
 	// unauthenticated.
 	Agents []Agent `yaml:"agents"`
+	// Credentials declare where upstream secrets can be resolved from. Values
+	// are never stored in this file; servers reference these declarations with
+	// ${credential:name}.
+	Credentials map[string]*Credential `yaml:"credentials,omitempty"`
 	// Servers are the upstream MCP servers Outpost bridges, keyed by name.
 	Servers map[string]*Server `yaml:"servers"`
 	// Logging controls local logging and the audit trail.
@@ -114,6 +149,43 @@ type Agent struct {
 	TokenHash string `yaml:"token_hash"`
 }
 
+// Credential declares where a secret lives. It deliberately contains only a
+// source description; Outpost resolves the value at connection time and never
+// writes it back to the configuration.
+type Credential struct {
+	// Source is "env" or "file".
+	Source string `yaml:"source"`
+	// Name is the environment variable name for source "env".
+	Name string `yaml:"name,omitempty"`
+	// Path is the secret file path for source "file". Relative paths are
+	// rejected so a working-directory change cannot redirect a credential.
+	Path string `yaml:"path,omitempty"`
+}
+
+// Auth configures how Outpost authenticates to an HTTP upstream MCP server.
+// The zero value means no authentication; custom authentication can instead be
+// expressed with headers.
+type Auth struct {
+	// Type is "bearer" or "oauth". Empty means no authentication.
+	Type string `yaml:"type,omitempty"`
+	// Token is exactly one ${credential:name} reference for bearer auth.
+	Token string `yaml:"token,omitempty"`
+	// ClientID optionally pre-registers an OAuth client. When empty, Outpost
+	// attempts dynamic client registration.
+	ClientID string `yaml:"client_id,omitempty"`
+	// ClientSecret is exactly one ${credential:name} reference for a
+	// confidential OAuth client.
+	ClientSecret string `yaml:"client_secret,omitempty"`
+	// Scopes optionally overrides the scopes discovered from the server.
+	Scopes []string `yaml:"scopes,omitempty"`
+	// RedirectURL is the loopback callback used by "outpost auth login". When
+	// empty, Outpost chooses an ephemeral loopback port.
+	RedirectURL string `yaml:"redirect_url,omitempty"`
+	// TokenFile overrides the per-server OAuth token path. Relative paths are
+	// resolved against the config file's directory.
+	TokenFile string `yaml:"token_file,omitempty"`
+}
+
 // Server describes one upstream MCP server. Transport selects which fields
 // apply; it is inferred from Command or URL when empty.
 type Server struct {
@@ -130,6 +202,9 @@ type Server struct {
 	// http transport.
 	URL     string            `yaml:"url,omitempty"`
 	Headers map[string]string `yaml:"headers,omitempty"`
+	// Auth selects structured upstream authentication. When empty, headers may
+	// still carry a custom Authorization value for backward compatibility.
+	Auth Auth `yaml:"auth,omitempty"`
 
 	// Restart is the supervisor policy for this server.
 	Restart string `yaml:"restart,omitempty"`
@@ -165,6 +240,18 @@ type Security struct {
 	// OCR optionally enables local image text extraction. Images are blocked
 	// when OCR is disabled or fails.
 	OCR OCR `yaml:"ocr"`
+	// CapabilityIntegrity pins upstream capability definitions and quarantines
+	// untrusted additions or changes.
+	CapabilityIntegrity CapabilityIntegrity `yaml:"capability_integrity"`
+}
+
+// CapabilityIntegrity configures capability pinning for upstream servers.
+type CapabilityIntegrity struct {
+	// Mode is "enforce" (quarantine untrusted items) or "observe" (record
+	// changes but keep them exposed).
+	Mode string `yaml:"mode"`
+	// InitialTrust is "tofu" or "manual" for a server with no baseline.
+	InitialTrust string `yaml:"initial_trust"`
 }
 
 // PromptInjection configures the local ONNX prompt-injection detector. There
@@ -266,6 +353,7 @@ func Default() *Config {
 			Path: "/mcp",
 		},
 		NamespaceSeparator: DefaultNamespaceSeparator,
+		Credentials:        map[string]*Credential{},
 		Servers:            map[string]*Server{},
 		Logging: Logging{
 			Level:  "info",
@@ -287,6 +375,10 @@ func Default() *Config {
 				Command:   "tesseract",
 				Languages: "eng",
 				Timeout:   Duration(20 * time.Second),
+			},
+			CapabilityIntegrity: CapabilityIntegrity{
+				Mode:         CapabilityModeEnforce,
+				InitialTrust: CapabilityInitialTOFU,
 			},
 		},
 	}
@@ -369,6 +461,16 @@ func Load(path string, mustExist bool) (*Config, error) {
 func (c *Config) Expanded() *Config {
 	clone := *c
 	clone.Agents = append([]Agent(nil), c.Agents...)
+	clone.Credentials = make(map[string]*Credential, len(c.Credentials))
+	for name, cred := range c.Credentials {
+		if cred == nil {
+			clone.Credentials[name] = nil
+			continue
+		}
+		cp := *cred
+		cp.Path = expandEnv(cp.Path)
+		clone.Credentials[name] = &cp
+	}
 	clone.Servers = make(map[string]*Server, len(c.Servers))
 	for name, s := range c.Servers {
 		if s == nil {
@@ -394,6 +496,13 @@ func (c *Config) Expanded() *Config {
 				cp.Headers[k] = expandEnv(v)
 			}
 		}
+		cp.Auth = s.Auth
+		cp.Auth.Scopes = append([]string(nil), s.Auth.Scopes...)
+		cp.Auth.Token = expandEnv(cp.Auth.Token)
+		cp.Auth.ClientID = expandEnv(cp.Auth.ClientID)
+		cp.Auth.ClientSecret = expandEnv(cp.Auth.ClientSecret)
+		cp.Auth.RedirectURL = expandEnv(cp.Auth.RedirectURL)
+		cp.Auth.TokenFile = expandEnv(cp.Auth.TokenFile)
 		clone.Servers[name] = &cp
 	}
 	clone.Logging.File = expandEnv(c.Logging.File)
@@ -455,18 +564,44 @@ func (c *Config) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(resolved), 0o700); err != nil {
+	dir := filepath.Dir(resolved)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating config directory: %w", err)
 	}
 	data, err := yaml.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("encoding config: %w", err)
 	}
-	tmp := resolved + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+
+	// Use a unique temporary file in the same directory so replacement is
+	// atomic and a leftover 0644 temp file from an earlier run cannot expose
+	// the new contents.
+	tmp, err := os.CreateTemp(dir, ".outpost-config-*.tmp")
+	if err != nil {
+		return fmt.Errorf("creating temporary config file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		cleanup()
+		return fmt.Errorf("setting config permissions: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
 		return fmt.Errorf("writing config: %w", err)
 	}
-	if err := os.Rename(tmp, resolved); err != nil {
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("syncing config: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("closing config: %w", err)
+	}
+	if err := os.Rename(tmpName, resolved); err != nil {
 		return fmt.Errorf("replacing config: %w", err)
 	}
 	return nil
@@ -492,6 +627,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Servers == nil {
 		c.Servers = map[string]*Server{}
+	}
+	if c.Credentials == nil {
+		c.Credentials = map[string]*Credential{}
 	}
 	if c.Logging.Level == "" {
 		c.Logging.Level = def.Logging.Level
@@ -526,6 +664,12 @@ func (c *Config) applyDefaults() {
 	if c.Security.OCR.Timeout == 0 {
 		c.Security.OCR.Timeout = def.Security.OCR.Timeout
 	}
+	if c.Security.CapabilityIntegrity.Mode == "" {
+		c.Security.CapabilityIntegrity.Mode = def.Security.CapabilityIntegrity.Mode
+	}
+	if c.Security.CapabilityIntegrity.InitialTrust == "" {
+		c.Security.CapabilityIntegrity.InitialTrust = def.Security.CapabilityIntegrity.InitialTrust
+	}
 	for _, s := range c.Servers {
 		if s == nil {
 			continue
@@ -555,21 +699,21 @@ func (c *Config) applyDefaults() {
 // the expanded runtime config again.
 func ValidateHTTPURL(raw string) error {
 	if strings.TrimSpace(raw) != raw || strings.ContainsAny(raw, " \t\r\n") {
-		return fmt.Errorf("invalid url %q: whitespace is not allowed", raw)
+		return fmt.Errorf("invalid url: whitespace is not allowed")
 	}
 	if strings.Contains(raw, "${") {
 		return nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("invalid url %q: %w", raw, err)
+		return fmt.Errorf("invalid url")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("invalid url %q: scheme must be http or https", raw)
+		return fmt.Errorf("invalid url %q: scheme must be http or https", RedactURL(raw))
 	}
 	if u.Hostname() == "" {
-		return fmt.Errorf("invalid url %q: host is required", raw)
+		return fmt.Errorf("invalid url %q: host is required", RedactURL(raw))
 	}
 	return nil
 }
@@ -582,6 +726,30 @@ func (c *Config) Validate() error {
 	}
 	if !namespaceSeparatorRe.MatchString(c.NamespaceSeparator) {
 		return fmt.Errorf("namespace_separator must contain only letters, digits, '_', '-' or '.'")
+	}
+	if err := rejectCredentialRef("namespace_separator", c.NamespaceSeparator); err != nil {
+		return err
+	}
+	if err := rejectCredentialRef("listen.http", c.Listen.HTTP); err != nil {
+		return err
+	}
+	if err := rejectCredentialRef("listen.path", c.Listen.Path); err != nil {
+		return err
+	}
+	if err := rejectCredentialRef("metrics.path", c.Metrics.Path); err != nil {
+		return err
+	}
+	if err := rejectCredentialRef("logging.file", c.Logging.File); err != nil {
+		return err
+	}
+	if err := rejectCredentialRef("logging.audit_file", c.Logging.AuditFile); err != nil {
+		return err
+	}
+	if err := rejectCredentialRef("logging.level", c.Logging.Level); err != nil {
+		return err
+	}
+	if err := rejectCredentialRef("logging.format", c.Logging.Format); err != nil {
+		return err
 	}
 	model, err := models.Lookup(c.Security.PromptInjection.Model)
 	if err != nil {
@@ -596,6 +764,15 @@ func (c *Config) Validate() error {
 	if c.Security.PromptInjection.ProbeTimeout <= 0 {
 		return fmt.Errorf("security.prompt_injection.probe_timeout must be greater than zero")
 	}
+	if err := rejectCredentialRef("security.prompt_injection.model_dir", c.Security.PromptInjection.ModelDir); err != nil {
+		return err
+	}
+	if err := rejectCredentialRef("security.ocr.command", c.Security.OCR.Command); err != nil {
+		return err
+	}
+	if err := rejectCredentialRef("security.ocr.languages", c.Security.OCR.Languages); err != nil {
+		return err
+	}
 	if c.Security.OCR.Enabled {
 		if strings.TrimSpace(c.Security.OCR.Command) == "" {
 			return fmt.Errorf("security.ocr.command must not be empty when OCR is enabled")
@@ -606,6 +783,22 @@ func (c *Config) Validate() error {
 		if c.Security.OCR.Timeout <= 0 {
 			return fmt.Errorf("security.ocr.timeout must be greater than zero")
 		}
+	}
+	if err := rejectCredentialRef("security.capability_integrity.mode", c.Security.CapabilityIntegrity.Mode); err != nil {
+		return err
+	}
+	if err := rejectCredentialRef("security.capability_integrity.initial_trust", c.Security.CapabilityIntegrity.InitialTrust); err != nil {
+		return err
+	}
+	switch c.Security.CapabilityIntegrity.Mode {
+	case CapabilityModeEnforce, CapabilityModeObserve:
+	default:
+		return fmt.Errorf("security.capability_integrity.mode must be %q or %q", CapabilityModeEnforce, CapabilityModeObserve)
+	}
+	switch c.Security.CapabilityIntegrity.InitialTrust {
+	case CapabilityInitialTOFU, CapabilityInitialManual:
+	default:
+		return fmt.Errorf("security.capability_integrity.initial_trust must be %q or %q", CapabilityInitialTOFU, CapabilityInitialManual)
 	}
 	seenAgents := map[string]bool{}
 	for i, a := range c.Agents {
@@ -626,7 +819,55 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("agent %q: invalid token_hash: %w", a.Name, err)
 		}
 	}
-	for name, s := range c.Servers {
+
+	declared := make(map[string]bool, len(c.Credentials))
+	for _, name := range c.credentialNames() {
+		cred := c.Credentials[name]
+		if !credential.ValidName(name) {
+			return fmt.Errorf("credential %q: invalid name (allowed: letters, digits, _, . and -, starting with a letter or digit)", name)
+		}
+		if len(name) > credential.MaxCredentialNameLength {
+			return fmt.Errorf("credential %q: name exceeds %d bytes", name, credential.MaxCredentialNameLength)
+		}
+		if cred == nil {
+			return fmt.Errorf("credential %q: empty definition", name)
+		}
+		if err := rejectCredentialRef("credential "+name+" name", name); err != nil {
+			return err
+		}
+		if err := rejectCredentialRef("credential "+name+" path", cred.Path); err != nil {
+			return err
+		}
+		switch cred.Source {
+		case CredentialSourceEnv:
+			if cred.Path != "" {
+				return fmt.Errorf("credential %q: path is not valid for source env", name)
+			}
+			if !validEnvName(cred.Name) {
+				return fmt.Errorf("credential %q: invalid environment variable name %q", name, cred.Name)
+			}
+		case CredentialSourceFile:
+			if cred.Name != "" {
+				return fmt.Errorf("credential %q: name is not valid for source file", name)
+			}
+			if cred.Path == "" {
+				return fmt.Errorf("credential %q: file source requires a path", name)
+			}
+			if strings.TrimSpace(cred.Path) != cred.Path {
+				return fmt.Errorf("credential %q: file path must not have leading or trailing whitespace", name)
+			}
+			if !strings.Contains(cred.Path, "${") && !filepath.IsAbs(cred.Path) {
+				return fmt.Errorf("credential %q: file path must be absolute or use a ${VAR} reference", name)
+			}
+		default:
+			return fmt.Errorf("credential %q: unknown source %q (want env or file)", name, cred.Source)
+		}
+		declared[name] = true
+	}
+
+	seenTokenFiles := map[string]string{}
+	for _, name := range c.ServerNames() {
+		s := c.Servers[name]
 		if !serverNameRe.MatchString(name) {
 			return fmt.Errorf("server %q: invalid name (allowed: letters, digits, _ and -)", name)
 		}
@@ -635,6 +876,39 @@ func (c *Config) Validate() error {
 		}
 		if s.Timeout.Std() < 0 {
 			return fmt.Errorf("server %q: timeout must not be negative", name)
+		}
+		if err := rejectCredentialRef("server "+name+" command", s.Command); err != nil {
+			return err
+		}
+		if err := rejectCredentialRef("server "+name+" dir", s.Dir); err != nil {
+			return err
+		}
+		if err := rejectCredentialRef("server "+name+" url", s.URL); err != nil {
+			return err
+		}
+		for i, arg := range s.Args {
+			if err := rejectCredentialRef(fmt.Sprintf("server %s args[%d]", name, i), arg); err != nil {
+				return err
+			}
+		}
+		for key := range s.Env {
+			if err := rejectCredentialRef("server "+name+" env variable name", key); err != nil {
+				return err
+			}
+		}
+		for key := range s.Headers {
+			if err := rejectCredentialRef("server "+name+" header name", key); err != nil {
+				return err
+			}
+		}
+		if err := validateRefs(fmt.Sprintf("server %s env", name), s.Env, declared); err != nil {
+			return err
+		}
+		if err := validateRefs(fmt.Sprintf("server %s headers", name), s.Headers, declared); err != nil {
+			return err
+		}
+		if err := validateAuth(name, s, declared); err != nil {
+			return err
 		}
 		switch s.Transport {
 		case TransportStdio:
@@ -656,6 +930,257 @@ func (c *Config) Validate() error {
 		default:
 			return fmt.Errorf("server %q: invalid restart policy %q", name, s.Restart)
 		}
+		if s.Auth.Type == AuthTypeOAuth {
+			path, err := OAuthTokenPath("", s.Auth, name)
+			if err != nil {
+				return fmt.Errorf("server %q: %w", name, err)
+			}
+			if s.Auth.TokenFile != "" {
+				key := tokenPathKey(path)
+				if previous, ok := seenTokenFiles[key]; ok {
+					return fmt.Errorf("server %q: token_file is also used by server %q", name, previous)
+				}
+				seenTokenFiles[key] = name
+			}
+		}
+	}
+	return nil
+}
+
+// validateAuth validates the structured auth block for one server.
+func validateAuth(name string, s *Server, declared map[string]bool) error {
+	auth := s.Auth
+	if u, err := url.Parse(s.URL); err == nil && u.User != nil {
+		if auth.Type != "" {
+			return fmt.Errorf("server %q: url userinfo cannot be combined with auth.type", name)
+		}
+		for key := range s.Headers {
+			if strings.EqualFold(key, "Authorization") {
+				return fmt.Errorf("server %q: url userinfo cannot be combined with an Authorization header", name)
+			}
+		}
+	}
+	switch auth.Type {
+	case "":
+		if auth.Token != "" || auth.ClientID != "" || auth.ClientSecret != "" ||
+			len(auth.Scopes) > 0 || auth.RedirectURL != "" || auth.TokenFile != "" {
+			return fmt.Errorf("server %q: auth type is required when auth fields are set", name)
+		}
+		return nil
+	case AuthTypeBearer:
+		if s.Transport != TransportHTTP {
+			return fmt.Errorf("server %q: bearer auth requires the http transport", name)
+		}
+		if err := rejectCredentialRef("server "+name+" auth.client_id", auth.ClientID); err != nil {
+			return err
+		}
+		if auth.ClientID != "" || auth.ClientSecret != "" || len(auth.Scopes) > 0 ||
+			auth.RedirectURL != "" || auth.TokenFile != "" {
+			return fmt.Errorf("server %q: bearer auth only supports auth.token", name)
+		}
+		ref, ok, err := credential.One(auth.Token)
+		if err != nil {
+			return fmt.Errorf("server %q: auth.token: %w", name, err)
+		}
+		if !ok {
+			return fmt.Errorf("server %q: auth.token must be exactly one ${credential:name} reference", name)
+		}
+		if !declared[ref] {
+			return fmt.Errorf("server %q: auth.token references unknown credential %q", name, ref)
+		}
+	case AuthTypeOAuth:
+		if s.Transport != TransportHTTP {
+			return fmt.Errorf("server %q: OAuth auth requires the http transport", name)
+		}
+		if auth.Token != "" {
+			return fmt.Errorf("server %q: auth.token is only valid for bearer auth", name)
+		}
+		if err := rejectCredentialRef("server "+name+" auth.client_id", auth.ClientID); err != nil {
+			return err
+		}
+		if err := rejectCredentialRef("server "+name+" auth.redirect_url", auth.RedirectURL); err != nil {
+			return err
+		}
+		if err := rejectCredentialRef("server "+name+" auth.token_file", auth.TokenFile); err != nil {
+			return err
+		}
+		if auth.ClientSecret != "" {
+			if auth.ClientID == "" {
+				return fmt.Errorf("server %q: auth.client_secret requires auth.client_id", name)
+			}
+			ref, ok, err := credential.One(auth.ClientSecret)
+			if err != nil {
+				return fmt.Errorf("server %q: auth.client_secret: %w", name, err)
+			}
+			if !ok {
+				return fmt.Errorf("server %q: auth.client_secret must be exactly one ${credential:name} reference", name)
+			}
+			if !declared[ref] {
+				return fmt.Errorf("server %q: auth.client_secret references unknown credential %q", name, ref)
+			}
+		}
+		if err := ValidateLoopbackRedirectURL(auth.RedirectURL); err != nil {
+			return fmt.Errorf("server %q: auth.redirect_url: %w", name, err)
+		}
+		seenScopes := map[string]bool{}
+		for i, scope := range auth.Scopes {
+			if err := rejectCredentialRef(fmt.Sprintf("server %s auth.scopes[%d]", name, i), scope); err != nil {
+				return err
+			}
+			if scope == "" || strings.TrimSpace(scope) != scope || strings.ContainsAny(scope, " \t\r\n") {
+				return fmt.Errorf("server %q: auth.scopes[%d] is not a valid scope token", name, i)
+			}
+			if seenScopes[scope] {
+				return fmt.Errorf("server %q: duplicate auth scope %q", name, scope)
+			}
+			seenScopes[scope] = true
+		}
+		if strings.TrimSpace(auth.TokenFile) != auth.TokenFile {
+			return fmt.Errorf("server %q: auth.token_file must not have leading or trailing whitespace", name)
+		}
+	default:
+		return fmt.Errorf("server %q: unknown auth type %q (want bearer or oauth)", name, auth.Type)
+	}
+
+	if s.Transport == TransportHTTP {
+		for key := range s.Headers {
+			if strings.EqualFold(key, "Authorization") {
+				return fmt.Errorf("server %q: headers must not set Authorization when auth.type is %q", name, auth.Type)
+			}
+		}
+	}
+	return nil
+}
+
+// validateRefs resolves every credential reference in a map and checks that it
+// names a declared credential. Map iteration is sorted for deterministic errors.
+func validateRefs(field string, values map[string]string, declared map[string]bool) error {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		refs, err := credential.Refs(values[key])
+		if err != nil {
+			return fmt.Errorf("%s[%s]: %w", field, key, err)
+		}
+		for _, ref := range refs {
+			if !declared[ref] {
+				return fmt.Errorf("%s[%s] references unknown credential %q", field, key, ref)
+			}
+		}
+	}
+	return nil
+}
+
+// rejectCredentialRef rejects credential references in fields where resolving a
+// secret would change program behavior, routing, or security settings.
+func rejectCredentialRef(field, value string) error {
+	if credential.HasRef(value) {
+		return fmt.Errorf("%s must not contain a credential reference", field)
+	}
+	return nil
+}
+
+// ValidateLoopbackRedirectURL validates an OAuth redirect URL. Values containing
+// ${VAR} are accepted by Load and checked again after expansion. Only http URLs
+// on a loopback host are allowed so the authorization code is never sent over a
+// network or to a non-local listener.
+func ValidateLoopbackRedirectURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	if strings.TrimSpace(raw) != raw || strings.ContainsAny(raw, " \t\r\n") {
+		return fmt.Errorf("whitespace is not allowed")
+	}
+	if strings.Contains(raw, "${") {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(u.Scheme, "http") {
+		return fmt.Errorf("scheme must be http")
+	}
+	if u.User != nil {
+		return fmt.Errorf("userinfo is not allowed")
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("host is required")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "localhost" {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return fmt.Errorf("host must be a loopback address")
+		}
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("query and fragment are not allowed")
+	}
+	return nil
+}
+
+// OAuthTokenPath returns the token file path for a server. configPath is the
+// path the config was loaded from; an empty value is only useful for checking
+// relative file names. An explicit relative auth.token_file is resolved against
+// the config file's directory.
+func OAuthTokenPath(configPath string, auth Auth, server string) (string, error) {
+	if auth.TokenFile != "" {
+		path := auth.TokenFile
+		if !filepath.IsAbs(path) {
+			if configPath == "" {
+				return filepath.Clean(path), nil
+			}
+			base, err := filepath.Abs(configPath)
+			if err != nil {
+				return "", fmt.Errorf("resolving config path: %w", err)
+			}
+			path = filepath.Join(filepath.Dir(base), path)
+		}
+		return filepath.Clean(path), nil
+	}
+	if configPath == "" {
+		return filepath.Join(DefaultOAuthDir, server+".json"), nil
+	}
+	base, err := filepath.Abs(configPath)
+	if err != nil {
+		return "", fmt.Errorf("resolving config path: %w", err)
+	}
+	return filepath.Join(filepath.Dir(base), DefaultOAuthDir, server+".json"), nil
+}
+
+// tokenPathKey normalizes a token path for duplicate detection. Windows paths
+// are case-insensitive even though filepath.Clean preserves their spelling.
+func tokenPathKey(path string) string {
+	key := filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	return key
+}
+
+// ValidateOAuthTokenPaths checks that the expanded config does not route two
+// OAuth servers to the same token file. configPath is required to resolve
+// relative overrides and defaults.
+func (c *Config) ValidateOAuthTokenPaths(configPath string) error {
+	seen := map[string]string{}
+	for _, name := range c.ServerNames() {
+		s := c.Servers[name]
+		if s == nil || s.Auth.Type != AuthTypeOAuth {
+			continue
+		}
+		path, err := OAuthTokenPath(configPath, s.Auth, name)
+		if err != nil {
+			return fmt.Errorf("server %q: %w", name, err)
+		}
+		key := tokenPathKey(path)
+		if previous, ok := seen[key]; ok {
+			return fmt.Errorf("server %q: token file %s is also used by server %q", name, path, previous)
+		}
+		seen[key] = name
 	}
 	return nil
 }
@@ -672,13 +1197,39 @@ func (c *Config) ServerNames() []string {
 	return names
 }
 
-// Redacted returns a copy with agent token hashes and server secret values
-// masked, suitable for logging. The receiver is not modified.
+// credentialNames returns the configured credential names sorted.
+func (c *Config) credentialNames() []string {
+	names := make([]string, 0, len(c.Credentials))
+	for name := range c.Credentials {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// CredentialNames returns the configured credential names sorted.
+func (c *Config) CredentialNames() []string { return c.credentialNames() }
+
+// Redacted returns a copy with agent token hashes, upstream secret values and
+// secret-bearing auth fields masked, suitable for logging. The receiver is not
+// modified.
 func (c *Config) Redacted() *Config {
 	clone := *c
 	clone.Agents = make([]Agent, len(c.Agents))
 	for i, a := range c.Agents {
 		clone.Agents[i] = Agent{Name: a.Name, TokenHash: redact(a.TokenHash)}
+	}
+	clone.Credentials = make(map[string]*Credential, len(c.Credentials))
+	for name, cred := range c.Credentials {
+		if cred == nil {
+			clone.Credentials[name] = nil
+			continue
+		}
+		cp := *cred
+		if cp.Path != "" {
+			cp.Path = redactPath(cp.Path)
+		}
+		clone.Credentials[name] = &cp
 	}
 	servers := make(map[string]*Server, len(c.Servers))
 	for name, s := range c.Servers {
@@ -686,6 +1237,7 @@ func (c *Config) Redacted() *Config {
 			continue
 		}
 		cp := *s
+		cp.URL = RedactURL(cp.URL)
 		if len(s.Env) > 0 {
 			cp.Env = make(map[string]string, len(s.Env))
 			for k, v := range s.Env {
@@ -698,10 +1250,42 @@ func (c *Config) Redacted() *Config {
 				cp.Headers[k] = redact(v)
 			}
 		}
+		cp.Auth = s.Auth
+		cp.Auth.Scopes = append([]string(nil), s.Auth.Scopes...)
+		if cp.Auth.Token != "" {
+			cp.Auth.Token = redact(cp.Auth.Token)
+		}
+		if cp.Auth.ClientSecret != "" {
+			cp.Auth.ClientSecret = redact(cp.Auth.ClientSecret)
+		}
 		servers[name] = &cp
 	}
 	clone.Servers = servers
 	return &clone
+}
+
+// RedactURL masks URL userinfo, which may contain a password. It deliberately
+// leaves the rest of the URL intact for diagnostics.
+func RedactURL(raw string) string {
+	if raw == "" {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = url.User("redacted")
+	return u.String()
+}
+
+// redactPath keeps a credential file path identifiable while masking its final
+// component, which is sometimes itself a secret name.
+func redactPath(path string) string {
+	dir, base := filepath.Split(path)
+	if base == "" {
+		return path
+	}
+	return filepath.Join(dir, "****")
 }
 
 // redact masks a secret, keeping at most its first two characters.

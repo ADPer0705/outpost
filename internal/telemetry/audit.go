@@ -33,6 +33,21 @@ type AuditEvent struct {
 	// Security records the final prompt-injection verdict. It never contains
 	// inspected content, only labels, score, location and a SHA-256 hash.
 	Security *SecurityEvent `json:"security,omitempty"`
+	// Capability records a capability-integrity change. Definitions are never
+	// copied into the audit trail; only kind, change and hashes are recorded.
+	Capability *CapabilityEvent `json:"capability,omitempty"`
+}
+
+// CapabilityEvent is the audit-safe portion of a capability-integrity decision.
+type CapabilityEvent struct {
+	Change     string `json:"change"`
+	Kind       string `json:"kind"`
+	ItemSHA256 string `json:"item_sha256,omitempty"`
+	OldSHA256  string `json:"old_sha256,omitempty"`
+	NewSHA256  string `json:"new_sha256,omitempty"`
+	Mode       string `json:"mode,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // SecurityEvent is the audit-safe portion of a security decision.
@@ -57,6 +72,7 @@ const (
 	DirectionProxyToUpstream = "proxy->upstream"
 	DirectionUpstreamToProxy = "upstream->proxy"
 	DirectionProxyToClient   = "proxy->client"
+	DirectionInternal        = "internal"
 )
 
 // Audit is a concurrency-safe append-only JSONL writer.

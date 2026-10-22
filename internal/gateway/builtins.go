@@ -41,6 +41,10 @@ func (g *Gateway) registerBuiltins() {
 			Resources       int    `json:"resources"`
 			ResourceTmpl    int    `json:"resourceTemplates"`
 			Error           string `json:"error,omitempty"`
+			CapabilityState string `json:"capabilityStatus,omitempty"`
+			CapabilityMode  string `json:"capabilityMode,omitempty"`
+			Pending         int    `json:"capabilityPending,omitempty"`
+			Removed         int    `json:"capabilityRemoved,omitempty"`
 		}
 		snaps := sortedSnapshots(g.mgr.Snapshot())
 		out := make([]serverSummary, 0, len(snaps))
@@ -62,6 +66,12 @@ func (g *Gateway) registerBuiltins() {
 			if safe.ServerInfo != nil {
 				sum.ServerName = safe.ServerInfo.Name
 				sum.ServerVersion = safe.ServerInfo.Version
+			}
+			if state, ok := g.CapabilityState(s.Name); ok {
+				sum.CapabilityState = state.Status
+				sum.CapabilityMode = state.Mode
+				sum.Pending = state.Pending
+				sum.Removed = state.Removed
 			}
 			out = append(out, sum)
 		}
@@ -110,6 +120,12 @@ func (g *Gateway) registerBuiltins() {
 		}
 		if safe.ServerInfo != nil {
 			info["server"] = safe.ServerInfo
+		}
+		if state, ok := g.CapabilityState(snap.Name); ok {
+			info["capabilityStatus"] = state.Status
+			info["capabilityMode"] = state.Mode
+			info["capabilityPending"] = state.Pending
+			info["capabilityRemoved"] = state.Removed
 		}
 		return jsonResult(info)
 	}))

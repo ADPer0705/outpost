@@ -3,20 +3,38 @@ package upstream
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"runtime"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/ADPer0705/outpost/internal/config"
+	"github.com/ADPer0705/outpost/internal/credential"
+	"github.com/ADPer0705/outpost/internal/credential/resolver"
+	"github.com/ADPer0705/outpost/internal/oauth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// buildTransport constructs the MCP transport for an upstream server.
-func buildTransport(name string, s config.Server, log *slog.Logger) (mcp.Transport, error) {
+// buildTransport constructs the MCP transport for an upstream server. Static
+// credentials are resolved here, at connection time, so file-backed secrets can
+// rotate without rewriting the config. OAuth tokens are handled by a
+// non-interactive runtime handler that refreshes them and persists rotations.
+func buildTransport(ctx context.Context, name string, s config.Server, creds *resolver.Resolver, cfgPath string, log *slog.Logger) (mcp.Transport, error) {
+	var values *resolver.Resolved
+	if creds != nil {
+		var err error
+		values, err = creds.Resolve(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+	}
 	switch s.Transport {
 	case config.TransportStdio:
 		if s.Command == "" {
@@ -24,7 +42,15 @@ func buildTransport(name string, s config.Server, log *slog.Logger) (mcp.Transpo
 		}
 		cmd := exec.Command(s.Command, s.Args...)
 		cmd.Dir = s.Dir
-		cmd.Env = mergeEnv(os.Environ(), s.Env)
+		baseEnv := os.Environ()
+		extraEnv := s.Env
+		if creds != nil {
+			baseEnv = stripEnv(baseEnv, creds.EnvNamesToStrip())
+			if values != nil {
+				extraEnv = values.Env
+			}
+		}
+		cmd.Env = mergeEnv(baseEnv, extraEnv)
 		configureCommand(cmd)
 		stderr := newLineWriter(log, name)
 		cmd.Stderr = stderr
@@ -40,17 +66,129 @@ func buildTransport(name string, s config.Server, log *slog.Logger) (mcp.Transpo
 		if err := config.ValidateHTTPURL(s.URL); err != nil {
 			return nil, err
 		}
-		base := http.DefaultTransport
-		if len(s.Headers) > 0 {
-			base = &headerTransport{base: base, headers: s.Headers}
+		endpoint := s.URL
+		headers := s.Headers
+		if values != nil {
+			headers = values.Headers
 		}
-		return &mcp.StreamableClientTransport{
-			Endpoint:   s.URL,
+		u, err := url.Parse(endpoint)
+		if err != nil {
+			return nil, fmt.Errorf("invalid url: %w", err)
+		}
+		if u.User != nil {
+			if s.Auth.Type != "" {
+				return nil, fmt.Errorf("url userinfo cannot be combined with auth.type")
+			}
+			headers = cloneMap(headers)
+			if headers == nil {
+				headers = map[string]string{}
+			}
+			if _, exists := headerValue(headers, "Authorization"); exists {
+				return nil, fmt.Errorf("url userinfo cannot be combined with an Authorization header")
+			}
+			username := u.User.Username()
+			password, _ := u.User.Password()
+			headers["Authorization"] = "Basic " + base64.StdEncoding.EncodeToString([]byte(username+":"+password))
+			u.User = nil
+			endpoint = u.String()
+		}
+		if s.Auth.Type == config.AuthTypeBearer {
+			if values == nil || values.BearerToken.Empty() {
+				return nil, fmt.Errorf("bearer auth requires a resolved credential")
+			}
+			headers = cloneMap(headers)
+			if headers == nil {
+				headers = map[string]string{}
+			}
+			headers["Authorization"] = "Bearer " + values.BearerToken.Reveal()
+		}
+		base := http.DefaultTransport
+		if len(headers) > 0 {
+			base = &headerTransport{base: base, headers: headers}
+		}
+		transport := &mcp.StreamableClientTransport{
+			Endpoint:   endpoint,
 			HTTPClient: &http.Client{Transport: base},
-		}, nil
+		}
+		if s.Auth.Type == config.AuthTypeOAuth {
+			path, err := config.OAuthTokenPath(cfgPath, s.Auth, name)
+			if err != nil {
+				return nil, err
+			}
+			var secret credential.Secret
+			if values != nil {
+				secret = values.OAuthClientSecret
+			}
+			store := oauth.NewStore(path, name, s.URL)
+			transport.OAuthHandler = oauth.NewRuntimeHandler(oauth.RuntimeOptions{
+				Store:        store,
+				Server:       name,
+				Resource:     s.URL,
+				ClientID:     s.Auth.ClientID,
+				ClientSecret: secret,
+				Scopes:       s.Auth.Scopes,
+				Logger:       log,
+			})
+		}
+		return transport, nil
 	default:
 		return nil, fmt.Errorf("unknown transport %q", s.Transport)
 	}
+}
+
+func cloneMap(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func headerValue(headers map[string]string, name string) (string, bool) {
+	for key, value := range headers {
+		if strings.EqualFold(key, name) {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+// stripEnv removes named variables from a base environment. Declared
+// env-backed credentials must never be inherited implicitly by a stdio child;
+// only variables referenced by that server are injected back by mergeEnv.
+func stripEnv(base []string, names []string) []string {
+	if len(names) == 0 {
+		return base
+	}
+	drop := make(map[string]bool, len(names))
+	for _, name := range names {
+		drop[envKey(name)] = true
+	}
+	out := make([]string, 0, len(base))
+	for _, kv := range base {
+		key := kv
+		if i := indexByte(kv, '='); i >= 0 {
+			key = kv[:i]
+		}
+		if drop[envKey(key)] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// envKey normalizes environment variable names for the host platform. Windows
+// environment variables are case-insensitive, so stripping or overriding
+// "TOKEN" must also cover "token"; Unix names are case-sensitive.
+func envKey(name string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(name)
+	}
+	return name
 }
 
 // managedCommandTransport wraps the SDK command transport so Outpost can flush
@@ -100,10 +238,11 @@ func mergeEnv(base []string, extra map[string]string) []string {
 	env := make(map[string]string, len(base)+len(extra))
 	order := make([]string, 0, len(base)+len(extra))
 	for _, kv := range base {
-		k := kv
+		rawKey := kv
 		if i := indexByte(kv, '='); i >= 0 {
-			k = kv[:i]
+			rawKey = kv[:i]
 		}
+		k := envKey(rawKey)
 		if _, seen := env[k]; !seen {
 			order = append(order, k)
 		}
@@ -114,11 +253,12 @@ func mergeEnv(base []string, extra map[string]string) []string {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	for _, k := range keys {
+	for _, rawKey := range keys {
+		k := envKey(rawKey)
 		if _, seen := env[k]; !seen {
 			order = append(order, k)
 		}
-		env[k] = k + "=" + extra[k]
+		env[k] = rawKey + "=" + extra[rawKey]
 	}
 	out := make([]string, 0, len(order))
 	for _, k := range order {

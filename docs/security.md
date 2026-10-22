@@ -1,9 +1,11 @@
 # Security
 
-Outpost `0.0.1` is a bridge with a mandatory, local prompt-injection security
-layer. It is not a general authorization or sandboxing boundary. This document
-describes what is inspected, how findings are enforced, what the detector
-requires, and where the remaining risk lies.
+Outpost `0.2.0` is a bridge with a mandatory, local prompt-injection security
+layer and a capability-integrity baseline. It is not a general authorization or
+sandboxing boundary. This document describes what is inspected, how findings
+are enforced, how upstream capability changes are pinned, how upstream
+credentials and OAuth tokens are handled, what the detector requires, and where
+the remaining risk lies.
 
 ## Trust boundaries
 
@@ -21,18 +23,31 @@ untrusted network
       │
       ├── detector worker    ONNX Runtime child process (stdio)
       ├── optional Tesseract OCR (local process)
+      ├── credential sources environment variables or operator-managed files
+      ├── OAuth token files  0600 JSON, unencrypted, per upstream
+      ├── capability files   0600 JSON baseline and pending diff, per upstream
       ├── stdio child       full command execution as that user
-      └── HTTP upstream     headers and URLs from config
+      └── HTTP upstream     headers, URLs and resolved credentials
 ```
 
 - The **agent** is authenticated only when at least one agent is configured and
   it connects over HTTP with a valid bearer token.
 - The **operator** controls the config file and therefore every upstream
-  command, URL, environment variable and header, as well as the installed
-  model artifacts and OCR command.
-- The **upstream** is not trusted to return safe content. Its text, metadata,
-  schemas, images and error strings pass through inspection before Outpost uses
-  them or forwards them.
+  command, URL, environment variable and header, as well as credential sources,
+  OAuth token files, the installed model artifacts and OCR command.
+- Static **credential sources** (environment variables and files) are trusted
+  inputs. Outpost reads them at connection time and never writes their values
+  into the config.
+- **OAuth token files** are Outpost-owned secrets. They are unencrypted; the
+  operating-system account, file mode `0600` and directory permissions are the
+  boundary.
+- **Capability baselines** are trust inputs owned by the operator. They contain
+  raw upstream definitions, not credentials. A local process that can rewrite a
+  baseline or the config is already inside the operator boundary.
+- The **upstream** is not trusted to return safe content or to keep its
+  advertised capabilities stable. Its definitions are compared with the
+  baseline, and its text, metadata, schemas, images and error strings pass
+  through inspection before Outpost uses them or forwards them.
 - The **detector** is a local worker process trusted to return classifier
   verdicts. It runs as a child of Outpost, speaks newline-delimited JSON over
   stdio and never opens a network port. It sees the text being inspected.
@@ -170,6 +185,208 @@ restart.
   truncated to 240 characters and stripped of control characters; flagged
   content is not included.
 
+## Capability integrity
+
+Prompt-injection inspection asks whether content is safe. Capability integrity
+asks whether the upstream is still advertising the same protocol surface that
+an operator previously trusted. The main threat is a "rug pull": a server that
+looks benign when first connected and later changes a tool, prompt, resource,
+resource template or its instructions. It also detects ordinary upstream
+updates that deserve review.
+
+### What is pinned
+
+For every ready upstream, Outpost canonicalizes and hashes:
+
+- tools: name, title, description, input/output schemas, tool annotations and
+  `_meta`;
+- prompts: name, title, description, argument definitions and `_meta`;
+- resources: URI, name, title, description, MIME type, annotations and `_meta`;
+- resource templates: URI template, name, title, description, MIME type,
+  annotations and `_meta`;
+- server instructions.
+
+Icons, resource sizes and `annotations.lastModified` are excluded. Missing
+optional fields and their zero values canonicalize the same way, so map ordering
+and process restarts do not create false changes.
+
+Definitions are taken from the raw MCP snapshot **before** prompt-injection
+sanitization. Scanner rewrites, placeholder descriptions and quarantined items
+therefore cannot change what the baseline records. The ordering is deliberate:
+integrity first, then content inspection, then registration. Approval of a
+definition does not bypass prompt-injection inspection; the approved definition
+must still pass the scanner before an agent can use it.
+
+### Enforcement
+
+The default is `enforce` with `initial_trust: tofu`:
+
+| Situation | Result |
+| --- | --- |
+| Definition matches the baseline | Exposed, subject to prompt-injection inspection |
+| New or changed definition | Quarantined per item; written to the pending report and health/audit/event metrics |
+| Server instructions changed | Instructions hidden until approved |
+| Baseline item disappeared | Reported as removed; retained in the baseline |
+| A capability list failed | That kind is hidden; its baseline items are not reported removed |
+| Baseline unreadable, corrupt or missing after first use | All items for that server are hidden and health is degraded |
+
+`mode: observe` records the same changes and exposes all complete definitions.
+It is an explicit diagnostic mode for understanding an upstream update; it is
+not a silent fallback and it does not bypass integrity errors. Observe mode does
+not degrade aggregate health merely because additions/changes are pending, but
+errors still degrade it.
+
+`initial_trust: manual` writes no baseline on first discovery. Initial items
+are pending and hidden in enforce mode until approved. `tofu` trusts the first
+successful discovery; only complete kinds are recorded, and a kind whose list
+failed becomes pending when it recovers. A malicious server at first contact is
+therefore trusted until reviewed. Use `manual` where first-contact trust is
+unacceptable.
+
+### Files and approval
+
+Baselines and pending reports are per-server files beside the config:
+
+```
+<config-dir>/capabilities/<server>.json
+<config-dir>/capabilities/<server>.pending.json
+```
+
+Both are written atomically with mode `0600` in a directory created `0700`. On
+Unix, reads reject symlinked, group/other-readable or oversized files, and
+writes reject group/world-writable directories. The baseline is the only trust
+source; the pending report is operator-facing and is never sent to agents.
+Definitions in the baseline may contain upstream-controlled text, so protect it
+as sensitive operator data even though it contains no credentials.
+
+Review and approve with the CLI:
+
+```sh
+outpost capability status
+outpost capability diff SERVER
+outpost capability list SERVER
+outpost capability approve SERVER --all
+outpost capability approve SERVER --item tool:search --item prompt:review
+```
+
+Approval recomputes the hash from the definition in the pending report and
+refuses a mismatch before updating the baseline. `--item` supports
+`tool:`, `prompt:`, `resource:`, `template:` and `server:instructions`; the
+first colon separates the kind, so keys may contain further colons. Removed
+items cannot be approved away: they stay in the baseline and in the pending
+report, preventing a remove-and-readd sequence from silently restoring trust.
+There is no command yet to forget a retained baseline item.
+
+Approval takes effect on the next refresh or restart. There is no live admin
+socket. `serve` reads the baseline on list-change notifications, the five-minute
+periodic refresh, `outpost_refresh` and connection startup. Do not delete
+baselines as a routine reset: deleting one and restarting makes the next
+inventory first contact again.
+
+### What it does not protect against
+
+A definition hash detects protocol-level additions, removals and material
+metadata changes. It cannot detect:
+
+- an upstream that changes what a tool does while keeping its name,
+  description, schemas, annotations, `_meta` and instructions unchanged;
+- a compromised upstream that reproduces the approved metadata exactly;
+- a malicious first-contact server under `initial_trust: tofu`;
+- malicious behavior from a stdio child process or an HTTP endpoint after it
+  has been approved, including access outside the MCP protocol;
+- an operator or local process that can rewrite the config, baseline or
+  pending files.
+
+Use sandboxing, network egress controls, independent server integrity monitoring
+and least privilege for those risks. Capability integrity is an integrity check,
+not an authorization system, a sandbox or a runtime behavior monitor.
+
+## Upstream credentials and OAuth
+
+### Static credentials
+
+Static upstream secrets are declared under `credentials` as an `env` variable
+or a `file` source. Servers reference them as `${credential:NAME}` only in
+`env` values, `headers` values, `auth.token` and `auth.client_secret`. Any
+other position is rejected by validation. Outpost resolves the value when it
+builds a connection; the config keeps only the source description.
+
+- A missing or empty static credential for an enabled server is a startup
+  error. Disabled servers are not resolved.
+- File sources are re-read for each connection attempt. Rotation therefore
+  takes effect on reconnect or restart, not on the next tool call.
+- Environment sources are read from the Outpost process. Changing one requires
+  restarting Outpost.
+- Every declared env-backed credential variable is removed from the inherited
+  environment of every stdio child, even if that particular child does not
+  reference it. Only explicitly referenced values are injected back.
+- File credentials should be readable only by the Outpost account. Outpost does
+  not enforce a mode on operator-managed static secret files; set `0600` (or
+  the platform equivalent) yourself.
+- Bearer tokens and OAuth client secrets use a redacting value type in memory.
+  Resolved env/header values are passed only to the child environment or the
+  HTTP header transport. Outpost does not write any of these values to logs,
+  audit records or events.
+
+`auth.type: bearer` requires exactly one credential reference. Outpost sends
+`Authorization: Bearer <value>` to the upstream. A custom `Authorization` header
+remains supported for backward compatibility when `auth.type` is empty, but it
+is not a managed credential and may be persisted in the config.
+
+URL userinfo is converted to a Basic `Authorization` header at transport build
+time, and the userinfo is removed from the endpoint before it can appear in
+logs. Combining URL userinfo with `auth.type` or an `Authorization` header is
+rejected. Prefer explicit `auth` or `headers` over putting passwords in URLs.
+
+### OAuth
+
+For `auth.type: oauth`, Outpost is the OAuth client and owns the resulting
+identity. Agents authenticate only to Outpost; upstream access tokens are never
+returned to agents, accepted from agents, or passed through to another server.
+All agents share the upstream identity in this release.
+
+`outpost auth login` performs discovery, PKCE, optional dynamic client
+registration, issuer validation and the authorization-code exchange using the
+Go MCP SDK. It binds a loopback callback and prints the authorization URL.
+`--no-browser` leaves the URL for a headless operator. `serve` uses only a
+non-interactive runtime handler: it never prompts, opens a browser, or starts a
+local authorization server. A request that requires interactive
+reauthorization makes the upstream degraded; agents receive a generic error and
+the operator gets a local hint to run `outpost auth login SERVER`.
+
+Token files:
+
+- One versioned JSON file per OAuth server, under `<config-dir>/oauth/<server>.json`
+  by default or at `auth.token_file`.
+- Written atomically with mode `0600`; the parent directory is created `0700`.
+  On Unix, reads reject files accessible by group or others and writes reject
+  group- or world-writable parent directories.
+- Contain access and refresh tokens, the resource URL, the client ID, discovery
+  endpoints and the token endpoint authentication style. A client secret issued
+  by dynamic client registration is also stored so refresh survives a restart.
+  A client secret configured through `auth.client_secret` is resolved from its
+  external source and is not copied into the token file.
+- Not encrypted. Same-user processes, backups and snapshots can read them.
+  Protect the account and filesystem; use `outpost auth logout SERVER` to
+  remove a token.
+- Tied to the configured resource URL and client ID. A mismatch, missing file,
+  or unrefreshable token requires a new login.
+
+Refresh happens automatically with a long-lived context. A rotated refresh token
+is persisted; if persistence fails, the usable in-memory token is kept and a
+warning is logged. Static credentials and OAuth tokens are never included in
+audit records, security events or agent-visible errors.
+
+### Headless login
+
+On a machine without a browser, run `outpost auth login --no-browser SERVER`.
+The printed loopback URL can be opened on another machine if that machine can
+reach the authorization server, but the callback still targets `127.0.0.1` on
+the Outpost host. Use SSH port forwarding to make the callback reach the
+Outpost listener, or run login on a browser-capable machine and securely copy
+the resulting token file into the configured path. The token file is a secret
+and must remain `0600`.
+
 ## Setup
 
 ### Model artifacts and worker
@@ -242,6 +459,9 @@ security:
     command: tesseract
     languages: eng
     timeout: 20s
+  capability_integrity:
+    mode: enforce
+    initial_trust: tofu
 ```
 
 See [configuration.md](configuration.md) for the full reference.
@@ -253,17 +473,24 @@ trail. Flagged content is never copied into those records.
 
 - **Logs:** a warning with server, method/tool, phase, category, path, detector,
   label, score and content hash.
+- **Capability logs:** warnings with server, kind, an escaped item identifier,
+  change, mode and old/new hashes. Definitions are not logged.
 - **`/events`:** `security.finding` events with phase `request`, `result` or
   `metadata`; metadata identifiers are hashed when the item is blocked.
+  `capability.change` events carry server, kind, item hash, change, old/new
+  hashes, mode and status, never definitions.
 - **Metrics:** `outpost_security_detector_up`,
   `outpost_security_scans_total`, `outpost_security_blocks_total`,
   `outpost_security_findings_total`,
-  `outpost_security_metadata_scans_total` and
-  `outpost_security_scan_duration_seconds`.
+  `outpost_security_metadata_scans_total`,
+  `outpost_security_scan_duration_seconds`, `outpost_capability_pending`,
+  `outpost_capability_removed`, `outpost_capability_error` and
+  `outpost_capability_changes_total`.
 - **Audit:** request/result records may contain a `security` object with the
   decision/action, policy, category, detector, label, score, path, finding
   count, duration, safe diagnostic and `content_sha256` of the flagged chunk.
-  The raw flagged text is not stored.
+  The raw flagged text is not stored. Capability audit records contain kind,
+  change, mode, status and hashes, not definitions.
 
 `/health` includes:
 
@@ -315,32 +542,45 @@ Operational properties:
 
 ## Secret storage
 
-Upstream credentials may use `${VAR}` references in `command`, `args`, `dir`,
-`url`, environment values, headers, `logging.file`, `logging.audit_file`,
-`security.prompt_injection.model_dir`, `security.ocr.command` and
-`security.ocr.languages`. Expansion happens in memory at runtime. The CLI saves
-the original references, not the expanded values, and writes the config with
-mode `0600`. The config parent directory is created with mode `0700` when
-Outpost saves a new file.
+Upstream credentials should be declared under `credentials` and referenced as
+`${credential:NAME}`. Their values are resolved from environment variables or
+files at connection time and are not written back by the CLI. The older
+`${VAR}` expansion remains available for non-secret paths and for legacy
+headers; expansion happens in memory at runtime.
 
 The config still contains:
 
 - Argon2id hashes of agent tokens
-- any literal upstream credentials you chose to write inline
-- paths and commands that may reveal local infrastructure
+- credential source descriptions, paths and environment variable names
+- any literal legacy credentials you chose to write inline
+- commands, URLs and paths that may reveal local infrastructure
 
-Treat it as a secret-bearing file. The `${VAR}` mechanism protects against
-accidentally persisting expanded secrets through CLI edits; it does not protect
-against a process or user that can read the config or its environment.
+Treat it as a secret-bearing file. Config saves use a unique temporary file,
+mode `0600`, an explicit sync and an atomic rename; the parent directory is
+created with mode `0700`. The CLI re-encodes the document, so comments and
+manual formatting are not preserved.
+
+Separate secret-bearing files:
+
+- Static credential files (mode controlled by the operator; use `0600`).
+- OAuth token files (mode `0600`, parent created `0700`, unencrypted).
+- Capability baselines and pending reports (mode `0600`, parent created `0700`;
+  raw upstream definitions may contain sensitive text).
+- The audit trail (mode `0600` by default) and any structured log file.
+
+The `${credential:NAME}` and `${VAR}` mechanisms protect against accidentally
+persisting expanded values through CLI edits. They do not protect against a
+process or user that can read the config, the environment, a credential file or
+a token file.
 
 ## Endpoint exposure
 
 | Endpoint | Authentication | Contents |
 | --- | --- | --- |
 | `/mcp` | Bearer token if agents are configured | Agent tool/prompt/resource traffic |
-| `/health` | None | Status, server names, feature counts, errors, restarts, security health |
-| `/metrics` | None | Request, upstream and security counters/latency |
-| `/events` | None | Live tool-call, registry and security events |
+| `/health` | None | Status, server names, feature counts, capability state, errors, restarts, security health |
+| `/metrics` | None | Request, upstream, security and capability counters/gauges |
+| `/events` | None | Live tool-call, registry, security and capability events |
 
 The unauthenticated endpoints can disclose server names, tool names, error
 strings and activity timing. If Outpost is reachable from an untrusted network,
@@ -357,7 +597,9 @@ The audit interceptor writes JSONL records for each forwarded or built-in
 request/response. Records include identity, server, method, tool name, direction,
 duration, outcome, protocol version and session ID. They intentionally exclude
 full arguments, prompt text, resource contents and model/tool output. Security
-records add only the metadata and hashes described above.
+records add only the metadata and hashes described above. Capability changes and
+inventory errors add a `capability` object with kind, change, mode, status and
+hashes; pending definitions are not written to the audit trail.
 
 Consequences:
 
@@ -386,17 +628,36 @@ externally.
 - **OCR is not universal.** Images without readable text, adversarial images,
   audio, video and arbitrary binary formats are not inspected. Unsupported
   binary content is blocked, which may reject legitimate use cases.
-- **Local detector trust.** The detector worker and model artifacts are trusted
+- **Detector trust.** The detector worker and model artifacts are trusted
   components with access to inspected text. Compromise of the worker binary,
   ONNX Runtime or the model supply chain is outside Outpost's enforcement
   boundary.
+- **Definitions, not behavior.** Capability integrity detects additions,
+  removals and material advertised-definition changes. It cannot detect an
+  upstream that changes runtime behavior while keeping its approved definitions
+  unchanged, nor a compromised server that reproduces approved metadata. Use
+  sandboxing, egress controls and independent integrity monitoring for those
+  threats.
+- **First-contact trust.** With the default `initial_trust: tofu`, the first
+  successful discovery is trusted automatically. A malicious server present at
+  first contact is not detected. Use `manual` trust when this matters.
 - **No authorization policy.** Every authenticated agent can use every exposed
   upstream tool, prompt and resource. There is no per-agent capability policy,
-  rate limit, request-size limit or sandbox.
+  rate limit, request-size limit or sandbox. Approval of a capability means
+  Outpost may expose it, not that every agent is authorized to invoke it.
 - **Stdio upstreams** run as ordinary child processes of Outpost with Outpost's
   user privileges, working directory and environment.
 - **HTTP upstreams** use Outpost's configured client and headers; there is no
   per-upstream TLS policy or client certificate setting.
+- **OAuth token files are unencrypted.** There is no OS keyring, cloud secret
+  manager, device authorization grant or Client ID Metadata Document support in
+  this release. Same-user compromise, backups and filesystem snapshots can
+  disclose tokens.
+- **Shared upstream identity.** All agents use the same upstream credential or
+  OAuth identity. There are no per-agent upstream credentials and no token
+  passthrough. Do not treat upstream authorization as a per-agent boundary.
+- **Static credential rotation.** File-backed sources are picked up on the next
+  connection attempt; environment-backed values require restarting Outpost.
 - **Operator endpoints are unauthenticated** and may reveal metadata. Protect
   them at the network layer.
 
@@ -414,17 +675,27 @@ distrusting agents in this version.
 4. Configure at least one agent before exposing `/mcp` beyond localhost.
 5. Protect `/health`, `/metrics` and `/events` at the proxy if their metadata is
    sensitive.
-6. Keep the config file mode `0600` and reference secrets with `${VAR}` where
-   practical.
+6. Keep the config file mode `0600`; declare static secrets under
+   `credentials` and reference them with `${credential:NAME}`. Keep static
+   credential files readable only by the Outpost account.
 7. Run Outpost and its stdio children as a dedicated, least-privilege user.
 8. Install Tesseract only if image content is expected; otherwise leave OCR
    disabled and accept that images are blocked.
-9. Keep the audit trail on a protected filesystem and rotate it externally.
-10. Review upstream instructions, tool descriptions and resource content before
+9. Keep OAuth token files (`0600`) and their directory (`0700`) on a protected
+   filesystem. Include them in backup and access reviews as secrets.
+10. Run `outpost auth login` interactively before starting `serve`, or accept a
+    degraded upstream until login is complete. Never expect `serve` to prompt.
+11. Keep capability baselines and pending reports (`0600`) in a `0700`
+    directory. Review `outpost capability diff SERVER` after every upstream
+    update, and use `initial_trust: manual` if first-contact trust is not
+    acceptable.
+12. Keep the audit trail on a protected filesystem and rotate it externally.
+13. Review upstream instructions, tool descriptions and resource content before
     granting an agent access. Detection supplements, but does not replace,
     upstream selection and OS containment.
-11. Rotate or remove agent tokens through the CLI and restart Outpost after a
-    suspected leak.
-12. Update the Go MCP SDK, the ONNX Runtime dependency, the worker and the
+14. Rotate or remove agent tokens through the CLI and restart Outpost after a
+    suspected leak. Use `outpost auth logout` to remove a compromised upstream
+    token, then reauthorize.
+15. Update the Go MCP SDK, the ONNX Runtime dependency, the worker and the
     model revision deliberately; behavior and detection quality change with
     them.

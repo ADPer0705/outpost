@@ -11,10 +11,12 @@ import (
 	"log/slog"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ADPer0705/outpost/internal/capability"
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/ADPer0705/outpost/internal/router"
@@ -38,15 +40,17 @@ const (
 
 // Gateway is the agent-facing MCP server.
 type Gateway struct {
-	cfg     *config.Config
-	mgr     *upstream.Manager
-	log     *slog.Logger
-	metrics *telemetry.Metrics
-	bus     *telemetry.Bus
-	router  *router.Router
-	chain   *interceptor.Chain
-	scanner *mcpguard.Scanner
-	server  *mcp.Server
+	cfg       *config.Config
+	mgr       *upstream.Manager
+	log       *slog.Logger
+	metrics   *telemetry.Metrics
+	bus       *telemetry.Bus
+	router    *router.Router
+	chain     *interceptor.Chain
+	scanner   *mcpguard.Scanner
+	integrity *capability.Manager
+	audit     *telemetry.Audit
+	server    *mcp.Server
 
 	refreshMu           sync.Mutex
 	mu                  sync.RWMutex
@@ -56,6 +60,10 @@ type Gateway struct {
 	registeredPrompts   map[string]string
 	registeredResources map[string]string
 	registeredTemplates map[string]string
+
+	capMu     sync.RWMutex
+	capStates map[string]capability.State
+	capSig    map[string]string
 }
 
 // New constructs the gateway and its MCP server. Call Refresh to populate the
@@ -68,6 +76,8 @@ func New(
 	bus *telemetry.Bus,
 	chain *interceptor.Chain,
 	scanner *mcpguard.Scanner,
+	integrity *capability.Manager,
+	audit *telemetry.Audit,
 ) *Gateway {
 	g := &Gateway{
 		cfg:                 cfg,
@@ -78,11 +88,15 @@ func New(
 		router:              router.New(cfg.NamespaceSeparator),
 		chain:               chain,
 		scanner:             scanner,
+		integrity:           integrity,
+		audit:               audit,
 		serverMeta:          map[string]safeServerMeta{},
 		registeredTools:     map[string]string{},
 		registeredPrompts:   map[string]string{},
 		registeredResources: map[string]string{},
 		registeredTemplates: map[string]string{},
+		capStates:           map[string]capability.State{},
+		capSig:              map[string]string{},
 	}
 
 	g.server = mcp.NewServer(
@@ -113,6 +127,208 @@ func New(
 // Server returns the underlying MCP server.
 func (g *Gateway) Server() *mcp.Server { return g.server }
 
+// CapabilityState returns the latest integrity state for a server.
+func (g *Gateway) CapabilityState(server string) (capability.State, bool) {
+	g.capMu.RLock()
+	defer g.capMu.RUnlock()
+	state, ok := g.capStates[server]
+	return state, ok
+}
+
+// CapabilityStates returns a copy of all per-server integrity states.
+func (g *Gateway) CapabilityStates() map[string]capability.State {
+	g.capMu.RLock()
+	defer g.capMu.RUnlock()
+	out := make(map[string]capability.State, len(g.capStates))
+	for server, state := range g.capStates {
+		out[server] = state
+	}
+	return out
+}
+
+// CapabilityMode returns the configured enforcement mode.
+func (g *Gateway) CapabilityMode() string {
+	if g.integrity == nil {
+		return ""
+	}
+	return g.integrity.Mode()
+}
+
+// applyCapabilityIntegrity replaces raw upstream inventories with the items
+// that capability integrity permits. It runs before mcpguard sanitization so
+// fingerprints are always computed from the upstream's original definitions.
+func (g *Gateway) applyCapabilityIntegrity(snaps []upstream.Snapshot) []upstream.Snapshot {
+	if g.integrity == nil {
+		return snaps
+	}
+	out := make([]upstream.Snapshot, len(snaps))
+	copy(out, snaps)
+	states := make(map[string]capability.State)
+	for i := range out {
+		s := &out[i]
+		if !s.Enabled || s.Status != upstream.StatusReady {
+			continue
+		}
+		result := g.integrity.Evaluate(s.Name, capability.Inventory{
+			Tools:        s.Tools,
+			Prompts:      s.Prompts,
+			Resources:    s.Resources,
+			Templates:    s.ResourceTemplates,
+			Instructions: s.Instructions,
+			Incomplete:   s.DiscoveryErrors,
+		})
+		states[s.Name] = result.State
+		s.Tools = result.Inventory.Tools
+		s.Prompts = result.Inventory.Prompts
+		s.Resources = result.Inventory.Resources
+		s.ResourceTemplates = result.Inventory.Templates
+		s.Instructions = result.Inventory.Instructions
+		g.recordCapabilityResult(s.Name, result)
+	}
+	g.capMu.Lock()
+	g.capStates = states
+	g.capMu.Unlock()
+	return out
+}
+
+func (g *Gateway) recordCapabilityResult(server string, result capability.Result) {
+	signature := capabilityResultSignature(result)
+	g.capMu.Lock()
+	if g.capSig == nil {
+		g.capSig = map[string]string{}
+	}
+	previous, seen := g.capSig[server]
+	g.capSig[server] = signature
+	g.capMu.Unlock()
+	if seen && previous == signature {
+		return
+	}
+
+	labels := telemetry.Labels{"server": server, "mode": result.State.Mode}
+	if g.metrics != nil {
+		g.metrics.SetGauge("outpost_capability_pending",
+			"Capability additions or changes awaiting approval.",
+			labels, float64(result.State.Pending))
+		g.metrics.SetGauge("outpost_capability_removed",
+			"Capabilities present in the trusted baseline but no longer upstream.",
+			labels, float64(result.State.Removed))
+		errorValue := 0.0
+		if result.State.Status == capability.StatusError {
+			errorValue = 1
+		}
+		g.metrics.SetGauge("outpost_capability_error",
+			"Whether capability integrity is in an error state (1) or not (0).",
+			labels, errorValue)
+	}
+	if result.State.Error != "" && g.log != nil {
+		g.log.Warn("capability integrity error",
+			"server", server,
+			"mode", result.State.Mode,
+			"error", result.State.Error,
+			"pending", result.State.Pending,
+			"removed", result.State.Removed)
+	}
+	for _, change := range result.Changes {
+		itemHash := "sha256:" + security.HashText(change.Kind+":"+change.Key)
+		item := logIdentifier(change.Key, false)
+		if g.log != nil {
+			g.log.Warn("capability integrity change",
+				"server", server,
+				"kind", change.Kind,
+				"item", item,
+				"change", change.Change,
+				"old_hash", change.OldHash,
+				"new_hash", change.NewHash,
+				"pending", result.State.Pending,
+				"removed", result.State.Removed,
+				"mode", result.State.Mode)
+		}
+		if g.metrics != nil {
+			g.metrics.IncCounter("outpost_capability_changes_total",
+				"Capability additions, changes and removals observed by Outpost.",
+				telemetry.Labels{
+					"server": server,
+					"kind":   change.Kind,
+					"change": change.Change,
+					"mode":   result.State.Mode,
+				})
+		}
+		if g.bus != nil {
+			g.bus.Publish(telemetry.EventCapabilityChange, map[string]any{
+				"server":    server,
+				"kind":      change.Kind,
+				"item":      item,
+				"item_hash": itemHash,
+				"change":    change.Change,
+				"old_hash":  change.OldHash,
+				"new_hash":  change.NewHash,
+				"pending":   result.State.Pending,
+				"removed":   result.State.Removed,
+				"mode":      result.State.Mode,
+				"status":    result.State.Status,
+			})
+		}
+		if g.audit != nil {
+			_ = g.audit.Write(telemetry.AuditEvent{
+				Server:    server,
+				Method:    "capabilities/refresh",
+				Direction: telemetry.DirectionInternal,
+				OK:        result.State.Status != capability.StatusError,
+				Error:     result.State.Error,
+				Capability: &telemetry.CapabilityEvent{
+					Change:     change.Change,
+					Kind:       change.Kind,
+					ItemSHA256: itemHash,
+					OldSHA256:  change.OldHash,
+					NewSHA256:  change.NewHash,
+					Mode:       result.State.Mode,
+					Status:     result.State.Status,
+				},
+			})
+		}
+	}
+	if len(result.Changes) == 0 && result.State.Error != "" && g.audit != nil {
+		_ = g.audit.Write(telemetry.AuditEvent{
+			Server:    server,
+			Method:    "capabilities/refresh",
+			Direction: telemetry.DirectionInternal,
+			OK:        false,
+			Error:     result.State.Error,
+			Capability: &telemetry.CapabilityEvent{
+				Change: "error",
+				Kind:   "inventory",
+				Mode:   result.State.Mode,
+				Status: result.State.Status,
+				Error:  result.State.Error,
+			},
+		})
+	}
+}
+
+func capabilityResultSignature(result capability.Result) string {
+	var b strings.Builder
+	b.WriteString(result.State.Status)
+	b.WriteByte('|')
+	b.WriteString(result.State.Error)
+	b.WriteByte('|')
+	b.WriteString(strconv.Itoa(result.State.Pending))
+	b.WriteByte('|')
+	b.WriteString(strconv.Itoa(result.State.Removed))
+	for _, change := range result.Changes {
+		b.WriteByte('|')
+		b.WriteString(change.Kind)
+		b.WriteByte(':')
+		b.WriteString(change.Key)
+		b.WriteByte(':')
+		b.WriteString(change.Change)
+		b.WriteByte(':')
+		b.WriteString(change.OldHash)
+		b.WriteByte(':')
+		b.WriteString(change.NewHash)
+	}
+	return b.String()
+}
+
 // Refresh reconciles the exposed registry with the current upstream snapshots.
 // It is serialized so that concurrent notifications cannot interleave the
 // routing table and the registered feature set.
@@ -120,7 +336,7 @@ func (g *Gateway) Refresh() {
 	g.refreshMu.Lock()
 	defer g.refreshMu.Unlock()
 
-	snaps := g.mgr.Snapshot()
+	snaps := g.applyCapabilityIntegrity(g.mgr.Snapshot())
 
 	scanCtx, cancel := context.WithTimeout(context.Background(), metadataScanTimeout)
 	defer cancel()

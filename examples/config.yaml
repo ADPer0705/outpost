@@ -1,7 +1,8 @@
 # Example Outpost configuration for a home lab.
 #
-# Copy to ~/.config/outpost/config.yaml (or pass --config) and edit. Upstream
-# secrets support ${VAR} expansion, e.g. Authorization: "Bearer ${REMOTE_TOKEN}".
+# Copy to ~/.config/outpost/config.yaml (or pass --config) and edit. Prefer
+# declarative credential sources; ${VAR} expansion remains available for paths
+# and legacy headers.
 
 listen:
   http: "127.0.0.1:8090"
@@ -14,6 +15,19 @@ namespace_separator: "__"
 # Only the Argon2id hash is stored here; the raw token is printed once.
 agents: []
 
+# Declare where upstream secrets live; reference them with
+# ${credential:NAME}. Values are read when a connection is built and are never
+# written back to this file.
+credentials:
+  # Env-backed:
+  # remote-token:
+  #   source: env
+  #   name: REMOTE_TOKEN
+  # File-backed (read afresh on reconnect):
+  # internal-token:
+  #   source: file
+  #   path: /run/secrets/outpost-internal-token
+
 servers:
   # A local server spawned and supervised by Outpost over stdio.
   filesystem:
@@ -21,6 +35,8 @@ servers:
     transport: stdio
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
+    # env:
+    #   API_KEY: "${credential:internal-token}"
     restart: on-failure
     timeout: 60s
 
@@ -29,8 +45,24 @@ servers:
   #   enabled: true
   #   transport: http
   #   url: "https://mcp.example.com/mcp"
-  #   headers:
-  #     Authorization: "Bearer ${REMOTE_TOKEN}"
+  #   auth:
+  #     type: bearer
+  #     token: "${credential:remote-token}"
+  #   restart: on-failure
+
+  # An OAuth-protected remote server. Authorize explicitly with:
+  #   outpost auth login oauth-remote
+  #   outpost auth status
+  # oauth-remote:
+  #   enabled: true
+  #   transport: http
+  #   url: "https://mcp.example.net/mcp"
+  #   auth:
+  #     type: oauth
+  #     # client_id: "pre-registered-client"
+  #     # client_secret: "${credential:oauth-client-secret}"
+  #     # scopes: ["read"]
+  #     # token_file: "oauth/oauth-remote.json"
   #   restart: on-failure
 
 logging:
@@ -62,3 +94,12 @@ security:
     command: tesseract
     languages: eng
     timeout: 20s
+
+  # Pin upstream capability definitions before exposing them to agents. The
+  # first successful discovery is trusted by default; later additions and changes
+  # are quarantined until reviewed with `outpost capability diff` and
+  # `outpost capability approve`. Use `initial_trust: manual` to approve the
+  # first inventory too. `observe` is diagnostic only and exposes changes.
+  capability_integrity:
+    mode: enforce
+    initial_trust: tofu

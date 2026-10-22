@@ -64,4 +64,12 @@ type Upstream struct {
 	ResourceTemplates int    `json:"resourceTemplates"`
 	Restarts          int    `json:"restarts,omitempty"`
 	Error             string `json:"error,omitempty"`
+
+	// Capability integrity state. These fields are absent when the server is
+	// not ready or integrity management is not configured.
+	CapabilityStatus  string `json:"capabilityStatus,omitempty"`
+	CapabilityMode    string `json:"capabilityMode,omitempty"`
+	CapabilityPending int    `json:"capabilityPending,omitempty"`
+	CapabilityRemoved int    `json:"capabilityRemoved,omitempty"`
+	CapabilityError   string `json:"capabilityError,omitempty"`
 }

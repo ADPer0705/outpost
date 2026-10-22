@@ -101,6 +101,24 @@ func parseOne(fs *flag.FlagSet, args []string, what, usage string) (string, erro
 	return pos[0], nil
 }
 
+// parseAtMostOne parses args and allows zero or one positional argument.
+func parseAtMostOne(fs *flag.FlagSet, args []string, usage string) (string, error) {
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return "", &helpError{usage: usage, flags: fs}
+		}
+		return "", &usageError{message: err.Error()}
+	}
+	if len(pos) > 1 {
+		return "", usageErrorf("%s: unexpected argument %q", fs.Name(), pos[1])
+	}
+	if len(pos) == 1 {
+		return pos[0], nil
+	}
+	return "", nil
+}
+
 // parseInterspersed separates flags from positionals so that users may write
 // either "outpost command value --flag x" or "outpost command --flag x value".
 // Go's flag package stops at the first positional, hence this parser.

@@ -3,6 +3,133 @@
 All notable changes to Outpost are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-10-22
+
+Adds per-server capability integrity: Outpost pins the raw definitions an
+upstream advertises and quarantines unapproved additions or changes before
+prompt-injection sanitization.
+
+### Added
+
+- Per-server baselines for tools, prompts, resources, resource templates and
+  server instructions, stored as canonical SHA-256 definitions under
+  `<config-dir>/capabilities/<server>.json`. Pending reports are stored beside
+  them as `<server>.pending.json`.
+- Default `enforce` mode with per-item quarantine, plus explicit `observe` mode
+  for diagnosis. `initial_trust: tofu` trusts the first successful discovery;
+  `initial_trust: manual` requires approval before initial items are exposed.
+- Raw-definition hashing before `mcpguard` rewrites, so scanner sanitization
+  cannot invalidate the trust baseline. Icons, resource size and
+  `annotations.lastModified` are excluded from material definitions.
+- Removed capability items remain in the trusted baseline, preventing a
+  remove-and-readd sequence from silently resetting trust. Incomplete list
+  discovery hides the affected kind and never reports its baseline items as
+  removed.
+- `outpost capability status|list|diff|approve`. Approval recomputes hashes
+  from pending definitions, updates the baseline atomically and takes effect on
+  the next refresh or restart. `--all` and repeatable `--item KIND:KEY`
+  selectors are supported.
+- Capability state in `/health`, `outpost status`, `outpost_list_servers` and
+  `outpost_server_info`; enforced pending changes and capability errors degrade
+  aggregate health.
+- Capability logs, `capability.change` SSE events, audit records with hashes
+  only, and `outpost_capability_pending`, `outpost_capability_removed`,
+  `outpost_capability_error` and `outpost_capability_changes_total` metrics.
+- Tests for canonical hashing, TOFU/manual trust, added/changed/removed/readded
+  items, incomplete discovery, duplicate identities, observe mode, storage
+  permissions/corruption/symlinks, gateway filtering, health, CLI commands,
+  configuration validation and raw-before-scanner ordering. An end-to-end test
+  covers default-enforce quarantine followed by CLI approval.
+
+### Security
+
+- Capability baselines and pending reports are written atomically with mode
+  `0600` in a `0700` directory. On Unix, reads reject group/other-readable,
+  symlinked and oversized files; writes reject group/world-writable directories.
+- Duplicate identities, unencodable definitions, corrupt baselines and a
+  baseline that disappears after first use fail closed. Pending definitions are
+  operator-facing only and are never returned to agents or copied into logs,
+  audit records or events.
+- Capability integrity is intentionally not authorization: approved items still
+  pass mandatory prompt-injection inspection, and every authenticated agent can
+  use every exposed capability. Definition hashing cannot detect an unchanged
+  definition with changed runtime behavior; sandboxing, egress controls and
+  independent server monitoring remain future or external controls.
+
+### Notes
+
+- The version is `0.2.0`. The previous release stored no capability baseline,
+  so the first 0.2.0 discovery trusts the definitions currently advertised
+  (TOFU). Review or reset upstreams you do not trust before that first start,
+  or use `initial_trust: manual`.
+- There is no command yet to forget a removed baseline item and no live admin
+  socket. Approve changes from the CLI and refresh or restart the server.
+- No per-agent capability authorization or argument policy is included yet.
+
+## [0.1.0] - 2026-10-21
+
+Adds managed static upstream credentials and OAuth-protected remote MCP
+servers while keeping agents authenticated only to Outpost.
+
+### Added
+
+- Top-level `credentials` declarations with `env` and `file` sources. Values are
+  resolved at connection time; `${credential:NAME}` is accepted only in stdio
+  `env` values, HTTP `headers` values, `auth.token` and `auth.client_secret`.
+- Structured HTTP upstream authentication: `auth.type: bearer` and
+  `auth.type: oauth`, with `auth.token`, pre-registered or dynamically
+  registered OAuth clients, optional scopes, loopback redirect URLs and
+  per-server token files.
+- OAuth authorization-code login using the Go MCP SDK: protected-resource and
+  authorization-server discovery, PKCE, dynamic client registration, issuer
+  validation, refresh-token use and step-up reauthorization.
+- `outpost credential add|list|remove` and `outpost auth login|status|logout`.
+  `server add` accepts `--bearer-credential` and OAuth flags. `server list`
+  shows a non-secret authentication summary.
+- Versioned per-server OAuth token files (`oauth/<server>.json` by default) with
+  mode `0600`, `0700` parent directories, atomic replacement and resource/client
+  identity checks. Refresh rotations are persisted.
+- Headless OAuth login via a loopback callback and printed URL, with
+  `--no-browser`; `serve` never prompts or opens a browser.
+- Credential-aware transports: file credentials are re-read on reconnect,
+  bearer tokens become `Authorization` headers, configured OAuth client secrets
+  stay external, and URL userinfo becomes Basic auth with the endpoint sanitized.
+- Stdio environment isolation: all declared env-backed credential variables are
+  stripped from every child environment, then only referenced values are
+  injected.
+- Startup preflight for static credentials on enabled servers. Missing static
+  values are fatal; missing or expired OAuth tokens degrade only the affected
+  upstream.
+- Unit, CLI, config, transport, token-store and fake authorization-server/MCP
+  integration tests, including OAuth login, PKCE, DCR, issuer validation,
+  token permissions and runtime refresh.
+
+### Security
+
+- Static credential values are not written back to the config or audit trail.
+  Bearer tokens and OAuth client secrets use a redacting value type in logs and
+  JSON.
+- OAuth token files are unencrypted by design and protected by file permissions
+  and the host account. On Unix, reads reject group/other-readable token files
+  and writes reject group/world-writable token directories.
+- Upstream OAuth tokens are never passed through to agents, and agents cannot
+  supply upstream credentials. All agents share the upstream identity in this
+  release.
+- OAuth authorization failures return a generic agent-visible error, close the
+  session and degrade the upstream; the operator gets only a local login hint.
+- Combining URL userinfo with `auth.type` or an `Authorization` header is
+  rejected. Config saves now use a unique temporary file, explicit `0600`, sync
+  and rename.
+
+### Notes
+
+- The version is `0.1.0`. Run `outpost auth login SERVER` before `serve` for
+  OAuth upstreams, or expect them to start degraded.
+- No OS keyring, external secret manager, `command` credential source, device
+  authorization grant or Client ID Metadata Document support is included.
+- No per-agent upstream credentials or token passthrough; per-agent upstream
+  identities and authorization policy remain future work.
+
 ## [0.0.1] - 2026-10-20
 
 Initial release.

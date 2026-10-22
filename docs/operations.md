@@ -35,14 +35,20 @@ logs go to stderr. Do not add wrapper scripts that print to stdout.
 
 ### Startup behavior
 
-Outpost starts its mandatory prompt-injection detector worker before doing
-anything else. If the configured model artifacts are missing, the worker
-cannot start, or its probe does not report exactly `SAFE` and `INJECTION`,
-startup fails with `mandatory prompt-injection detector unavailable`. There is
-no unprotected mode.
+Before starting the detector, Outpost validates OAuth token paths and resolves
+every static credential used by an enabled server. A missing environment
+variable or unreadable file is a startup error. A missing or expired OAuth
+token is not: the upstream starts degraded until you run `outpost auth login`
+and reconnect or restart. `serve` never prompts or opens a browser.
+
+Outpost then starts its mandatory prompt-injection detector worker. If the
+configured model artifacts are missing, the worker cannot start, or its probe
+does not report exactly `SAFE` and `INJECTION`, startup fails with `mandatory
+prompt-injection detector unavailable`. There is no unprotected mode.
 
 After the probe succeeds, Outpost starts enabled upstreams and waits up to five
-seconds for all of them to become ready. It scans upstream metadata, publishes
+seconds for all of them to become ready. It evaluates the raw capability
+inventory against each server's baseline, scans the trusted metadata, publishes
 the registry and starts accepting agents. If an upstream is unavailable,
 Outpost logs a warning and starts anyway; the built-in discovery tools remain
 available and the upstream is shown as `degraded` or `stopped` in health.
@@ -78,10 +84,10 @@ outpost status --endpoint http://127.0.0.1:8090
 | --- | --- |
 | `ok` | Security is healthy and there is no enabled upstream, or every enabled upstream is ready |
 | `starting` | Security is still starting, or at least one enabled upstream is connecting and none is degraded/stopped |
-| `degraded` | Security is degraded, or at least one enabled upstream is not ready |
+| `degraded` | Security or capability integrity is degraded, or at least one enabled upstream is not ready |
 
-Security degradation takes precedence over upstream readiness. The response
-contains:
+Security and capability degradation take precedence over upstream readiness.
+The response contains:
 
 ```json
 "security": {
@@ -104,13 +110,129 @@ fields; they are sanitized and never include flagged content.
 
 The response includes total/configured, enabled, disabled and ready counts, and
 per-upstream status, transport, discovered feature counts, restart count and
-the last connection/refresh error. Disabled upstreams do not affect the
-aggregate status.
+the last connection/refresh error. Ready upstreams also include capability
+status, mode, pending/removed counts and any capability error. Disabled
+upstreams do not affect the aggregate status.
 
 Feature counts in `/health` are the **discovered** lists. Features that were
 skipped during registration (invalid names, collisions, invalid schemas,
 malformed templates) are still counted here. `outpost_list_servers` and
-`outpost_server_info` report the **exposed** view.
+`outpost_server_info` report the **exposed** view. Features hidden by capability
+integrity are still counted as discovered, so use the capability fields to see
+what was quarantined.
+
+## Capability integrity operations
+
+Outpost records a per-server baseline of tool, prompt, resource, resource
+template and server-instruction definitions. The default configuration
+(`mode: enforce`, `initial_trust: tofu`) trusts the first successful discovery
+and quarantines later additions or material changes until you approve them.
+
+### Files
+
+```
+<config-dir>/capabilities/<server>.json          # trusted baseline
+<config-dir>/capabilities/<server>.pending.json  # pending report from serve
+```
+
+Both are written atomically with mode `0600` in a directory created `0700`.
+Outpost rejects group/other-readable files, symlinked files and group/world-
+writable directories. The baseline contains raw upstream definitions (which may
+include upstream-controlled text), not credentials. Back it up with the config
+if you need to preserve trust across hosts; do not edit it by hand unless you
+are deliberately re-establishing trust.
+
+### First run and review
+
+After the first successful discovery:
+
+```sh
+outpost capability status
+outpost capability status github
+outpost capability list github
+```
+
+The status table shows `BASELINE`, `PENDING`, `REMOVED`, `STATUS` and `ERROR`.
+`PENDING` counts additions and changes; `REMOVED` is separate. A new server has
+no baseline (`BASELINE` is `-`) until the first evaluation. With
+`initial_trust: manual`, initial items are pending and hidden in enforce mode
+until approved.
+
+When an upstream changes:
+
+```sh
+outpost capability diff github
+outpost capability approve github --item tool:create_issue
+# or approve every pending addition/change:
+outpost capability approve github --all
+```
+
+`diff` prints old and new definitions. Output escapes terminal control
+characters and truncates each definition at 8 KiB. Approval recomputes and
+verifies the definition hash before updating the baseline. It requires exactly
+one of `--all` or `--item KIND:KEY`; kinds are `tool`, `prompt`, `resource`,
+`template` and `server` (the only server key is `instructions`). Keys may
+contain colons after the kind separator.
+
+Removed items remain in the baseline and in the pending report; `approve` never
+forgets them. This prevents a remove-and-readd sequence from resetting trust. A
+re-added identical definition is trusted; a changed one is pending again. There
+is no forget command yet.
+
+The running proxy reads a changed baseline on its next refresh: a list-change
+notification, the five-minute periodic refresh, `outpost_refresh`, or restart.
+There is no live admin socket. If approval races with a refresh, run
+`outpost_refresh` again and check `capability status`.
+
+### Enforcement and health
+
+With `mode: enforce`:
+
+- unchanged items are exposed;
+- additions and changes are hidden per item and appear in the pending report;
+- changed server instructions are hidden;
+- a kind whose list call failed is hidden, and its baseline items are not
+  reported as removed;
+- an unreadable/corrupt baseline, duplicate identity or definition encoding
+  failure hides that server's capabilities and sets `capabilityStatus: error`;
+- pending changes and errors degrade aggregate health, so `outpost status`
+  shows `degraded`.
+
+`mode: observe` is diagnostic: it exposes all complete definitions while
+recording pending changes, logs, metrics and events. It still fails closed on
+storage/encoding errors and still hides incomplete kinds. Do not leave it
+enabled as a substitute for review.
+
+Health fields for a ready server:
+
+```json
+{
+  "name": "github",
+  "status": "ready",
+  "capabilityStatus": "pending",
+  "capabilityMode": "enforce",
+  "capabilityPending": 1,
+  "capabilityRemoved": 0
+}
+```
+
+`capabilityError` appears for errors. `outpost status` includes the capability
+status and pending count. `outpost_list_servers` and `outpost_server_info`
+include the same state for agents. Pending definitions are never returned by
+those tools.
+
+### Change diagnostics
+
+- A definition hash detects protocol-level additions, removals and material
+  metadata changes. It cannot detect an unchanged definition whose runtime
+  behavior changed. Use sandboxing, egress controls and independent server
+  monitoring where that risk matters.
+- Under `initial_trust: tofu`, a malicious server at first contact is trusted.
+  Use `initial_trust: manual` for untrusted upstreams.
+- Deleting a baseline and restarting treats the next inventory as first contact.
+  Do not use deletion as a routine trust reset.
+- A corrupted pending report affects CLI review but does not weaken the trusted
+  baseline; the next refresh rewrites it from current observations.
 
 ## Logs and audit trail
 
@@ -139,6 +261,8 @@ Audit records contain request metadata, not full arguments or result payloads:
 - negotiated protocol version and session ID, when available
 - a `security` object with the decision/action, policy, category, labels, score,
   location, finding count and SHA-256 of the flagged chunk (never the content)
+- a `capability` object for additions, changes, removals and inventory errors,
+  with kind, change, mode, status and old/new hashes (never definitions)
 
 Error strings are inspected before being written. A result or upstream error
 that fails inspection is replaced with a generic policy error.
@@ -161,7 +285,9 @@ metrics include `outpost_security_detector_up`, `outpost_security_scans_total`,
 `outpost_security_metadata_scans_total` and
 `outpost_security_scan_duration_seconds`. The metadata counter increments for
 every inspected metadata item, including allowed items, and carries an
-`outcome` label (`allow`, `sanitize` or `quarantine`).
+`outcome` label (`allow`, `sanitize` or `quarantine`). Capability metrics are
+`outpost_capability_pending`, `outpost_capability_removed`,
+`outpost_capability_error` and `outpost_capability_changes_total`.
 
 The operator event stream is at `/events`:
 
@@ -171,10 +297,12 @@ curl -N http://127.0.0.1:8090/events
 
 It is best-effort SSE. Slow subscribers drop events rather than applying
 backpressure to the proxy. Event kinds are `upstream.state`, `tool.call`,
-`registry.refresh` and `security.finding`. Security events identify the phase
-(`request`, `result` or `metadata`), action, category, location, detector,
-label, score and content hash; they never contain flagged text. Metadata item
-names are hashed when the item is quarantined.
+`registry.refresh`, `security.finding` and `capability.change`. Security events
+identify the phase (`request`, `result` or `metadata`), action, category,
+location, detector, label, score and content hash; they never contain flagged
+text. Metadata item names are hashed when the item is quarantined. Capability
+events carry server, kind, item hash, change, old/new hashes, mode, pending and
+status, never definitions.
 
 ## Security operations
 
@@ -236,6 +364,89 @@ is disabled. Audio, video and other binary types are always blocked.
   runtime. Review the audit/event hash and the upstream content, then decide
   whether to change the upstream or accept the blocked content.
 
+## Upstream credentials and OAuth
+
+### Static credentials
+
+```sh
+outpost credential add github --env GITHUB_MCP_TOKEN
+outpost credential add internal --file /run/secrets/outpost-internal-token
+outpost credential list
+outpost credential remove github
+```
+
+`credential list` shows the source and whether it is currently available; it
+never prints the secret. A missing credential for an enabled server is a startup
+error. `credential remove` refuses to leave a server reference dangling.
+
+File-backed values are re-read for each connection, so rotate the file and
+force a reconnect (or restart Outpost). Environment-backed values are read from
+the Outpost process; restart Outpost after changing one. For stdio children,
+Outpost strips every declared env-backed credential variable from the inherited
+environment and injects only the variables that server references.
+
+### OAuth servers
+
+```sh
+outpost auth login linear
+outpost auth login --no-browser --timeout 10m linear
+outpost auth status
+outpost auth status linear
+outpost auth logout linear
+```
+
+`auth login` performs discovery, PKCE, optional dynamic client registration,
+issuer validation and the authorization-code exchange, then writes a per-server
+token file. It prints the authorization URL and a headless hint. The default
+token path is `oauth/<server>.json` beside the config; use `auth.token_file` to
+override it. `auth status` reports `logged in`, `refreshable`, `expired`,
+`resource mismatch` or `client mismatch` without printing tokens. `auth logout`
+removes the token file but does not edit the server configuration. Removing a
+server with `server remove` likewise leaves its token file in place; run
+`auth logout SERVER` first if the token should be deleted.
+
+`serve` uses a non-interactive runtime handler. It never prompts, opens a
+browser, or runs a local authorization server. Missing, expired-without-refresh
+or mismatched tokens leave that upstream degraded. After a successful login,
+reconnect the upstream or restart Outpost; the runtime handler loads the token
+when it builds a connection. Access-token refresh and refresh-token rotation
+then happen automatically. A refresh save failure is logged but does not discard
+the usable in-memory token.
+
+### Headless login
+
+On a machine without a browser:
+
+1. Run `outpost auth login --no-browser SERVER` and copy the printed loopback
+   URL.
+2. Open the URL in a browser on a machine that can reach the authorization
+   server.
+3. Make the browser's callback reach the Outpost host. Forward the callback port
+   over SSH, for example:
+
+   ```sh
+   ssh -L 127.0.0.1:PORT:127.0.0.1:PORT user@outpost-host
+   ```
+
+   Then open the authorization URL locally. The callback goes through the
+   tunnel to the waiting `auth login` process.
+4. Alternatively, run login on a browser-capable machine with the same
+   `auth` configuration and copy the resulting token file to the Outpost host
+   with mode `0600`. The token file is a secret.
+
+The authorization server must redirect to a loopback address. Outpost rejects a
+non-loopback `redirect_url`. For a pre-registered client, register the loopback
+callback (or a fixed loopback port) with the authorization server.
+
+### Credential files and permissions
+
+OAuth token files are written atomically with mode `0600`; their directory is
+created `0700`. On Unix, Outpost rejects token files readable by group or others
+and refuses to write through a group- or world-writable token directory. Token
+files are not encrypted. Include them in host backup and access reviews as
+secrets. Static credential files are operator-managed; use `0600` and a
+dedicated account.
+
 ## Refresh and reconnection
 
 Upstream list-change notifications trigger an immediate refresh. A five-minute
@@ -284,10 +495,21 @@ Check this deliberately before exposing the listener.
 | `outpost status` cannot connect | Outpost is running in HTTP mode and `--endpoint`/`listen.http` point at the right host and port; health is unauthenticated |
 | stdio client fails to initialize | Logs must be on stderr; no wrapper prints to stdout; the configured upstream command is executable |
 | Upstream repeatedly restarts | Inspect the `error` field and structured logs; verify command, URL, headers and environment; check timeout |
+| Startup says a credential is missing | Declare it with `credential add` or fix the environment/file source; `credential list` shows whether the source is available; only enabled servers are checked |
+| OAuth upstream is degraded with an authorization hint | Run `outpost auth login NAME`, then reconnect or restart; check `auth status` for resource/client mismatch or expiry |
+| `auth status` says resource mismatch | The token was issued for a different server URL; run `auth login` again or restore the configured URL |
+| `auth status` says client mismatch | The token belongs to a different pre-registered client ID; reauthorize with the current config |
+| Token file permission error | `chmod 600` the token file; ensure its directory is not group/world writable; Outpost never prints token contents |
+| Headless login callback never arrives | Use `--no-browser`, forward the printed loopback port over SSH, ensure the browser can reach the authorization server, or copy a token file from a browser-capable machine |
 | Resource read returns unknown resource | Resource must be in the discovered list; use `outpost_server_info` for the exact exposed URI; templates need a matching concrete URI |
 | Audit file is empty | Requests must reach the proxy; audit path is beside the config unless `logging.audit_file` is set; check file permissions |
 | Startup says detector unavailable | Model artifacts installed for the configured `model`/`variant` (`outpost models pull`); worker binary present (`make detector`, `OUTPOST_DETECTOR_PATH`); `security.prompt_injection` in `/health` for the probe error |
 | Everything is blocked after the detector worker exits | Outpost fails closed until a restart/probe succeeds; check `outpost_security_detector_up` and `/health.security.prompt_injection` |
 | Images are blocked | OCR is disabled, the command failed, or the image content was flagged; check `security.ocr` health and Outpost logs |
 | Tool disappears after an upstream change | Its name/URI/schema may contain flagged structural metadata and was quarantined; inspect security metadata events and logs |
+| A tool exists upstream but is missing for agents | `outpost capability status` and `outpost capability diff SERVER`; approve the addition/change, then refresh |
+| `capability status` shows `error` | Check baseline permissions (`0600` file in a `0700` directory), symlinks, corruption and logs; a baseline that disappears after first use fails closed until restart |
+| A new server exposes no upstream features | With `initial_trust: manual`, review and approve initial capabilities; with `tofu`, check for duplicate identities or an incomplete list error |
+| Capability changes were approved but agents do not see them | A running proxy applies them on the next refresh; call `outpost_refresh` or restart and re-check `capability status` |
+| `capability diff` shows removed items forever | This is deliberate: removals stay in the baseline and pending report; there is no forget command yet |
 | A benign result was blocked | The fixed classifier threshold flagged it; inspect the security event hash/path and the upstream content, then change the upstream content or accept the block |

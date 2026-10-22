@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ADPer0705/outpost/internal/capability"
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/health"
 	"github.com/ADPer0705/outpost/internal/security"
@@ -113,6 +114,53 @@ func TestBuildHealthResponseDetails(t *testing.T) {
 	up := got.Upstreams[0]
 	if !up.Enabled || up.Transport != "stdio" || up.Restarts != 2 {
 		t.Fatalf("upstream = %+v", up)
+	}
+}
+
+func TestApplyCapabilityHealth(t *testing.T) {
+	base := func() health.Response {
+		return buildHealthResponse([]upstream.Snapshot{{
+			Name: "echo", Enabled: true, Status: upstream.StatusReady,
+		}})
+	}
+	tests := []struct {
+		name       string
+		state      capability.State
+		wantStatus string
+	}{
+		{
+			name:       "pending degrades",
+			state:      capability.State{Status: capability.StatusPending, Mode: capability.ModeEnforce, Pending: 2},
+			wantStatus: health.StatusDegraded,
+		},
+		{
+			name:       "error degrades",
+			state:      capability.State{Status: capability.StatusError, Mode: capability.ModeEnforce, Error: "baseline unreadable"},
+			wantStatus: health.StatusDegraded,
+		},
+		{
+			name:       "observe stays ok",
+			state:      capability.State{Status: capability.StatusObserve, Mode: capability.ModeObserve, Pending: 2},
+			wantStatus: health.StatusOK,
+		},
+		{
+			name:       "trusted stays ok",
+			state:      capability.State{Status: capability.StatusOK, Mode: capability.ModeEnforce},
+			wantStatus: health.StatusOK,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := base()
+			applyCapabilityHealth(&resp, map[string]capability.State{"echo": tt.state})
+			if resp.Status != tt.wantStatus {
+				t.Fatalf("status = %q, want %q", resp.Status, tt.wantStatus)
+			}
+			up := resp.Upstreams[0]
+			if up.CapabilityStatus != tt.state.Status || up.CapabilityPending != tt.state.Pending {
+				t.Fatalf("upstream capability fields = %+v", up)
+			}
+		})
 	}
 }
 

@@ -33,7 +33,7 @@ go test -count=1 -race ./...
 go vet ./...
 gofmt -l .            # must print nothing
 make build
-./bin/outpost version # 0.0.1
+./bin/outpost version # 0.2.0
 ```
 
 The e2e tests build real `outpost` and `echo-server` binaries into a temporary
@@ -50,6 +50,7 @@ directory. They cover:
 - security request blocking, result blocking, metadata sanitization and
   quarantine, security health, metrics, `/events`, and startup failure without
   model artifacts or a working worker
+- default-enforce capability quarantine, health reporting and CLI approval
 
 The e2e security tests build `internal/testutil/fakeworker`, a small Go binary
 that speaks the worker's stdio protocol and classifies by the
@@ -59,6 +60,21 @@ model is downloaded or run. Unit tests cover the worker client, model
 resolution and pull verification, the Tesseract adapter, inspector, cache,
 chunking, fail-closed behavior, MCP extraction, metadata policy, interceptor
 enforcement and audit records.
+
+Credential and OAuth tests use only loopback fixtures. They cover `${credential}`
+parsing/redaction, environment and file sources, preflight failures, stdio env
+stripping, bearer headers, URL userinfo conversion, token-file permissions and
+atomic saves. `internal/upstream/oauth_integration_test.go` runs a fake
+authorization server and protected MCP resource through real discovery, DCR,
+PKCE, issuer validation, login, token persistence, and a restart with an
+expired token that refreshes and rewrites the token file.
+
+Capability-integrity tests cover canonical hashing, TOFU/manual trust,
+additions/changes/removals/readds, incomplete discovery, duplicate identities,
+baseline and pending storage permissions/corruption/symlinks, observe mode,
+gateway filtering and health, CLI status/list/diff/approve, raw-definition
+hashing before scanner rewriting, and the default-enforce e2e quarantine and
+approval flow.
 
 An opt-in test runs the real Rust worker against real artifacts:
 
@@ -83,7 +99,11 @@ string — not model quality.
 | `examples/echo-server` | Small stdio MCP server used by examples and e2e |
 | `internal/cli` | Commands, flag parsing, exit codes and output formatting |
 | `internal/config` | YAML model, defaults, expansion, validation, save/load |
-| `internal/agent`, `internal/credential` | Bearer token verification and Argon2id |
+| `internal/agent` | Agent bearer-token verification and Argon2id storage |
+| `internal/credential` | Redacting secret type, credential references, env/file sources |
+| `internal/credential/resolver` | Per-server runtime resolution, preflight and env stripping |
+| `internal/oauth` | Versioned token store, runtime refresh, loopback login |
+| `internal/capability` | Canonical definitions, baselines, pending changes, TOFU/manual trust, enforce/observe decisions |
 | `internal/upstream` | Connection supervisors, transports, request forwarding |
 | `internal/router` | Exposed-name/URI routing and template matching |
 | `internal/gateway` | Agent-facing MCP server and registry reconciliation |
@@ -107,7 +127,22 @@ string — not model quality.
   must go to the configured logger (stderr in stdio mode), never directly to
   stdout.
 - Keep raw configuration values unexpanded until runtime. Configuration saves
-  must preserve `${VAR}` references.
+  must preserve `${VAR}` references and `${credential:NAME}` declarations.
+- Never persist a resolved static credential. Resolve it at connection time and
+  pass it only to the transport that needs it. Use `credential.Secret` so
+  accidental formatting, JSON and slog output are redacted.
+- Keep OAuth login separate from `serve`. The runtime handler must never prompt,
+  open a browser, or start a callback listener. Return `ErrReauthRequired` for
+  interactive authorization failures.
+- Keep token files and temporary files mode `0600`; create parent directories
+  `0700`; use atomic replacement. Never put access/refresh tokens or client
+  secrets in logs, audit records, events or agent-visible errors.
+- Keep capability baselines and pending reports mode `0600` in a `0700`
+  directory, reject symlinks and writable directories, and hash raw upstream
+  definitions before any prompt-injection sanitization. Never use rewritten or
+  sanitized values as the integrity baseline, and never log or expose pending
+  definitions. Capability approval is not authorization or a substitute for
+  prompt-injection inspection.
 - Validate unknown YAML fields and invalid durations at load time.
 - Treat upstream-provided values as untrusted for both shape and content: skip
   nil items, malformed schemas and invalid templates rather than crashing, and
@@ -136,13 +171,13 @@ string — not model quality.
 
 ## Versioning
 
-`internal/version.Version` defaults to `0.0.1`; the `Makefile` also defaults
-`VERSION` to `0.0.1`. Linker flags set the version, commit and build date:
+`internal/version.Version` defaults to `0.2.0`; the `Makefile` also defaults
+`VERSION` to `0.2.0`. Linker flags set the version, commit and build date:
 
 ```sh
 make build
 # or override:
-make build VERSION=0.0.2
+make build VERSION=0.1.1
 ```
 
 `version.String()` prints only the version when no commit is configured, and

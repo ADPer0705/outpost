@@ -426,6 +426,53 @@ func TestSecurityDefaults(t *testing.T) {
 	if cfg.Security.OCR.Command != "tesseract" || cfg.Security.OCR.Languages != "eng" {
 		t.Errorf("OCR defaults = %+v", cfg.Security.OCR)
 	}
+	if cfg.Security.CapabilityIntegrity.Mode != CapabilityModeEnforce {
+		t.Errorf("capability mode = %q, want %q", cfg.Security.CapabilityIntegrity.Mode, CapabilityModeEnforce)
+	}
+	if cfg.Security.CapabilityIntegrity.InitialTrust != CapabilityInitialTOFU {
+		t.Errorf("capability initial trust = %q, want %q", cfg.Security.CapabilityIntegrity.InitialTrust, CapabilityInitialTOFU)
+	}
+}
+
+func TestCapabilityIntegrityDefaultsAndValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	data := "security:\n  capability_integrity: {}\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, true)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Security.CapabilityIntegrity.Mode != CapabilityModeEnforce ||
+		cfg.Security.CapabilityIntegrity.InitialTrust != CapabilityInitialTOFU {
+		t.Fatalf("capability defaults = %+v", cfg.Security.CapabilityIntegrity)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{"unknown mode", func(c *Config) { c.Security.CapabilityIntegrity.Mode = "off" }, "capability_integrity.mode"},
+		{"unknown trust", func(c *Config) { c.Security.CapabilityIntegrity.InitialTrust = "always" }, "capability_integrity.initial_trust"},
+		{"credential ref mode", func(c *Config) { c.Security.CapabilityIntegrity.Mode = "${credential:x}" }, "credential"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Default()
+			tc.mutate(cfg)
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	cfg = Default()
+	cfg.Security.CapabilityIntegrity.Mode = CapabilityModeObserve
+	cfg.Security.CapabilityIntegrity.InitialTrust = CapabilityInitialManual
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid capability settings rejected: %v", err)
+	}
 }
 
 func TestLoadRejectsPromptInjectionEnableSwitch(t *testing.T) {

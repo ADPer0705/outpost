@@ -26,7 +26,7 @@ func main() {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "echo-server",
 		Title:   "Echo Server",
-		Version: "0.0.1",
+		Version: "0.1.0",
 	}, &mcp.ServerOptions{
 		Instructions: "A minimal server for testing Outpost.",
 		CompletionHandler: func(_ context.Context, req *mcp.CompleteRequest) (*mcp.CompleteResult, error) {
@@ -111,16 +111,33 @@ func main() {
 
 	// When ECHO_DYNAMIC=1, register a tool a couple of seconds after start so
 	// that Outpost's list-changed handling (subscriptions/listen) can be
-	// exercised end to end.
-	if os.Getenv("ECHO_DYNAMIC") == "1" {
+	// exercised end to end. ECHO_DYNAMIC_TRIGGER waits for a file to appear
+	// instead, which lets tests add the tool after Outpost's initial capability
+	// baseline has been recorded.
+	addLateTool := func() {
+		mcp.AddTool(server, &mcp.Tool{
+			Name:        "late",
+			Description: "A tool that appears after startup.",
+		}, func(_ context.Context, _ *mcp.CallToolRequest, in echoInput) (*mcp.CallToolResult, echoOutput, error) {
+			return nil, echoOutput{Echo: "late:" + in.Message}, nil
+		})
+	}
+	switch {
+	case os.Getenv("ECHO_DYNAMIC") == "1":
 		go func() {
 			time.Sleep(2 * time.Second)
-			mcp.AddTool(server, &mcp.Tool{
-				Name:        "late",
-				Description: "A tool that appears after startup.",
-			}, func(_ context.Context, _ *mcp.CallToolRequest, in echoInput) (*mcp.CallToolResult, echoOutput, error) {
-				return nil, echoOutput{Echo: "late:" + in.Message}, nil
-			})
+			addLateTool()
+		}()
+	case os.Getenv("ECHO_DYNAMIC_TRIGGER") != "":
+		trigger := os.Getenv("ECHO_DYNAMIC_TRIGGER")
+		go func() {
+			for {
+				if _, err := os.Stat(trigger); err == nil {
+					addLateTool()
+					return
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
 		}()
 	}
 

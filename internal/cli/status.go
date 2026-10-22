@@ -79,13 +79,20 @@ func (a *App) status(args []string) error {
 	}
 
 	w := newTable(a.out)
-	fmt.Fprintln(w, "SERVER\tSTATUS\tTOOLS\tPROMPTS\tRESOURCES\tTEMPLATES\tERROR")
+	fmt.Fprintln(w, "SERVER\tSTATUS\tTOOLS\tPROMPTS\tRESOURCES\tTEMPLATES\tCAPABILITIES\tPENDING\tERROR")
 	for _, upstream := range healthResp.Upstreams {
 		status := upstream.Status
 		if !upstream.Enabled {
 			status = "disabled"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%d\t%s\n", upstream.Name, status, upstream.Tools, upstream.Prompts, upstream.Resources, upstream.ResourceTemplates, upstream.Error)
+		capabilities := upstream.CapabilityStatus
+		if capabilities == "" {
+			capabilities = "-"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t%s\n",
+			upstream.Name, status, upstream.Tools, upstream.Prompts,
+			upstream.Resources, upstream.ResourceTemplates,
+			capabilities, upstream.CapabilityPending, upstream.Error)
 	}
 	return w.Flush()
 }

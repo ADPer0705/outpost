@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/agent"
+	"github.com/ADPer0705/outpost/internal/capability"
 	"github.com/ADPer0705/outpost/internal/config"
+	"github.com/ADPer0705/outpost/internal/credential/resolver"
 	"github.com/ADPer0705/outpost/internal/gateway"
 	"github.com/ADPer0705/outpost/internal/health"
 	"github.com/ADPer0705/outpost/internal/interceptor"
@@ -68,6 +70,19 @@ func New(cfg *config.Config, cfgPath string) (*Server, error) {
 	}
 	if err := validateHTTPPaths(cfg); err != nil {
 		return nil, err
+	}
+	if err := cfg.ValidateOAuthTokenPaths(cfgPath); err != nil {
+		return nil, err
+	}
+	creds, err := resolver.New(cfg, cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	preflightCtx, preflightCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	preflightErr := creds.Preflight(preflightCtx)
+	preflightCancel()
+	if preflightErr != nil {
+		return nil, fmt.Errorf("resolving upstream credentials: %w", preflightErr)
 	}
 	verifier, err := agent.NewVerifier(cfg)
 	if err != nil {
@@ -178,8 +193,26 @@ func New(cfg *config.Config, cfgPath string) (*Server, error) {
 		interceptor.NewSecurity(scanner, s.metrics, s.bus, log),
 		interceptor.NewAudit(audit, s.metrics, log),
 	)
+	capabilityDir, err := capability.DirForConfig(cfgPath)
+	if err != nil {
+		s.closeAll()
+		return nil, err
+	}
+	integrity := capability.NewManager(
+		capabilityDir,
+		cfg.Security.CapabilityIntegrity.Mode,
+		cfg.Security.CapabilityIntegrity.InitialTrust,
+	)
+	if cfg.Security.CapabilityIntegrity.Mode == config.CapabilityModeObserve {
+		log.Warn("capability integrity is in observe mode; untrusted changes will be exposed")
+	}
+	log.Info("capability integrity configured",
+		"mode", cfg.Security.CapabilityIntegrity.Mode,
+		"initial_trust", cfg.Security.CapabilityIntegrity.InitialTrust,
+		"dir", capabilityDir)
 	s.manager = upstream.NewManager(cfg, log, s.metrics, s.bus)
-	s.gateway = gateway.New(cfg, s.manager, log, s.metrics, s.bus, chain, scanner)
+	s.manager.SetCredentials(creds, cfgPath)
+	s.gateway = gateway.New(cfg, s.manager, log, s.metrics, s.bus, chain, scanner, integrity, audit)
 	s.manager.SetOnChange(s.gateway.Refresh)
 	s.updateSecurityGauge()
 
@@ -496,8 +529,41 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(buildHealthResponse(s.healthSnapshots(), s.securityHealth())); err != nil {
+	resp := buildHealthResponse(s.healthSnapshots(), s.securityHealth())
+	applyCapabilityHealth(&resp, s.gateway.CapabilityStates())
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		s.log.Warn("writing health response", "error", err)
+	}
+}
+
+// applyCapabilityHealth decorates the health wire response with the latest
+// per-server integrity state. Pending enforced changes degrade aggregate health
+// so an operator notices that part of an upstream is quarantined.
+func applyCapabilityHealth(resp *health.Response, states map[string]capability.State) {
+	if resp == nil || len(states) == 0 {
+		return
+	}
+	degraded := false
+	for i := range resp.Upstreams {
+		state, ok := states[resp.Upstreams[i].Name]
+		if !ok {
+			continue
+		}
+		up := &resp.Upstreams[i]
+		up.CapabilityStatus = state.Status
+		up.CapabilityMode = state.Mode
+		up.CapabilityPending = state.Pending
+		up.CapabilityRemoved = state.Removed
+		if state.Status == capability.StatusError {
+			up.CapabilityError = state.Error
+			degraded = true
+		}
+		if state.Status == capability.StatusPending && state.Mode != capability.ModeObserve {
+			degraded = true
+		}
+	}
+	if degraded {
+		resp.Status = health.StatusDegraded
 	}
 }
 

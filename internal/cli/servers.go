@@ -7,8 +7,10 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ADPer0705/outpost/internal/config"
+	"github.com/ADPer0705/outpost/internal/credential"
 )
 
 // ============================================================================
@@ -71,10 +73,17 @@ func (a *App) serverAdd(args []string) error {
 	dir := fs.String("dir", "", "working directory (stdio)")
 	restart := fs.String("restart", config.RestartOnFailure, "restart policy: on-failure, always, never")
 	timeout := fs.Duration("timeout", 0, "upstream request timeout (e.g. 60s)")
-	var argsFlags, envFlags, headerFlags stringList
+	bearerCredential := fs.String("bearer-credential", "", "credential name for Authorization: Bearer (http)")
+	oauthMode := fs.Bool("oauth", false, "use OAuth authorization-code auth (http)")
+	clientID := fs.String("client-id", "", "pre-registered OAuth client ID; omit for dynamic registration")
+	clientSecretCredential := fs.String("client-secret-credential", "", "credential name holding the OAuth client secret")
+	redirectURL := fs.String("redirect-url", "", "loopback OAuth callback URL (http)")
+	tokenFile := fs.String("token-file", "", "OAuth token file path (relative to the config directory)")
+	var argsFlags, envFlags, headerFlags, scopeFlags stringList
 	fs.Var(&argsFlags, "arg", "argument for the command (repeatable)")
 	fs.Var(&envFlags, "env", "environment variable KEY=VALUE (repeatable)")
 	fs.Var(&headerFlags, "header", "HTTP header KEY=VALUE (repeatable)")
+	fs.Var(&scopeFlags, "scope", "OAuth scope (repeatable)")
 
 	name, err := parseOne(fs, args, "server name", "outpost server add [flags] <name>")
 	if err != nil {
@@ -115,6 +124,20 @@ func (a *App) serverAdd(args []string) error {
 	default:
 		return usageErrorf("server add: unknown transport %q", tr)
 	}
+	hasOAuthFlags := *clientID != "" || *clientSecretCredential != "" || len(scopeFlags) > 0 ||
+		*redirectURL != "" || *tokenFile != ""
+	if *bearerCredential != "" && (*oauthMode || hasOAuthFlags) {
+		return usageErrorf("server add: --bearer-credential cannot be combined with OAuth flags")
+	}
+	if hasOAuthFlags && !*oauthMode {
+		return usageErrorf("server add: --client-id, --client-secret-credential, --scope, --redirect-url and --token-file require --oauth")
+	}
+	if *clientSecretCredential != "" && *clientID == "" {
+		return usageErrorf("server add: --client-secret-credential requires --client-id")
+	}
+	if tr == config.TransportStdio && (*bearerCredential != "" || *oauthMode || hasOAuthFlags) {
+		return usageErrorf("server add: authentication flags require --transport http")
+	}
 
 	cfg, resolved, err := common.load(false)
 	if err != nil {
@@ -144,6 +167,21 @@ func (a *App) serverAdd(args []string) error {
 		Restart:   *restart,
 		Timeout:   config.Duration(*timeout),
 	}
+	switch {
+	case *bearerCredential != "":
+		srv.Auth = config.Auth{Type: config.AuthTypeBearer, Token: credential.Ref(*bearerCredential)}
+	case *oauthMode:
+		srv.Auth = config.Auth{
+			Type:        config.AuthTypeOAuth,
+			ClientID:    *clientID,
+			Scopes:      append([]string(nil), scopeFlags...),
+			RedirectURL: *redirectURL,
+			TokenFile:   *tokenFile,
+		}
+		if *clientSecretCredential != "" {
+			srv.Auth.ClientSecret = credential.Ref(*clientSecretCredential)
+		}
+	}
 	cfg.Servers[name] = srv
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -168,19 +206,42 @@ func (a *App) serverList(args []string) error {
 		return err
 	}
 	w := newTable(a.out)
-	fmt.Fprintln(w, "NAME\tENABLED\tTRANSPORT\tTARGET\tRESTART")
+	fmt.Fprintln(w, "NAME\tENABLED\tTRANSPORT\tTARGET\tAUTH\tRESTART")
 	for _, name := range cfg.ServerNames() {
 		s := cfg.Servers[name]
-		target := s.URL
+		target := config.RedactURL(s.URL)
 		if s.Transport == config.TransportStdio {
 			target = s.Command
 			if len(s.Args) > 0 {
 				target += " " + fmt.Sprint(s.Args)
 			}
 		}
-		fmt.Fprintf(w, "%s\t%t\t%s\t%s\t%s\n", name, s.Enabled, s.Transport, target, s.Restart)
+		fmt.Fprintf(w, "%s\t%t\t%s\t%s\t%s\t%s\n", name, s.Enabled, s.Transport, target, authSummary(s), s.Restart)
 	}
 	return w.Flush()
+}
+
+// authSummary renders a non-secret auth description for "server list".
+func authSummary(s *config.Server) string {
+	switch s.Auth.Type {
+	case config.AuthTypeBearer:
+		if name, ok, err := credential.One(s.Auth.Token); err == nil && ok {
+			return "bearer " + name
+		}
+		return "bearer"
+	case config.AuthTypeOAuth:
+		if s.Auth.ClientID != "" {
+			return "oauth " + s.Auth.ClientID
+		}
+		return "oauth (dynamic client)"
+	default:
+		for key := range s.Headers {
+			if strings.EqualFold(key, "Authorization") {
+				return "header"
+			}
+		}
+		return "none"
+	}
 }
 
 // serverRemove removes the named upstream server from the config.
