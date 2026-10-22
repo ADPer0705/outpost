@@ -62,6 +62,12 @@ func TestAgentAndServerManagement(t *testing.T) {
 	if strings.Contains(string(data), token) {
 		t.Fatal("config file contains the raw token")
 	}
+	cfg.Authorization.Agents = map[string]*config.AuthorizationPrincipal{
+		"alice": {Allow: []config.AuthorizationRule{{Server: "*", Kinds: []string{config.AuthorizationKindTool}}}},
+	}
+	if err := cfg.Save(cfgPath); err != nil {
+		t.Fatalf("saving authorization: %v", err)
+	}
 
 	out, errOut, code = run("agent", "rotate", "alice", "--config", cfgPath)
 	if code != 0 {
@@ -117,6 +123,9 @@ func TestAgentAndServerManagement(t *testing.T) {
 	}
 	if len(cfg.Agents) != 0 || len(cfg.Servers) != 0 {
 		t.Fatalf("config not empty after removals: %+v", cfg)
+	}
+	if len(cfg.Authorization.Agents) != 0 {
+		t.Fatalf("agent authorization entry survived removal: %+v", cfg.Authorization.Agents)
 	}
 }
 
@@ -187,5 +196,49 @@ func TestServerAddRejectsInvalidURL(t *testing.T) {
 	}
 	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
 		t.Fatalf("invalid server add wrote config: %v", err)
+	}
+}
+
+func TestServerRemoveCleansAuthorizationRules(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := config.Default()
+	cfg.Servers["echo"] = &config.Server{
+		Enabled:   true,
+		Transport: config.TransportStdio,
+		Command:   "/bin/echo",
+	}
+	cfg.Authorization.Roles = map[string]*config.AuthorizationRole{
+		"reader": {
+			Allow: []config.AuthorizationRule{{Server: "echo"}},
+		},
+	}
+	cfg.Authorization.Stdio = &config.AuthorizationPrincipal{
+		Allow: []config.AuthorizationRule{{Server: "echo"}, {Server: "*"}},
+		Deny:  []config.AuthorizationRule{{Server: "echo", Kinds: []string{config.AuthorizationKindTool}}},
+	}
+	if err := cfg.Save(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := New(&out, &errOut).Run([]string{"server", "remove", "echo", "--config", cfgPath}); code != 0 {
+		t.Fatalf("server remove exit code = %d, stderr = %s", code, errOut.String())
+	}
+	loaded, err := config.Load(cfgPath, true)
+	if err != nil {
+		t.Fatalf("reloading config: %v", err)
+	}
+	if _, ok := loaded.Servers["echo"]; ok {
+		t.Fatal("server survived removal")
+	}
+	if len(loaded.Authorization.Roles["reader"].Allow) != 0 {
+		t.Fatalf("role rule survived removal: %+v", loaded.Authorization.Roles["reader"])
+	}
+	if len(loaded.Authorization.Stdio.Allow) != 1 || loaded.Authorization.Stdio.Allow[0].Server != "*" {
+		t.Fatalf("stdio allow rules = %+v, want only wildcard", loaded.Authorization.Stdio.Allow)
+	}
+	if len(loaded.Authorization.Stdio.Deny) != 0 {
+		t.Fatalf("stdio deny rules = %+v, want none", loaded.Authorization.Stdio.Deny)
 	}
 }

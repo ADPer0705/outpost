@@ -62,6 +62,12 @@ This startup barrier exists so the first `tools/list` does not silently omit
 upstream features. It is bounded, not a guarantee that a broken upstream will
 be fixed.
 
+Authorization is active before the first request. If `authorization` is absent,
+the global default is `deny`: agents still see `outpost_list_servers` and
+`outpost_server_info`, but no upstream capabilities. A newly added agent also
+has no upstream capabilities until an allow rule matches it. Outpost logs a warning when
+the global default is explicitly `allow`.
+
 ### Shutdown
 
 SIGINT and SIGTERM cancel the run context. Outpost stops the HTTP server
@@ -118,8 +124,58 @@ Feature counts in `/health` are the **discovered** lists. Features that were
 skipped during registration (invalid names, collisions, invalid schemas,
 malformed templates) are still counted here. `outpost_list_servers` and
 `outpost_server_info` report the **exposed** view. Features hidden by capability
-integrity are still counted as discovered, so use the capability fields to see
-what was quarantined.
+integrity or authorization are still counted as discovered, so use the
+capability fields to see what was quarantined. Capability integrity state is
+server-level metadata: it is included in the discovery tools only when the
+caller has a `server` grant.
+
+## Authorization operations
+
+Authorization is always active. There is no disabled mode and no implicit
+"all upstream capabilities" for a new agent. To grant access, add an entry under
+`authorization.agents` for each verified agent name:
+
+```yaml
+authorization:
+  default: deny
+  agents:
+    desktop:
+      allow:
+        - server: filesystem
+          kinds: [tool, prompt, resource, template]
+        - server: outpost
+          kinds: [tool]
+          names: [outpost_refresh]
+```
+
+Use `authorization.stdio` for `serve --stdio` and `authorization.anonymous` for
+unauthenticated HTTP when no agents are configured. Both default to deny. A
+verified token that does not map to a configured agent gets an empty view and
+cannot use upstream capabilities.
+
+Policy names match exposed names: `server__tool`, `server__prompt`, and
+`outpost://server/...` resource URIs. `server: "*"` covers upstream servers but
+not the built-in `outpost` tools. A deny overrides every matching allow, so a
+broad role can be narrowed per agent. See
+[configuration.md](configuration.md#authorization) for the full schema and
+precedence.
+
+To verify the effective surface, connect as each agent and check:
+
+- `tools/list`, `prompts/list`, `resources/list` and
+  `resources/templates/list` contain only allowed items;
+- `outpost_list_servers` shows only servers with a visible capability or a
+  `server` grant;
+- a denied call returns a generic unknown result (`outpost: unknown tool`,
+  `unknown prompt`, `unknown resource`, or
+  `outpost: unknown completion reference`);
+- `outpost_refresh` is absent unless a rule or the compatibility default grants
+  it.
+
+Restart Outpost after changing authorization. The policy is compiled at
+startup. Removing an agent deletes its authorization entry; rotating its token does not
+change its rules. Removing a server deletes authorization rules that name that
+server; wildcard rules and built-in rules are kept.
 
 ## Capability integrity operations
 
@@ -218,8 +274,8 @@ Health fields for a ready server:
 
 `capabilityError` appears for errors. `outpost status` includes the capability
 status and pending count. `outpost_list_servers` and `outpost_server_info`
-include the same state for agents. Pending definitions are never returned by
-those tools.
+include the same state for agents with a `server` grant. Pending definitions are
+never returned by those tools.
 
 ### Change diagnostics
 
@@ -263,6 +319,8 @@ Audit records contain request metadata, not full arguments or result payloads:
   location, finding count and SHA-256 of the flagged chunk (never the content)
 - a `capability` object for additions, changes, removals and inventory errors,
   with kind, change, mode, status and old/new hashes (never definitions)
+- an `authorization` object for denied capability calls, with decision, policy
+  source, capability kind, server and escaped item (never arguments or content)
 
 Error strings are inspected before being written. A result or upstream error
 that fails inspection is replaced with a generic policy error.
@@ -287,7 +345,9 @@ metrics include `outpost_security_detector_up`, `outpost_security_scans_total`,
 every inspected metadata item, including allowed items, and carries an
 `outcome` label (`allow`, `sanitize` or `quarantine`). Capability metrics are
 `outpost_capability_pending`, `outpost_capability_removed`,
-`outpost_capability_error` and `outpost_capability_changes_total`.
+`outpost_capability_error`, `outpost_capability_changes_total` and
+`outpost_authorization_decisions_total`. Authorization labels include the
+agent, agent kind, capability kind, server, result and policy source.
 
 The operator event stream is at `/events`:
 
@@ -297,12 +357,14 @@ curl -N http://127.0.0.1:8090/events
 
 It is best-effort SSE. Slow subscribers drop events rather than applying
 backpressure to the proxy. Event kinds are `upstream.state`, `tool.call`,
-`registry.refresh`, `security.finding` and `capability.change`. Security events
+`registry.refresh`, `security.finding`, `capability.change` and
+`authorization.decision`. Security events
 identify the phase (`request`, `result` or `metadata`), action, category,
 location, detector, label, score and content hash; they never contain flagged
 text. Metadata item names are hashed when the item is quarantined. Capability
 events carry server, kind, item hash, change, old/new hashes, mode, pending and
-status, never definitions.
+status, never definitions. Authorization events carry the agent, agent kind,
+method, capability kind, server, escaped item, decision and policy source.
 
 ## Security operations
 
@@ -458,10 +520,14 @@ Agents and operators can force a refresh with the built-in tool:
 {"name": "outpost_refresh", "arguments": {"server": "filesystem"}}
 ```
 
-Omit `server` to refresh all ready upstreams. The call waits for discovery to
-complete and returns `{"refreshed":"filesystem"}` or
-`{"refreshed":"all servers"}`. Unknown or not-ready servers return a tool
-error. Refreshing all skips degraded/stopped servers.
+`outpost_refresh` is available only when the caller's policy grants it; it is
+not installed on a default-deny view. Omit `server` to refresh all
+ready servers visible to the caller. A named refresh can target a visible server
+that is not ready and may fail. The call waits for discovery to complete and
+returns `{"refreshed":"filesystem"}`, `{"refreshed":"visible servers"}` or
+`{"refreshed":"no visible servers"}`. Unknown or hidden servers return a tool
+error; a named refresh of a visible server that is not ready is attempted and
+may return `outpost: refresh failed`.
 
 A failed refresh preserves the last successful lists and records the error in
 health/discovery output. Check `error` and retry when the upstream is healthy.
@@ -483,15 +549,20 @@ The token is printed only when it is created or rotated. Store it in the
 agent's credential store. Restart Outpost after changing the agent list or
 rotating a token so the verifier reloads the configuration.
 
-If no agents remain configured, the HTTP MCP endpoint becomes unauthenticated.
-Check this deliberately before exposing the listener.
+If no agents remain configured, the HTTP MCP endpoint becomes unauthenticated
+and uses the `anonymous` authorization principal, which is denied by default.
+Check this deliberately before exposing the listener. Removing an agent removes
+its authorization entry; rotating a token preserves its rules.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
 | Agent gets HTTP 401 | Token was copied correctly; agent is still configured; token has not been rotated; use `Authorization: Bearer <token>` |
-| Agent lists only built-ins | Upstream status in `/health`; startup warning in logs; call `outpost_refresh` |
+| Agent lists only built-ins | The agent has no matching authorization rule (default deny); check `authorization.agents` and restart. Also check upstream status in `/health` |
+| Agent does not see a tool that exists upstream | Policy excludes the exposed name; inspect `authorization`, capability status and `outpost_server_info`. Denied names look like unknown names |
+| `outpost_refresh` is missing | Grant it explicitly: `server: outpost`, `kinds: [tool]`, `names: [outpost_refresh]` |
+| `outpost_refresh` refreshes fewer servers than expected | A no-argument refresh only includes ready servers visible to the caller; grant the `server` kind or a capability for the others, or name a not-ready server to attempt recovery |
 | `outpost status` cannot connect | Outpost is running in HTTP mode and `--endpoint`/`listen.http` point at the right host and port; health is unauthenticated |
 | stdio client fails to initialize | Logs must be on stderr; no wrapper prints to stdout; the configured upstream command is executable |
 | Upstream repeatedly restarts | Inspect the `error` field and structured logs; verify command, URL, headers and environment; check timeout |

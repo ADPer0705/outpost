@@ -3,6 +3,83 @@
 All notable changes to Outpost are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-10-22
+
+Adds fail-closed per-agent capability authorization. Every configured agent,
+the local stdio transport and unauthenticated HTTP get an isolated view of the
+upstream registry, so a denied capability cannot be listed, discovered or
+called.
+
+### Added
+
+- Top-level `authorization` policy with a global `default`, reusable `roles`,
+  per-agent rules, and explicit `stdio` and `anonymous` principals. Rules match
+  an upstream `server`, optional `kinds` (`tool`, `prompt`, `resource`,
+  `template`, `server`) and optional exposed `names` or resource URIs.
+- Deny-overrides evaluation. Roles and direct rules are merged. A matching deny
+  wins over every allow; otherwise the first matching allow permits; otherwise
+  the principal default applies, then the global default.
+- Per-principal MCP server views. Tools, prompts, resources, templates,
+  `server/discover`, list-change notifications and list caches are built
+  separately for every configured agent, `stdio` and `anonymous`. A verified
+  token that does not map to a configured view gets an empty fail-closed view.
+- Generic unknown results for denied calls, identical to unknown names.
+  Denied tools, prompts, resources and completion references never reveal
+  whether the capability exists.
+- Filtered `outpost_list_servers` and `outpost_server_info`, which remain
+  available with an empty policy but report only servers with a visible
+  capability or an explicit `server` grant. Upstream instructions, error
+  metadata and capability-integrity state require a `server` grant.
+- `outpost_refresh` is no longer implicitly available under the default policy.
+  It must be granted as a tool on the built-in `outpost` server. Refresh targets
+  are limited to servers visible to the requesting principal.
+- Authorization denials in the audit trail as
+  `"authorization":{"decision":"deny",...}` with principal kind, capability
+  kind, server, escaped item and policy source; never request content.
+- `authorization.decision` live events and
+  `outpost_authorization_decisions_total` metrics labelled by agent, agent kind,
+  capability kind, server, result and source.
+- Tests for policy precedence, roles, wildcards, glob names, unknown subjects,
+  config validation and strict fields, per-view registration, audit mapping,
+  and an end-to-end two-agent isolation test covering lists, calls, discovery
+  and `outpost_refresh`.
+
+### Security
+
+- Authorization is always active and defaults to `deny`, including when the
+  whole `authorization` section is omitted. There is no disabled mode.
+- Identity comes only from a verified bearer token or the fixed transport
+  principal (`stdio` or `anonymous`). `clientInfo`, session IDs and connection
+  metadata are never used for authorization.
+- `default: allow` is an explicit compatibility escape hatch for upgrades. It
+  logs a warning and is not recommended.
+- A rule with `server: "*"` covers upstream servers but never Outpost's
+  built-in `outpost` capabilities; grant `outpost_refresh` explicitly.
+- At registration, authorization runs after capability integrity and metadata
+  sanitization, so policy can never make a quarantined, pending or blocked
+  capability available. Allowed calls still pass request and result
+  prompt-injection inspection.
+- Upstream credentials and identity remain shared. There is no token
+  passthrough and no per-agent upstream identity.
+- The policy does not inspect arguments, results, time, source IP or rate.
+  Argument-level policy and stdio sandboxing remain future work.
+
+### Notes
+
+- **Upgrade impact:** existing configurations have no `authorization` section
+  and therefore no upstream capabilities after upgrading. Add rules for each
+  agent, or set `authorization.default: allow` temporarily while migrating.
+- Under the default policy, new agents created with `outpost agent add` start
+  with no upstream capabilities until a matching `authorization.agents` entry grants
+  them. Removing an agent also removes its authorization entry; removing a
+  server removes rules that name it while keeping wildcard and built-in rules.
+- Policy `names` match exposed names (`server__tool`, `server__prompt`) and
+  exposed resource URIs (`outpost://server/...`), not upstream original names.
+  A named rule does not grant `server` metadata; use an unnamed rule.
+- The `outpost` server name is reserved for built-ins and rejected as an
+  upstream server name.
+- The version is `0.3.0`.
+
 ## [0.2.0] - 2026-10-22
 
 Adds per-server capability integrity: Outpost pins the raw definitions an

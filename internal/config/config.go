@@ -75,6 +75,22 @@ const (
 	CapabilityInitialManual = "manual"
 )
 
+// Authorization decisions and capability kinds.
+const (
+	AuthorizationAllow = "allow"
+	AuthorizationDeny  = "deny"
+
+	AuthorizationKindTool     = "tool"
+	AuthorizationKindPrompt   = "prompt"
+	AuthorizationKindResource = "resource"
+	AuthorizationKindTemplate = "template"
+	AuthorizationKindServer   = "server"
+
+	// AuthorizationServerOutpost is the pseudo-server for Outpost's built-in
+	// discovery and refresh tools. It is never an upstream server name.
+	AuthorizationServerOutpost = "outpost"
+)
+
 // DefaultNamespaceSeparator is the default namespace_separator, joining a
 // server name and a feature name (e.g. "github__create_issue").
 const DefaultNamespaceSeparator = "__"
@@ -127,6 +143,9 @@ type Config struct {
 	// Security configures the mandatory security layers. Prompt-injection
 	// inspection is always on; the only optional part is local OCR.
 	Security Security `yaml:"security"`
+	// Authorization decides which capabilities each principal may discover and
+	// use. It is always active; the default is deny.
+	Authorization Authorization `yaml:"authorization"`
 }
 
 // Listen configures the agent-facing transports.
@@ -254,6 +273,56 @@ type CapabilityIntegrity struct {
 	InitialTrust string `yaml:"initial_trust"`
 }
 
+// Authorization is the per-principal capability policy. The zero value means
+// deny everything; applyDefaults fills in the explicit deny default.
+type Authorization struct {
+	// Default is the decision for a principal with no matching rule or
+	// principal-level default. It is "deny" unless explicitly set to "allow".
+	Default string `yaml:"default"`
+	// Roles define reusable allow and deny rules.
+	Roles map[string]*AuthorizationRole `yaml:"roles,omitempty"`
+	// Agents assigns roles and rules to configured agent identities, keyed by
+	// agent name.
+	Agents map[string]*AuthorizationPrincipal `yaml:"agents,omitempty"`
+	// Stdio configures the local stdio transport principal. Its name is always
+	// "stdio"; there is no bearer token on that transport.
+	Stdio *AuthorizationPrincipal `yaml:"stdio,omitempty"`
+	// Anonymous configures unauthenticated HTTP requests. It is only reachable
+	// when no agents are configured.
+	Anonymous *AuthorizationPrincipal `yaml:"anonymous,omitempty"`
+}
+
+// AuthorizationRole is a reusable set of allow and deny rules.
+type AuthorizationRole struct {
+	Allow []AuthorizationRule `yaml:"allow,omitempty"`
+	Deny  []AuthorizationRule `yaml:"deny,omitempty"`
+}
+
+// AuthorizationPrincipal assigns roles and additional rules to one principal.
+// Roles and direct rules are merged; a deny always wins.
+type AuthorizationPrincipal struct {
+	// Default overrides the global default for this principal.
+	Default string `yaml:"default,omitempty"`
+	// Roles are names of entries in Authorization.Roles.
+	Roles []string `yaml:"roles,omitempty"`
+	// Allow and Deny are direct rules for this principal.
+	Allow []AuthorizationRule `yaml:"allow,omitempty"`
+	Deny  []AuthorizationRule `yaml:"deny,omitempty"`
+}
+
+// AuthorizationRule matches capabilities by server, kind and name. An empty
+// kinds or names list matches all kinds or all names. Server "*" matches every
+// upstream server but not Outpost's built-in "outpost" capabilities.
+type AuthorizationRule struct {
+	// Server is an upstream server name, "outpost" for built-ins, or "*".
+	Server string `yaml:"server"`
+	// Kinds restricts the rule to tool, prompt, resource, template or server.
+	Kinds []string `yaml:"kinds,omitempty"`
+	// Names restricts the rule to exposed (namespaced) names or resource URIs.
+	// Each entry may contain "*" wildcards.
+	Names []string `yaml:"names,omitempty"`
+}
+
 // PromptInjection configures the local ONNX prompt-injection detector. There
 // is deliberately no enabled field: inspection is mandatory.
 type PromptInjection struct {
@@ -362,6 +431,9 @@ func Default() *Config {
 		Metrics: Metrics{
 			Enabled: true,
 			Path:    "/metrics",
+		},
+		Authorization: Authorization{
+			Default: AuthorizationDeny,
 		},
 		Security: Security{
 			PromptInjection: PromptInjection{
@@ -510,7 +582,63 @@ func (c *Config) Expanded() *Config {
 	clone.Security.PromptInjection.ModelDir = expandEnv(c.Security.PromptInjection.ModelDir)
 	clone.Security.OCR.Command = expandEnv(c.Security.OCR.Command)
 	clone.Security.OCR.Languages = expandEnv(c.Security.OCR.Languages)
+	clone.Authorization = cloneAuthorization(c.Authorization)
 	return &clone
+}
+
+// cloneAuthorization makes a deep copy of the policy so the runtime view cannot
+// mutate the document retained by the CLI or a caller.
+func cloneAuthorization(a Authorization) Authorization {
+	clone := Authorization{Default: a.Default}
+	if a.Roles != nil {
+		clone.Roles = make(map[string]*AuthorizationRole, len(a.Roles))
+		for name, role := range a.Roles {
+			if role == nil {
+				clone.Roles[name] = nil
+				continue
+			}
+			clone.Roles[name] = &AuthorizationRole{
+				Allow: cloneAuthorizationRules(role.Allow),
+				Deny:  cloneAuthorizationRules(role.Deny),
+			}
+		}
+	}
+	if a.Agents != nil {
+		clone.Agents = make(map[string]*AuthorizationPrincipal, len(a.Agents))
+		for name, principal := range a.Agents {
+			clone.Agents[name] = cloneAuthorizationPrincipal(principal)
+		}
+	}
+	clone.Stdio = cloneAuthorizationPrincipal(a.Stdio)
+	clone.Anonymous = cloneAuthorizationPrincipal(a.Anonymous)
+	return clone
+}
+
+func cloneAuthorizationPrincipal(p *AuthorizationPrincipal) *AuthorizationPrincipal {
+	if p == nil {
+		return nil
+	}
+	return &AuthorizationPrincipal{
+		Default: p.Default,
+		Roles:   append([]string(nil), p.Roles...),
+		Allow:   cloneAuthorizationRules(p.Allow),
+		Deny:    cloneAuthorizationRules(p.Deny),
+	}
+}
+
+func cloneAuthorizationRules(rules []AuthorizationRule) []AuthorizationRule {
+	if rules == nil {
+		return nil
+	}
+	out := make([]AuthorizationRule, len(rules))
+	for i, rule := range rules {
+		out[i] = AuthorizationRule{
+			Server: rule.Server,
+			Kinds:  append([]string(nil), rule.Kinds...),
+			Names:  append([]string(nil), rule.Names...),
+		}
+	}
+	return out
 }
 
 // expandEnv resolves only ${NAME} references. A bare $NAME is left alone, as
@@ -669,6 +797,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Security.CapabilityIntegrity.InitialTrust == "" {
 		c.Security.CapabilityIntegrity.InitialTrust = def.Security.CapabilityIntegrity.InitialTrust
+	}
+	if c.Authorization.Default == "" {
+		c.Authorization.Default = def.Authorization.Default
 	}
 	for _, s := range c.Servers {
 		if s == nil {
@@ -871,6 +1002,9 @@ func (c *Config) Validate() error {
 		if !serverNameRe.MatchString(name) {
 			return fmt.Errorf("server %q: invalid name (allowed: letters, digits, _ and -)", name)
 		}
+		if name == AuthorizationServerOutpost {
+			return fmt.Errorf("server %q: name is reserved for Outpost built-ins", name)
+		}
 		if s == nil {
 			return fmt.Errorf("server %q: empty definition", name)
 		}
@@ -944,7 +1078,144 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
+	if err := c.validateAuthorization(seenAgents); err != nil {
+		return err
+	}
 	return nil
+}
+
+// validateAuthorization validates the per-principal policy against the
+// configured agents and servers. Unknown server or agent names are rejected so
+// a typo cannot silently widen access through the global default.
+func (c *Config) validateAuthorization(agents map[string]bool) error {
+	switch c.Authorization.Default {
+	case AuthorizationAllow, AuthorizationDeny:
+	default:
+		return fmt.Errorf("authorization.default must be %q or %q", AuthorizationAllow, AuthorizationDeny)
+	}
+
+	serverNames := map[string]bool{AuthorizationServerOutpost: true}
+	for name := range c.Servers {
+		serverNames[name] = true
+	}
+	for _, name := range sortedKeys(c.Authorization.Roles) {
+		role := c.Authorization.Roles[name]
+		if !agentNameRe.MatchString(name) {
+			return fmt.Errorf("authorization.roles[%q]: invalid role name", name)
+		}
+		if role == nil {
+			return fmt.Errorf("authorization.roles[%q]: empty definition", name)
+		}
+		if err := validateAuthorizationRules("authorization.roles["+name+"]", role.Allow, role.Deny, serverNames); err != nil {
+			return err
+		}
+	}
+	for _, name := range sortedKeys(c.Authorization.Agents) {
+		if !agents[name] {
+			return fmt.Errorf("authorization.agents[%q]: unknown agent", name)
+		}
+		if err := validateAuthorizationPrincipal("authorization.agents["+name+"]", c.Authorization.Agents[name], c.Authorization.Roles, serverNames); err != nil {
+			return err
+		}
+	}
+	if c.Authorization.Stdio != nil {
+		if err := validateAuthorizationPrincipal("authorization.stdio", c.Authorization.Stdio, c.Authorization.Roles, serverNames); err != nil {
+			return err
+		}
+	}
+	if c.Authorization.Anonymous != nil {
+		if err := validateAuthorizationPrincipal("authorization.anonymous", c.Authorization.Anonymous, c.Authorization.Roles, serverNames); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateAuthorizationPrincipal(field string, p *AuthorizationPrincipal, roles map[string]*AuthorizationRole, servers map[string]bool) error {
+	if p == nil {
+		return fmt.Errorf("%s: empty definition", field)
+	}
+	switch p.Default {
+	case "", AuthorizationAllow, AuthorizationDeny:
+	default:
+		return fmt.Errorf("%s.default must be %q or %q", field, AuthorizationAllow, AuthorizationDeny)
+	}
+	seen := map[string]bool{}
+	for i, role := range p.Roles {
+		if role == "" {
+			return fmt.Errorf("%s.roles[%d]: role name must not be empty", field, i)
+		}
+		if _, ok := roles[role]; !ok {
+			return fmt.Errorf("%s.roles[%d]: unknown role %q", field, i, role)
+		}
+		if seen[role] {
+			return fmt.Errorf("%s.roles[%d]: duplicate role %q", field, i, role)
+		}
+		seen[role] = true
+	}
+	return validateAuthorizationRules(field, p.Allow, p.Deny, servers)
+}
+
+func validateAuthorizationRules(field string, allow, deny []AuthorizationRule, servers map[string]bool) error {
+	for i, rule := range allow {
+		if err := validateAuthorizationRule(fmt.Sprintf("%s.allow[%d]", field, i), rule, servers); err != nil {
+			return err
+		}
+	}
+	for i, rule := range deny {
+		if err := validateAuthorizationRule(fmt.Sprintf("%s.deny[%d]", field, i), rule, servers); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateAuthorizationRule(field string, rule AuthorizationRule, servers map[string]bool) error {
+	if rule.Server == "" {
+		return fmt.Errorf("%s.server is required", field)
+	}
+	if strings.TrimSpace(rule.Server) != rule.Server {
+		return fmt.Errorf("%s.server must not have leading or trailing whitespace", field)
+	}
+	if err := rejectCredentialRef(field+".server", rule.Server); err != nil {
+		return err
+	}
+	if rule.Server != "*" && !servers[rule.Server] {
+		return fmt.Errorf("%s.server: unknown server %q", field, rule.Server)
+	}
+	seenKinds := map[string]bool{}
+	for i, kind := range rule.Kinds {
+		switch kind {
+		case AuthorizationKindTool, AuthorizationKindPrompt, AuthorizationKindResource, AuthorizationKindTemplate, AuthorizationKindServer:
+		default:
+			return fmt.Errorf("%s.kinds[%d]: unknown kind %q", field, i, kind)
+		}
+		if seenKinds[kind] {
+			return fmt.Errorf("%s.kinds[%d]: duplicate kind %q", field, i, kind)
+		}
+		seenKinds[kind] = true
+	}
+	for i, name := range rule.Names {
+		if name == "" {
+			return fmt.Errorf("%s.names[%d] must not be empty", field, i)
+		}
+		if strings.TrimSpace(name) != name || strings.ContainsAny(name, "\x00\r\n\t") {
+			return fmt.Errorf("%s.names[%d] contains invalid whitespace", field, i)
+		}
+		if err := rejectCredentialRef(fmt.Sprintf("%s.names[%d]", field, i), name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // validateAuth validates the structured auth block for one server.

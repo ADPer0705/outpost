@@ -33,7 +33,7 @@ go test -count=1 -race ./...
 go vet ./...
 gofmt -l .            # must print nothing
 make build
-./bin/outpost version # 0.2.0
+./bin/outpost version # 0.3.0
 ```
 
 The e2e tests build real `outpost` and `echo-server` binaries into a temporary
@@ -51,6 +51,8 @@ directory. They cover:
   quarantine, security health, metrics, `/events`, and startup failure without
   model artifacts or a working worker
 - default-enforce capability quarantine, health reporting and CLI approval
+- two agents with disjoint authorization rules, generic denials, filtered
+  discovery, and `outpost_refresh` granted on one agent but not the other
 
 The e2e security tests build `internal/testutil/fakeworker`, a small Go binary
 that speaks the worker's stdio protocol and classifies by the
@@ -104,9 +106,10 @@ string — not model quality.
 | `internal/credential/resolver` | Per-server runtime resolution, preflight and env stripping |
 | `internal/oauth` | Versioned token store, runtime refresh, loopback login |
 | `internal/capability` | Canonical definitions, baselines, pending changes, TOFU/manual trust, enforce/observe decisions |
+| `internal/authorization` | Per-principal policy compilation, deny-overrides decisions and exposed-name matching |
 | `internal/upstream` | Connection supervisors, transports, request forwarding |
 | `internal/router` | Exposed-name/URI routing and template matching |
-| `internal/gateway` | Agent-facing MCP server and registry reconciliation |
+| `internal/gateway` | Per-principal agent-facing MCP server views and policy-filtered registry reconciliation |
 | `internal/interceptor` | Request event model, chain, security enforcement and audit interceptor |
 | `internal/security` | Generic artifacts, detector/OCR interfaces, inspector, cache, status |
 | `internal/security/mcpguard` | MCP request/result extraction, schema/metadata walking, sanitization/quarantine |
@@ -143,6 +146,13 @@ string — not model quality.
   sanitized values as the integrity baseline, and never log or expose pending
   definitions. Capability approval is not authorization or a substitute for
   prompt-injection inspection.
+- Keep authorization fail-closed and deny-by-default. Identity must come only
+  from verified token data or a fixed transport principal, never from
+  `clientInfo`, session IDs or request metadata. Filter each principal's MCP
+  server view rather than filtering a shared registry, so lists, discovery,
+  notifications and caches cannot leak. Denied calls must return the same
+  generic unknown result as names that do not exist. Policy matching uses
+  exposed names and URIs, and `server: "*"` must not grant built-ins.
 - Validate unknown YAML fields and invalid durations at load time.
 - Treat upstream-provided values as untrusted for both shape and content: skip
   nil items, malformed schemas and invalid templates rather than crashing, and
@@ -171,8 +181,8 @@ string — not model quality.
 
 ## Versioning
 
-`internal/version.Version` defaults to `0.2.0`; the `Makefile` also defaults
-`VERSION` to `0.2.0`. Linker flags set the version, commit and build date:
+`internal/version.Version` defaults to `0.3.0`; the `Makefile` also defaults
+`VERSION` to `0.3.0`. Linker flags set the version, commit and build date:
 
 ```sh
 make build

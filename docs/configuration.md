@@ -31,6 +31,15 @@ namespace_separator: "__"
 
 agents: []
 
+authorization:
+  default: deny
+  roles: {}
+  agents: {}
+  stdio:
+    default: deny
+  anonymous:
+    default: deny
+
 credentials: {}
 
 servers: {}
@@ -93,6 +102,172 @@ bytes. `token_hash` is an Argon2id PHC string. Generate both with
 
 If `agents` is empty, the HTTP MCP endpoint has no authentication. This is
 intended only for a loopback/trusted environment.
+
+### `authorization`
+
+Authorization is always active and decides which upstream capabilities each
+principal may discover and use. There is no disabled mode. If the whole
+`authorization` section is omitted, the global default is `deny` and no upstream
+capability is exposed. Outpost's `outpost_list_servers` and
+`outpost_server_info` tools remain available but return only what the principal
+is allowed to see.
+
+```yaml
+authorization:
+  # Global fallback. "deny" is the default and the recommended setting.
+  default: deny
+
+  roles:
+    reader:
+      allow:
+        - server: filesystem
+          kinds: [tool, prompt, resource, template]
+      deny:
+        - server: filesystem
+          kinds: [tool]
+          names: [filesystem__delete_*]
+    operator-assistant:
+      allow:
+        - server: "*"
+          kinds: [tool, prompt, resource, template, server]
+
+  agents:
+    claude:
+      roles: [reader]
+      allow:
+        - server: outpost
+          kinds: [tool]
+          names: [outpost_refresh]
+    reviewer:
+      roles: [reader]
+      deny:
+        - server: filesystem
+          kinds: [resource]
+          names: ["outpost://filesystem/*secret*"]
+
+  # The local stdio transport is a separate principal. It is denied by default.
+  stdio:
+    allow:
+      - server: filesystem
+        kinds: [tool, prompt, resource, template]
+
+  # Unauthenticated HTTP is reachable only when no agents are configured.
+  anonymous:
+    default: deny
+```
+
+#### Principals
+
+A request is evaluated for exactly one principal:
+
+| Principal | Identity source | Notes |
+| --- | --- | --- |
+| agent name | Verified bearer-token data | Key under `authorization.agents` |
+| `stdio` | Fixed local transport | Configured under `authorization.stdio` |
+| `anonymous` | Fixed unauthenticated HTTP | Configured under `authorization.anonymous` |
+
+A verified token that does not map to a configured agent, or any identity that
+cannot be mapped to a view, receives an empty fail-closed view. `clientInfo`,
+session IDs and connection metadata are never used for authorization. The
+operator and CLI are a local privileged identity and are not subject to this
+policy.
+
+Each configured agent, `stdio` and `anonymous` gets a separate MCP server view
+with its own registered tools, prompts, resources, templates, discovery
+results, list-change notifications and caches. A capability denied for one
+principal remains visible to another principal whose policy allows it.
+
+#### Rules
+
+A rule contains:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `server` | yes | Upstream server name, `*` for every upstream, or `outpost` for built-ins |
+| `kinds` | no | Any of `tool`, `prompt`, `resource`, `template`, `server`; empty means all kinds |
+| `names` | no | Exposed names or URIs; empty means all names; entries may contain `*` |
+
+`names` are matched against the names an agent sees, not upstream original
+names:
+
+- tools: `server__tool`
+- prompts: `server__prompt`
+- resources and templates: the exposed URI, for example
+  `outpost://filesystem/file:///srv/data/report.txt`
+- `server`: server-level metadata such as instructions, protocol details,
+  error fields and capability integrity state. A rule with `names` does not
+  grant this kind; use an unnamed rule (optionally with `kinds: [server]`).
+
+A concrete resource read that matches a registered resource template is
+authorized with the `template` kind and the requested concrete URI. To
+authorize every URI matched by a template, use a rule without `names`; a named
+rule is matched against the concrete requested URI. A named tool grant therefore
+does not reveal the server's instructions or integrity state; add an unnamed
+`server` rule when that is intended.
+
+`server: "*"` matches upstream servers but deliberately does **not** match the
+built-in `outpost` server. Grant built-in tools explicitly:
+
+```yaml
+allow:
+  - server: outpost
+    kinds: [tool]
+    names: [outpost_refresh]
+```
+
+The `outpost` name is reserved for built-ins and cannot be used for an upstream
+server.
+
+#### Precedence
+
+Rules and roles are compiled per principal:
+
+1. If any matching `deny` rule exists, the capability is denied.
+2. Otherwise, if any matching `allow` rule exists, it is allowed.
+3. Otherwise, the principal's `default` applies, when set.
+4. Otherwise, the global `authorization.default` applies.
+
+Roles and direct rules are merged; a deny from a role cannot be overridden by a
+direct allow. A principal-level `default` can override the global default but
+cannot override a matching allow or deny rule.
+
+#### Visibility and denials
+
+Denied capabilities are absent from `tools/list`, `prompts/list`,
+`resources/list`, `resources/templates/list`, `server/discover` and list-change
+notifications. A call or completion request that names a denied capability
+returns the same generic unknown result as one that names something that does
+not exist:
+
+- `outpost: unknown tool`
+- `unknown prompt`
+- `unknown resource`
+- `outpost: unknown completion reference`
+
+`outpost_list_servers` and `outpost_server_info` show a server only when its
+`server` metadata is allowed or at least one of its capabilities is visible.
+Feature counts are the caller's registered view, not the upstream's raw
+inventory. Upstream instructions, error metadata and capability-integrity state
+require a `server` grant. `outpost_refresh` is registered only when a matching
+grant permits it. With no argument it refreshes ready servers visible to the
+caller; a named refresh can target a visible server that is not ready.
+
+#### Migration and compatibility
+
+- **Upgrading with an omitted section denies every upstream capability.**
+  Add explicit rules after upgrading, or set `authorization.default: allow`
+  temporarily. `allow` is an explicit compatibility escape hatch; Outpost logs
+  a warning at startup.
+- New agents created with `outpost agent add` have no upstream capabilities until a
+  matching entry is added. `outpost agent remove` deletes the agent's
+  authorization entry. `outpost server remove` deletes rules that reference the
+  removed server; `server: "*"` and built-in rules are kept.
+- Policy is strict: unknown top-level fields, roles, agents, servers and kinds
+  are rejected. Server names must exist in `servers`; role names referenced by
+  a principal must exist in `roles`.
+- Policy does not inspect tool arguments or results, does not set time, IP or
+  rate limits, and does not provide per-agent upstream credentials or a
+  sandbox. See [security.md](security.md).
 
 ### `credentials`
 
@@ -553,6 +728,14 @@ agents:
   - name: desktop
     token_hash: "$argon2id$v=19$m=65536,t=3,p=2$..."
 
+authorization:
+  default: deny
+  agents:
+    desktop:
+      allow:
+        - server: echo
+          kinds: [tool, prompt, resource, template]
+
 servers:
   echo:
     enabled: true
@@ -575,6 +758,13 @@ security:
 listen:
   stdio: true
 
+authorization:
+  default: deny
+  stdio:
+    allow:
+      - server: filesystem
+        kinds: [tool, prompt, resource, template]
+
 servers:
   filesystem:
     enabled: true
@@ -591,7 +781,10 @@ security:
 ```
 
 No agent token is needed in stdio mode. The client that launches Outpost is
-trusted by the operating system, not authenticated by Outpost.
+trusted by the operating system, not authenticated by Outpost. Authorization is
+still active: `stdio` is a separate principal and defaults to deny, so the
+example above grants the filesystem capabilities it needs. Final stdio
+sandboxing semantics are deferred.
 
 ### Multiple upstreams
 
@@ -625,7 +818,9 @@ servers:
 ```
 
 Tools become `github__<tool>` and `filesystem__<tool>`. Resource URIs become
-`outpost://github/...` and `outpost://filesystem/...`.
+`outpost://github/...` and `outpost://filesystem/...`. Add authorization rules
+for each agent; upstream capability names in `names` are the exposed
+`server__name` and `outpost://...` forms.
 
 ### OAuth-protected remote server
 

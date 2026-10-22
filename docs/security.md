@@ -1,9 +1,11 @@
 # Security
 
-Outpost `0.2.0` is a bridge with a mandatory, local prompt-injection security
-layer and a capability-integrity baseline. It is not a general authorization or
-sandboxing boundary. This document describes what is inspected, how findings
-are enforced, how upstream capability changes are pinned, how upstream
+Outpost `0.3.0` is a bridge with a mandatory, local prompt-injection security
+layer, a capability-integrity baseline and fail-closed per-agent capability
+authorization. It is not a general sandbox, an argument-level policy engine or
+a boundary between mutually distrusting agents that share one upstream identity.
+This document describes what is inspected, how findings are enforced, how
+upstream capability changes are pinned, how agents are authorized, how upstream
 credentials and OAuth tokens are handled, what the detector requires, and where
 the remaining risk lies.
 
@@ -31,7 +33,10 @@ untrusted network
 ```
 
 - The **agent** is authenticated only when at least one agent is configured and
-  it connects over HTTP with a valid bearer token.
+  it connects over HTTP with a valid bearer token. Its verified agent name
+  selects an authorization principal and an isolated capability view.
+- **Stdio** and **anonymous HTTP** are fixed transport principals. They are
+  denied by default and are configured separately from named agents.
 - The **operator** controls the config file and therefore every upstream
   command, URL, environment variable and header, as well as credential sources,
   OAuth token files, the installed model artifacts and OCR command.
@@ -44,6 +49,9 @@ untrusted network
 - **Capability baselines** are trust inputs owned by the operator. They contain
   raw upstream definitions, not credentials. A local process that can rewrite a
   baseline or the config is already inside the operator boundary.
+- The **authorization policy** is an operator-controlled trust input. The
+  operator and local CLI remain privileged; the policy constrains agents, not
+  the person running Outpost.
 - The **upstream** is not trusted to return safe content or to keep its
   advertised capabilities stable. Its definitions are compared with the
   baseline, and its text, metadata, schemas, images and error strings pass
@@ -301,6 +309,132 @@ Use sandboxing, network egress controls, independent server integrity monitoring
 and least privilege for those risks. Capability integrity is an integrity check,
 not an authorization system, a sandbox or a runtime behavior monitor.
 
+## Per-agent authorization
+
+Authorization answers a different question from prompt-injection inspection and
+capability integrity: **may this principal discover and use this capability at
+all?** It is always active. There is no disabled mode, and omitting the
+`authorization` section denies every upstream capability.
+
+### Principals and views
+
+Outpost builds one isolated MCP server view for:
+
+- every configured agent, keyed by its verified bearer-token agent name;
+- the fixed local `stdio` principal;
+- the fixed `anonymous` principal, reachable only when no agents are configured.
+
+A verified token that does not map to a configured agent, or any other identity
+that cannot be mapped, gets an empty fail-closed view. Authorization identity
+comes only from verified token data or the fixed transport principal. It never
+comes from `clientInfo`, session IDs, HTTP headers supplied by the agent, or
+connection metadata.
+
+Each view owns its registered tools, prompts, resources, templates, discovery
+results, list-change notifications and list caches. A capability denied to one
+agent remains available to another agent whose policy allows it.
+
+### Matching and precedence
+
+A rule has a `server`, optional `kinds` and optional `names`:
+
+```yaml
+authorization:
+  default: deny
+  roles:
+    reader:
+      allow:
+        - server: filesystem
+          kinds: [tool, prompt, resource, template]
+      deny:
+        - server: filesystem
+          kinds: [tool]
+          names: [filesystem__delete_*]
+  agents:
+    claude:
+      roles: [reader]
+      allow:
+        - server: outpost
+          kinds: [tool]
+          names: [outpost_refresh]
+  stdio:
+    allow:
+      - server: filesystem
+        kinds: [tool]
+  anonymous:
+    default: deny
+```
+
+Kinds are `tool`, `prompt`, `resource`, `template` and `server`. The `server`
+kind controls server-level metadata such as instructions, protocol details and
+error fields. `names` match the **exposed** names or URIs an agent sees, not
+upstream original names:
+
+- `server__tool` and `server__prompt`;
+- the exposed resource URI, for example
+  `outpost://filesystem/file:///srv/data/report.txt`.
+
+For the `server` kind, use an unnamed rule (optionally with
+`kinds: [server]`). A rule that lists names grants only those capabilities, not
+server-level metadata such as instructions or capability-integrity state.
+
+`*` is a wildcard within a name. `server: "*"` matches upstream servers but not
+the built-in `outpost` server; grant built-ins explicitly. The name `outpost`
+is reserved and cannot be an upstream server name.
+
+Evaluation is deny-overrides:
+
+1. any matching deny rule denies;
+2. otherwise any matching allow rule allows;
+3. otherwise the principal's `default` applies, when set;
+4. otherwise the global `authorization.default` applies.
+
+Roles and direct rules are merged. A deny from a role cannot be overridden by a
+direct allow. A global `default: allow` is an explicit compatibility escape
+hatch and logs a warning; it is not recommended.
+
+### What a denial looks like
+
+Denied capabilities are removed from list, discovery and list-change surfaces.
+A call or completion request that references a denied capability returns the
+same generic result as an unknown name:
+
+- `outpost: unknown tool`
+- `unknown prompt`
+- `unknown resource`
+- `outpost: unknown completion reference`
+
+`outpost_list_servers` and `outpost_server_info` remain available with an empty
+policy, but they report only servers with a visible capability or an explicit
+`server` grant. Feature counts reflect the caller's registered view. Upstream
+instructions, error metadata and capability-integrity state require a `server`
+grant. `outpost_refresh` is not implicitly available; it requires a matching
+grant and refreshes only visible servers (a no-argument call limits itself to
+ready ones). The global `default: allow` compatibility escape hatch makes the
+matching grant implicit for every principal.
+
+### Ordering with other controls
+
+At registration, capability integrity runs first, then metadata
+prompt-injection sanitization, then per-principal authorization. Authorization
+can never make a quarantined, pending, scanner-blocked or otherwise failed
+capability available. At call time, authorization gates the handler before the
+mandatory prompt-injection interceptor, so an allowed call is still fully
+inspected. An approval under capability integrity means the item may be
+exposed, not that every agent is authorized to use it.
+
+### Limitations
+
+- Authorization controls capability exposure and invocation, not tool
+  arguments, result content, time, source IP or request rate.
+- It does not provide a sandbox or OS-level isolation.
+- Upstream credentials and OAuth identity are shared. Authorization does not
+  create per-agent upstream identities or token passthrough.
+- Final stdio sandboxing and authorization semantics are deferred. `stdio` is
+  still a separate principal and defaults to deny.
+- The policy is not a defense against a compromised Outpost process or a local
+  process that can edit the config, audit trail or capability files.
+
 ## Upstream credentials and OAuth
 
 ### Static credentials
@@ -475,22 +609,30 @@ trail. Flagged content is never copied into those records.
   label, score and content hash.
 - **Capability logs:** warnings with server, kind, an escaped item identifier,
   change, mode and old/new hashes. Definitions are not logged.
+- **Authorization logs:** warnings with agent, agent kind, method, server,
+  capability kind, escaped item and policy source. Allowed decisions are
+  represented by normal request telemetry.
 - **`/events`:** `security.finding` events with phase `request`, `result` or
   `metadata`; metadata identifiers are hashed when the item is blocked.
   `capability.change` events carry server, kind, item hash, change, old/new
-  hashes, mode and status, never definitions.
+  hashes, mode and status, never definitions. `authorization.decision` events
+  carry agent, agent kind, method, capability kind, server, escaped item,
+  decision and policy source.
 - **Metrics:** `outpost_security_detector_up`,
   `outpost_security_scans_total`, `outpost_security_blocks_total`,
   `outpost_security_findings_total`,
   `outpost_security_metadata_scans_total`,
   `outpost_security_scan_duration_seconds`, `outpost_capability_pending`,
-  `outpost_capability_removed`, `outpost_capability_error` and
-  `outpost_capability_changes_total`.
+  `outpost_capability_removed`, `outpost_capability_error`,
+  `outpost_capability_changes_total` and
+  `outpost_authorization_decisions_total`.
 - **Audit:** request/result records may contain a `security` object with the
   decision/action, policy, category, detector, label, score, path, finding
   count, duration, safe diagnostic and `content_sha256` of the flagged chunk.
   The raw flagged text is not stored. Capability audit records contain kind,
-  change, mode, status and hashes, not definitions.
+  change, mode, status and hashes, not definitions. Denied capability calls add
+  an `authorization` object with decision, source, capability kind, server and
+  escaped item; allowed calls are covered by the normal request record.
 
 `/health` includes:
 
@@ -537,8 +679,9 @@ Operational properties:
 - Removing or rotating an agent requires updating the config and restarting
   Outpost.
 - A malformed or unrecognized token receives the same generic rejection.
-- When `agents` is empty, `/mcp` is deliberately unauthenticated. Do not expose
-  that configuration beyond a trusted local interface.
+- When `agents` is empty, `/mcp` is deliberately unauthenticated and uses the
+  `anonymous` authorization principal, which is denied by default. Do not
+  expose that configuration beyond a trusted local interface.
 
 ## Secret storage
 
@@ -579,8 +722,8 @@ a token file.
 | --- | --- | --- |
 | `/mcp` | Bearer token if agents are configured | Agent tool/prompt/resource traffic |
 | `/health` | None | Status, server names, feature counts, capability state, errors, restarts, security health |
-| `/metrics` | None | Request, upstream, security and capability counters/gauges |
-| `/events` | None | Live tool-call, registry, security and capability events |
+| `/metrics` | None | Request, upstream, security, capability and authorization counters/gauges |
+| `/events` | None | Live tool-call, registry, security, capability and authorization events |
 
 The unauthenticated endpoints can disclose server names, tool names, error
 strings and activity timing. If Outpost is reachable from an untrusted network,
@@ -641,10 +784,16 @@ externally.
 - **First-contact trust.** With the default `initial_trust: tofu`, the first
   successful discovery is trusted automatically. A malicious server present at
   first contact is not detected. Use `manual` trust when this matters.
-- **No authorization policy.** Every authenticated agent can use every exposed
-  upstream tool, prompt and resource. There is no per-agent capability policy,
-  rate limit, request-size limit or sandbox. Approval of a capability means
-  Outpost may expose it, not that every agent is authorized to invoke it.
+- **Capability authorization is not argument policy.** Per-agent rules decide
+  which tools, prompts, resources, templates and server metadata are visible and
+  callable. They do not inspect arguments, results, timing, source IP or rates,
+  and they do not provide a sandbox. Approval of a capability means Outpost may
+  expose it; each agent still needs a matching allow rule.
+- **Shared upstream identity.** Authorization does not create per-agent
+  upstream credentials or upstream-side authorization. All agents still act as
+  the same upstream identity.
+- **Stdio authorization semantics are deferred.** `stdio` is a distinct
+  principal and defaults to deny, but no OS sandbox is applied in this release.
 - **Stdio upstreams** run as ordinary child processes of Outpost with Outpost's
   user privileges, working directory and environment.
 - **HTTP upstreams** use Outpost's configured client and headers; there is no
@@ -690,12 +839,16 @@ distrusting agents in this version.
     update, and use `initial_trust: manual` if first-contact trust is not
     acceptable.
 12. Keep the audit trail on a protected filesystem and rotate it externally.
-13. Review upstream instructions, tool descriptions and resource content before
+13. Define an explicit `authorization` policy for every agent. Keep the default
+    `deny`; grant only the servers, kinds and names each agent needs. Review
+    denials in the audit trail and `authorization.decision` events.
+14. Review upstream instructions, tool descriptions and resource content before
     granting an agent access. Detection supplements, but does not replace,
     upstream selection and OS containment.
-14. Rotate or remove agent tokens through the CLI and restart Outpost after a
-    suspected leak. Use `outpost auth logout` to remove a compromised upstream
-    token, then reauthorize.
-15. Update the Go MCP SDK, the ONNX Runtime dependency, the worker and the
+15. Rotate or remove agent tokens through the CLI and restart Outpost after a
+    suspected leak. Removing an agent also removes its authorization entry. Use
+    `outpost auth logout` to remove a compromised upstream token, then
+    reauthorize.
+16. Update the Go MCP SDK, the ONNX Runtime dependency, the worker and the
     model revision deliberately; behavior and detection quality change with
     them.

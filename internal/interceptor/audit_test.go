@@ -103,3 +103,47 @@ func TestAuditRecordsSecurityDecisionWithoutContent(t *testing.T) {
 		t.Fatalf("audit contains raw content:\n%s", got)
 	}
 }
+
+func TestAuditRecordsAuthorizationDenial(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	audit, err := telemetry.OpenAudit(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewAudit(audit, nil, nil)
+	a.After(context.Background(), &Event{
+		Phase:     PhaseBlocked,
+		Time:      time.Now().UTC(),
+		Agent:     "agent-a",
+		AgentKind: "agent",
+		Server:    "echo",
+		Method:    "tools/call",
+		Tool:      "echo__secret",
+		OK:        false,
+		Err:       errors.New("authorization denied"),
+		Authorization: &AuthorizationDecision{
+			Decision: "deny",
+			Source:   "deny",
+			Kind:     "tool",
+			Server:   "echo",
+			Item:     "echo__secret",
+		},
+	})
+	if err := audit.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	for _, want := range []string{
+		`"agent":"agent-a"`,
+		`"agent_kind":"agent"`,
+		`"authorization":{"decision":"deny","source":"deny","kind":"tool","server":"echo","item":"echo__secret"}`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("audit missing %q:\n%s", want, got)
+		}
+	}
+}

@@ -39,6 +39,7 @@ func (a *AuditInterceptor) Before(ctx context.Context, ev *Event) error {
 	a.write(telemetry.AuditEvent{
 		Time:            ev.Time,
 		Agent:           ev.Agent,
+		AgentKind:       ev.AgentKind,
 		Client:          ev.Client,
 		Server:          ev.Server,
 		Method:          ev.Method,
@@ -64,6 +65,7 @@ func (a *AuditInterceptor) After(ctx context.Context, ev *Event) {
 	rec := telemetry.AuditEvent{
 		Time:            ev.Time,
 		Agent:           ev.Agent,
+		AgentKind:       ev.AgentKind,
 		Client:          ev.Client,
 		Server:          ev.Server,
 		Method:          ev.Method,
@@ -95,6 +97,15 @@ func (a *AuditInterceptor) After(ctx context.Context, ev *Event) {
 			securityEvent.ContentSHA256 = finding.Hash
 		}
 		rec.Security = securityEvent
+	}
+	if ev.Authorization != nil {
+		rec.Authorization = &telemetry.AuthorizationEvent{
+			Decision: ev.Authorization.Decision,
+			Source:   ev.Authorization.Source,
+			Kind:     ev.Authorization.Kind,
+			Server:   ev.Authorization.Server,
+			Item:     ev.Authorization.Item,
+		}
 	}
 	a.write(rec)
 	if a.metrics != nil {

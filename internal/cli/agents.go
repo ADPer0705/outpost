@@ -76,6 +76,9 @@ func (a *App) agentAdd(args []string) error {
 	if _, err := fmt.Fprintln(a.out, "store this token securely; it cannot be recovered."); err != nil {
 		return err
 	}
+	if _, err := fmt.Fprintf(a.out, "agent %q has no upstream capabilities until authorization grants them\n", name); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -170,6 +173,12 @@ func (a *App) agentRemove(args []string) error {
 	cfg.Agents = slices.DeleteFunc(cfg.Agents, func(agent config.Agent) bool {
 		return agent.Name == name
 	})
+	if cfg.Authorization.Agents != nil {
+		delete(cfg.Authorization.Agents, name)
+	}
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
 	if err := cfg.Save(resolved); err != nil {
 		return err
 	}

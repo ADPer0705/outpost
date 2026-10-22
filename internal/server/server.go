@@ -31,6 +31,7 @@ import (
 	"github.com/ADPer0705/outpost/internal/telemetry"
 	"github.com/ADPer0705/outpost/internal/upstream"
 	"github.com/ADPer0705/outpost/internal/version"
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -213,6 +214,9 @@ func New(cfg *config.Config, cfgPath string) (*Server, error) {
 	s.manager = upstream.NewManager(cfg, log, s.metrics, s.bus)
 	s.manager.SetCredentials(creds, cfgPath)
 	s.gateway = gateway.New(cfg, s.manager, log, s.metrics, s.bus, chain, scanner, integrity, audit)
+	if cfg.Authorization.Default == config.AuthorizationAllow {
+		log.Warn("authorization default is allow; principals can use upstream capabilities without an explicit rule")
+	}
 	s.manager.SetOnChange(s.gateway.Refresh)
 	s.updateSecurityGauge()
 
@@ -292,7 +296,22 @@ func (s *Server) Run(ctx context.Context) error {
 
 func (s *Server) serveHTTP(ctx context.Context) error {
 	handler := mcp.NewStreamableHTTPHandler(
-		func(*http.Request) *mcp.Server { return s.gateway.Server() },
+		func(r *http.Request) *mcp.Server {
+			if info := auth.TokenInfoFromContext(r.Context()); info != nil {
+				name, _ := info.Extra["agent"].(string)
+				if name == "" {
+					name = info.UserID
+				}
+				if server := s.gateway.AgentServer(name); server != nil {
+					return server
+				}
+				// A verified token that does not map to a configured agent must
+				// not fall through to the anonymous view.
+				s.log.Warn("verified token has no configured agent view", "agent", name)
+				return s.gateway.DeniedServer()
+			}
+			return s.gateway.AnonymousServer()
+		},
 		&mcp.StreamableHTTPOptions{
 			Stateless:                    true,
 			PropagateRequestCancellation: true,

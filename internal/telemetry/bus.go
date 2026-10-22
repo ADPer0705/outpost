@@ -21,6 +21,7 @@ const (
 	EventRefresh          = "registry.refresh"
 	EventSecurityFinding  = "security.finding"
 	EventCapabilityChange = "capability.change"
+	EventAuthorization    = "authorization.decision"
 )
 
 // Bus is a minimal fan-out pub/sub hub.

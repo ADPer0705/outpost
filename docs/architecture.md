@@ -2,20 +2,23 @@
 
 Outpost is a process that owns two kinds of MCP connections at once:
 
-- **Agent-facing:** one MCP server implemented with the Go SDK. It exposes
-  Outpost's built-in tools plus the aggregated upstream features.
+- **Agent-facing:** one isolated MCP server view per principal, implemented
+  with the Go SDK. Each view exposes Outpost's built-in discovery tools plus
+  the upstream features its authorization policy allows.
 - **Upstream-facing:** one MCP client per configured server, over stdio or
   Streamable HTTP.
 
-The design goal in `0.2.0` is transparent forwarding with mandatory security
-inspection, explicit ownership of upstream credentials and an operator-approved
-capability baseline. Names, arguments, metadata, input-required state and result
-content are preserved as far as the MCP wire types allow; only names and
-resource URIs are deliberately rewritten to avoid collisions, and content that
-the security layer refuses is not forwarded. The security design is layered:
+The design goal in `0.3.0` is transparent forwarding with mandatory security
+inspection, explicit ownership of upstream credentials, an operator-approved
+capability baseline and fail-closed per-agent capability authorization. Names,
+arguments, metadata, input-required state and result content are preserved as
+far as the MCP wire types allow; only names and resource URIs are deliberately
+rewritten to avoid collisions, and content that the security layer refuses is
+not forwarded. The security design is layered:
 generic artifact/detector/OCR primitives live in `internal/security`, MCP-specific
 extraction and policy live in `internal/security/mcpguard`, capability
-fingerprinting and trust decisions live in `internal/capability`, and
+fingerprinting and trust decisions live in `internal/capability`, per-principal
+policy compilation and decisions live in `internal/authorization`, and
 enforcement is an interceptor that runs before audit. Upstream credentials are
 resolved at connection time; OAuth tokens are owned by Outpost and never passed
 through to agents.
@@ -30,10 +33,11 @@ through to agents.
 | Credential resolver | `internal/credential/resolver` | Resolve values for one server at connection time; startup preflight; env stripping |
 | OAuth | `internal/oauth` | Per-server token store, non-interactive runtime handler, interactive login |
 | Capability integrity | `internal/capability` | Canonical definitions, SHA-256 baselines, pending changes, TOFU/manual trust, enforce/observe decisions |
+| Authorization | `internal/authorization` | Compile per-principal roles/rules, deny-overrides evaluation, exposed-name glob matching |
 | Upstream manager | `internal/upstream` | Supervise connections, discover and cache feature lists, forward requests |
 | Transports | `internal/upstream/transport.go` | Build stdio and Streamable HTTP clients; inject credentials/headers; manage child process groups |
 | Router | `internal/router` | Map exposed tool/prompt names and resource URIs back to upstream items |
-| Gateway | `internal/gateway` | Agent-facing MCP server, registry reconciliation, forwarding and URI rewriting |
+| Gateway | `internal/gateway` | Per-principal agent-facing MCP server views, policy-filtered reconciliation, forwarding and URI rewriting |
 | Interceptors | `internal/interceptor` | Request lifecycle seam; mandatory security enforcement, audit and metrics |
 | Security core | `internal/security` | Artifacts, detector/OCR interfaces, fail-closed inspector, cache, health |
 | MCP security adapter | `internal/security/mcpguard` | Request/result extraction, schema/metadata walking, sanitization and quarantine |
@@ -83,10 +87,11 @@ startup and never downloads anything itself.
    ready. This makes the first agent `tools/list` include upstream features
    instead of only Outpost's built-ins. If the deadline expires, Outpost logs a
    warning and starts anyway.
-6. The gateway evaluates the raw capability inventory against each per-server
-   baseline, quarantines untrusted items, then scans the remaining server and
-   feature metadata and reconciles the registry once more. Outpost starts
-   either the stdio server or the HTTP listener.
+6. The gateway compiles the authorization policy, evaluates the raw capability
+   inventory against each per-server baseline, quarantines untrusted items,
+   scans the remaining server and feature metadata, and reconciles one filtered
+   view per principal. Outpost starts either the stdio server or the HTTP
+   listener.
 7. On cancellation (SIGINT/SIGTERM or EOF on stdio), Outpost shuts down the HTTP
    server, stops upstream supervisors, closes child connections and closes the
    audit/log files.
@@ -253,9 +258,10 @@ MCP content objects, not to arbitrary JSON inside `structuredContent`.
 
 ### Built-in names
 
-The three built-in tools use fixed names and are registered before upstream
-features. Upstream items whose exposed name would collide with a built-in or
-another upstream item are skipped and logged. Nil items, invalid tool schemas
+The two discovery tools use fixed names and are registered on every view before
+upstream features. `outpost_refresh` is registered only when a matching policy
+grant permits it. Upstream items whose exposed name would collide with a built-in
+or another upstream item are skipped and logged. Nil items, invalid tool schemas
 and invalid resource templates are also skipped rather than taking down the
 gateway.
 
@@ -273,20 +279,22 @@ On every change, the gateway:
 5. Drops quarantined items and builds desired maps of names/URIs and their
    fingerprints.
 6. Rebuilds the router atomically.
-7. Removes items that disappeared, adds new items, and replaces definitions
-   whose JSON fingerprint changed.
+7. For every principal view, filters the desired maps through the compiled
+   authorization policy, then removes, adds or replaces its registered items.
 8. Publishes a `registry.refresh` event for the operator SSE stream.
 
-The SDK's list-change notifications are emitted by the underlying MCP server as
-items are added or removed. Agents that subscribe receive them; older protocol
-revisions may observe changes only on their next list request.
+Each view is its own `mcp.Server`, so the SDK's list-change notifications and
+list caches are scoped to the view. Agents that subscribe receive changes only
+for items in their view; older protocol revisions may observe changes only on
+their next list request.
 
 ## Request paths
 
 ### Tool call
 
 ```
-agent -> gateway.rejectUnknown (SDK-level unknown identifiers get a generic error)
+agent -> gateway.authorizeRequest (per-principal policy; deny is generic and audited)
+      -> gateway.rejectUnknown (SDK-level unknown identifiers get a generic error)
       -> gateway.handleTool
       -> router.ResolveTool (unknown identifiers are not echoed)
       -> interceptor.Before (security, then audit)
@@ -296,7 +304,10 @@ agent -> gateway.rejectUnknown (SDK-level unknown identifiers get a generic erro
       -> agent
 ```
 
-The security interceptor is first in the chain. Its request decision is in the
+Authorization runs before the SDK dispatches a known capability; a denied call
+never reaches the interceptor or upstream. Allowed calls then pass through the
+mandatory security interceptor. The security interceptor is first in the
+interceptor chain. Its request decision is in the
 event before the audit interceptor writes the request record; its result/error
 decision is final before the audit record is written. A finding replaces the
 agent-visible error with a generic policy error.
@@ -330,8 +341,9 @@ copy, never the raw upstream snapshot.
   closes the current session.
 - A buffered refresh request channel coalesces bursts of list-change
   notifications for one upstream.
-- Gateway reconciliation holds a single lock while mutating the SDK registry,
-  so add/remove operations cannot interleave.
+- Each principal view has its own lock while mutating its SDK registry, so
+  add/remove operations cannot interleave and denied items never enter another
+  view. The policy and upstream route table are immutable between refreshes.
 - HTTP handlers use the incoming request context; the server enables SDK
   request-cancellation propagation, so a disconnected agent can cancel an
   in-flight upstream request.
@@ -350,7 +362,8 @@ copy, never the raw upstream snapshot.
 - No legacy HTTP+SSE, WebSocket or multi-version compatibility shim beyond what
   the Go SDK provides.
 - No multi-turn semantic attack detection, taint tracking, sandboxing,
-  per-agent capability authorization or rate limiting.
+  argument-level authorization or rate limiting. Capability authorization is
+  per-agent and fail-closed, but it does not inspect arguments or results.
 - No runtime behavior monitoring or attestation behind an approved capability
   definition. Capability integrity compares advertised definitions, not what a
   server does when invoked.

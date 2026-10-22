@@ -23,10 +23,19 @@ import (
 // ResourceScheme is the URI scheme used for exposed resources.
 const ResourceScheme = "outpost"
 
+// Route kinds. They mirror the authorization policy kinds.
+const (
+	KindTool     = "tool"
+	KindPrompt   = "prompt"
+	KindResource = "resource"
+	KindTemplate = "template"
+)
+
 // Route identifies an upstream item.
 type Route struct {
 	Server   string
 	Original string
+	Kind     string
 }
 
 type templateRoute struct {
@@ -88,19 +97,23 @@ func ValidResourceTemplate(template string) bool {
 func (r *Router) Rebuild(tools, prompts, resources, templates []Route) {
 	tm := make(map[string]Route, len(tools))
 	for _, rt := range tools {
+		rt.Kind = KindTool
 		tm[r.ExposeTool(rt.Server, rt.Original)] = rt
 	}
 	pm := make(map[string]Route, len(prompts))
 	for _, rt := range prompts {
+		rt.Kind = KindPrompt
 		pm[r.ExposePrompt(rt.Server, rt.Original)] = rt
 	}
 	rm := make(map[string]Route, len(resources))
 	for _, rt := range resources {
+		rt.Kind = KindResource
 		rm[r.ExposeResource(rt.Server, rt.Original)] = rt
 	}
 	trm := make(map[string]Route, len(templates))
 	tr := make([]templateRoute, 0, len(templates))
 	for _, rt := range templates {
+		rt.Kind = KindTemplate
 		exposed := r.ExposeResource(rt.Server, rt.Original)
 		tmpl, err := uritemplate.New(exposed)
 		if err != nil {
@@ -151,7 +164,7 @@ func (r *Router) ResolveResource(uri string) (Route, bool) {
 		if !ok || server != template.server {
 			continue
 		}
-		return Route{Server: server, Original: original}, true
+		return Route{Server: server, Original: original, Kind: KindTemplate}, true
 	}
 	return Route{}, false
 }

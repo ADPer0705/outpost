@@ -14,12 +14,12 @@ import (
 )
 
 // AuditEvent is one record in the append-only JSONL audit trail. The schema is
-// intentionally flat and stable: later security work (taint tracking,
-// authorization decisions, additional policy verdicts) extends it with
-// optional fields rather than reshaping it.
+// intentionally flat and stable: later security work extends it with optional
+// fields rather than reshaping it.
 type AuditEvent struct {
 	Time            time.Time `json:"ts"`
 	Agent           string    `json:"agent,omitempty"`
+	AgentKind       string    `json:"agent_kind,omitempty"`
 	Client          string    `json:"client,omitempty"`
 	Server          string    `json:"server,omitempty"`
 	Method          string    `json:"method"`
@@ -36,6 +36,20 @@ type AuditEvent struct {
 	// Capability records a capability-integrity change. Definitions are never
 	// copied into the audit trail; only kind, change and hashes are recorded.
 	Capability *CapabilityEvent `json:"capability,omitempty"`
+	// Authorization records an authorization denial. Allowed requests are
+	// covered by the normal request audit record.
+	Authorization *AuthorizationEvent `json:"authorization,omitempty"`
+}
+
+// AuthorizationEvent is the audit-safe portion of an authorization decision.
+// The principal is on the enclosing record; this object records the decision,
+// capability kind, server, item and policy source, never content.
+type AuthorizationEvent struct {
+	Decision string `json:"decision"`
+	Source   string `json:"source,omitempty"`
+	Kind     string `json:"kind"`
+	Server   string `json:"server"`
+	Item     string `json:"item,omitempty"`
 }
 
 // CapabilityEvent is the audit-safe portion of a capability-integrity decision.

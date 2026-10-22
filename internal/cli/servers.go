@@ -261,11 +261,52 @@ func (a *App) serverRemove(args []string) error {
 		return fmt.Errorf("unknown server %q", name)
 	}
 	delete(cfg.Servers, name)
+	removeServerFromAuthorization(cfg, name)
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
 	if err := cfg.Save(resolved); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.out, "removed server %q\n", name)
 	return nil
+}
+
+// removeServerFromAuthorization drops rules that reference a removed upstream,
+// so the saved document remains valid under strict authorization validation.
+// Wildcards and built-in rules are preserved.
+func removeServerFromAuthorization(cfg *config.Config, name string) {
+	filter := func(rules []config.AuthorizationRule) []config.AuthorizationRule {
+		kept := make([]config.AuthorizationRule, 0, len(rules))
+		for _, rule := range rules {
+			if rule.Server != name {
+				kept = append(kept, rule)
+			}
+		}
+		if len(kept) == 0 {
+			return nil
+		}
+		return kept
+	}
+	for _, role := range cfg.Authorization.Roles {
+		if role == nil {
+			continue
+		}
+		role.Allow = filter(role.Allow)
+		role.Deny = filter(role.Deny)
+	}
+	filterPrincipal := func(p *config.AuthorizationPrincipal) {
+		if p == nil {
+			return
+		}
+		p.Allow = filter(p.Allow)
+		p.Deny = filter(p.Deny)
+	}
+	for _, principal := range cfg.Authorization.Agents {
+		filterPrincipal(principal)
+	}
+	filterPrincipal(cfg.Authorization.Stdio)
+	filterPrincipal(cfg.Authorization.Anonymous)
 }
 
 // serverEnable enables the named upstream server.

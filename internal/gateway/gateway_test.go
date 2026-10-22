@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ADPer0705/outpost/internal/authorization"
+	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/router"
 	"github.com/ADPer0705/outpost/internal/security"
 	"github.com/ADPer0705/outpost/internal/security/mcpguard"
@@ -176,8 +178,8 @@ func TestRecordMetadataDecisionCountsAllowedItems(t *testing.T) {
 }
 
 func TestExposedFeaturesOnlyReportsRegistered(t *testing.T) {
-	g := &Gateway{
-		router:              router.New("__"),
+	g := &Gateway{router: router.New("__")}
+	v := &principalView{
 		registeredTools:     map[string]string{"s__ok": "x"},
 		registeredPrompts:   map[string]string{},
 		registeredResources: map[string]string{},
@@ -188,12 +190,65 @@ func TestExposedFeaturesOnlyReportsRegistered(t *testing.T) {
 		Status: upstream.StatusReady,
 		Tools:  []*mcp.Tool{{Name: "ok"}, nil, {Name: "skipped"}},
 	}
-	tools, _, _, _ := g.exposedFeatures(snap)
+	tools, _, _, _ := g.exposedFeatures(v, snap)
 	if len(tools) != 1 || tools[0] != "s__ok" {
 		t.Fatalf("tools = %v", tools)
 	}
 	snap.Status = upstream.StatusDegraded
-	if tools, _, _, _ := g.exposedFeatures(snap); len(tools) != 0 {
+	if tools, _, _, _ := g.exposedFeatures(v, snap); len(tools) != 0 {
 		t.Fatalf("degraded server exposed tools: %v", tools)
+	}
+}
+
+func TestReconcileViewFiltersCapabilities(t *testing.T) {
+	cfg := config.Default()
+	cfg.Authorization = config.Authorization{
+		Default: config.AuthorizationDeny,
+		Agents: map[string]*config.AuthorizationPrincipal{
+			"alice": {
+				Allow: []config.AuthorizationRule{{
+					Server: "echo",
+					Kinds:  []string{config.AuthorizationKindTool},
+					Names:  []string{"echo__echo"},
+				}},
+			},
+		},
+	}
+	g := &Gateway{
+		cfg:        cfg,
+		log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		router:     router.New("__"),
+		authorizer: authorization.New(cfg.Authorization),
+	}
+	v := g.newViewWithOptions(authorization.Agent("alice"), false)
+	tools := map[string]*mcp.Tool{
+		"echo__echo":   {Name: "echo__echo", InputSchema: map[string]any{"type": "object"}},
+		"echo__secret": {Name: "echo__secret", InputSchema: map[string]any{"type": "object"}},
+	}
+	routes := map[string]router.Route{
+		"echo__echo":   {Server: "echo", Original: "echo"},
+		"echo__secret": {Server: "echo", Original: "secret"},
+	}
+	g.reconcileView(v, tools, nil, nil, nil, routes, nil, nil, nil)
+	if _, ok := v.registeredTools["echo__echo"]; !ok {
+		t.Fatal("allowed tool was not registered")
+	}
+	if _, ok := v.registeredTools["echo__secret"]; ok {
+		t.Fatal("denied tool was registered")
+	}
+}
+
+func TestAuthorizationDecisionMetric(t *testing.T) {
+	var buf bytes.Buffer
+	g := &Gateway{metrics: telemetry.NewMetrics()}
+	v := &principalView{subject: authorization.Agent("alice")}
+	g.observeAuthorization(v, "tools/call", config.AuthorizationKindTool, "echo", "echo__secret",
+		authorization.Decision{Allowed: false, Source: "deny"})
+	if err := g.metrics.WritePrometheus(&buf); err != nil {
+		t.Fatal(err)
+	}
+	want := `outpost_authorization_decisions_total{agent="alice",agent_kind="agent",kind="tool",result="deny",server="echo",source="deny"} 1`
+	if !strings.Contains(buf.String(), want) {
+		t.Fatalf("metrics missing %q:\n%s", want, buf.String())
 	}
 }

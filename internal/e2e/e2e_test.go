@@ -60,6 +60,7 @@ logging:
 	// Late tools must be exposed for this notification-propagation test. Other
 	// tests exercise the default enforced quarantine.
 	cfg += "  capability_integrity:\n    mode: observe\n"
+	cfg += e2eAgentPolicy
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -161,6 +162,7 @@ logging:
   level: error
 `, port, agentHash(t, agentToken), echoBin, trigger)
 	cfg += detector.configYAML()
+	cfg += e2eAgentPolicy
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -339,6 +341,35 @@ func agentHash(t *testing.T, token string) string {
 	return hash
 }
 
+// e2eAgentPolicy grants the shared "tester" agent the capabilities the legacy
+// end-to-end tests exercise. Authorization remains deny-by-default; the
+// dedicated isolation test uses narrower rules.
+const (
+	ToolListServersValue = "outpost_list_servers"
+	ToolServerInfoValue  = "outpost_server_info"
+	ToolRefreshValue     = "outpost_refresh"
+)
+
+const e2eAgentPolicy = `authorization:
+  default: deny
+  agents:
+    tester:
+      allow:
+        - server: "*"
+          kinds: [tool, prompt, resource, template, server]
+        - server: outpost
+          kinds: [tool]
+          names: [outpost_refresh]
+`
+
+const e2eStdioPolicy = `authorization:
+  default: deny
+  stdio:
+    allow:
+      - server: "*"
+        kinds: [tool, prompt, resource, template, server]
+`
+
 func TestEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping e2e test in short mode")
@@ -368,6 +399,7 @@ metrics:
   enabled: true
 `, port, agentHash(t, agentToken), echoBin)
 	cfg += detector.configYAML()
+	cfg += e2eAgentPolicy
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -738,6 +770,7 @@ logging:
   level: error
 `, port, agentHash(t, agentToken), upstreamHTTP.URL)
 	cfg += detector.configYAML()
+	cfg += e2eAgentPolicy
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -871,6 +904,7 @@ logging:
   level: debug
 `, echoBin)
 	cfg += detector.configYAML()
+	cfg += e2eStdioPolicy
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -946,6 +980,7 @@ logging:
   level: error
 `, port, agentHash(t, agentToken), echoBin)
 	cfg += detector.configYAML()
+	cfg += e2eAgentPolicy
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1366,5 +1401,210 @@ security:
 	}
 	if !strings.Contains(string(output), "prompt-injection detector unavailable") {
 		t.Fatalf("startup error did not name the detector:\n%s", output)
+	}
+}
+
+// TestAuthorizationPerAgentIsolation verifies that list, call and discovery
+// surfaces are isolated per verified agent and that denied capabilities are
+// indistinguishable from unknown ones.
+func TestAuthorizationPerAgentIsolation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping e2e test in short mode")
+	}
+	dir := t.TempDir()
+	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
+	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
+	detector := startFakeDetector(t)
+
+	tokenA, err := credential.NewToken("agent-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenB, err := credential.NewToken("agent-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freePort(t)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf(`listen:
+  http: "127.0.0.1:%d"
+  path: "/mcp"
+agents:
+  - name: agent-a
+    token_hash: %q
+  - name: agent-b
+    token_hash: %q
+servers:
+  echo:
+    enabled: true
+    transport: stdio
+    command: %q
+logging:
+  level: error
+authorization:
+  default: deny
+  agents:
+    agent-a:
+      allow:
+        - server: echo
+          kinds: [tool]
+          names: [echo__echo]
+        - server: outpost
+          kinds: [tool]
+          names: [outpost_refresh]
+    agent-b:
+      allow:
+        - server: echo
+          kinds: [tool]
+          names: [echo__poison_result]
+`, port, agentHash(t, tokenA), agentHash(t, tokenB), echoBin)
+	cfg += detector.configYAML()
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	cmd.Env = append(os.Environ(), detector.env()...)
+	cmd.Stdout = &logs
+	cmd.Stderr = &logs
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting outpost: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		if t.Failed() {
+			t.Logf("outpost logs:\n%s", logs.String())
+		}
+	})
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitReady(t, base, &logs)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	connect := func(token string) *mcp.ClientSession {
+		t.Helper()
+		client := mcp.NewClient(&mcp.Implementation{Name: "authz-e2e", Version: "test"}, nil)
+		sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+			Endpoint:             base + "/mcp",
+			HTTPClient:           &http.Client{Transport: &bearerTransport{base: http.DefaultTransport, token: token}},
+			DisableStandaloneSSE: true,
+		}, nil)
+		if err != nil {
+			t.Fatalf("connecting: %v", err)
+		}
+		t.Cleanup(func() { _ = sess.Close() })
+		return sess
+	}
+	listNames := func(sess *mcp.ClientSession, want string) map[string]bool {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			names := map[string]bool{}
+			for tool, err := range sess.Tools(ctx, nil) {
+				if err != nil {
+					t.Fatalf("listing tools: %v\nlogs:\n%s", err, logs.String())
+				}
+				names[tool.Name] = true
+			}
+			if names[want] {
+				return names
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("%s never appeared; logs:\n%s", want, logs.String())
+		return nil
+	}
+	assertUnknownTool := func(sess *mcp.ClientSession, name string) {
+		t.Helper()
+		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name})
+		if err != nil {
+			if strings.Contains(err.Error(), "unknown tool") {
+				return
+			}
+			t.Fatalf("CallTool(%s) error = %v", name, err)
+		}
+		if !res.IsError {
+			t.Fatalf("CallTool(%s) unexpectedly succeeded: %+v", name, res)
+		}
+		for _, c := range res.Content {
+			if strings.Contains(textOf(c), "unknown tool") {
+				return
+			}
+		}
+		t.Fatalf("CallTool(%s) was not a generic unknown-tool error: %+v", name, res)
+	}
+
+	sessA := connect(tokenA)
+	sessB := connect(tokenB)
+	namesA := listNames(sessA, "echo__echo")
+	namesB := listNames(sessB, "echo__poison_result")
+
+	if !namesA["echo__echo"] || namesA["echo__poison_result"] {
+		t.Fatalf("agent-a tools = %v", keys(namesA))
+	}
+	if !namesB["echo__poison_result"] || namesB["echo__echo"] {
+		t.Fatalf("agent-b tools = %v", keys(namesB))
+	}
+	if !namesA[ToolRefreshValue] {
+		t.Fatalf("outpost_refresh was not exposed to the granted agent")
+	}
+	if namesB[ToolRefreshValue] {
+		t.Fatalf("outpost_refresh was exposed without an explicit grant")
+	}
+	if !namesA[ToolListServersValue] || !namesB[ToolServerInfoValue] {
+		t.Fatalf("discovery builtins were not always available")
+	}
+
+	assertUnknownTool(sessA, "echo__poison_result")
+	assertUnknownTool(sessB, "echo__echo")
+	assertUnknownTool(sessB, ToolRefreshValue)
+
+	for _, args := range []map[string]any{
+		{"server": "echo"},
+		{},
+	} {
+		res, err := sessA.CallTool(ctx, &mcp.CallToolParams{Name: ToolRefreshValue, Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("granted outpost_refresh(%v): result=%+v err=%v", args, res, err)
+		}
+	}
+
+	auditData, err := os.ReadFile(filepath.Join(dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatalf("reading audit: %v", err)
+	}
+	if !strings.Contains(string(auditData), `"agent":"agent-a"`) ||
+		!strings.Contains(string(auditData), `"authorization":{"decision":"deny"`) {
+		t.Fatalf("authorization denial missing from audit:\n%s", auditData)
+	}
+
+	for name, want := range map[string]string{
+		"agent-a": "echo__echo",
+		"agent-b": "echo__poison_result",
+	} {
+		sess := sessA
+		if name == "agent-b" {
+			sess = sessB
+		}
+		res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+			Name:      ToolServerInfoValue,
+			Arguments: map[string]any{"server": "echo"},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("%s server info: result=%+v err=%v", name, res, err)
+		}
+		info := structured(t, res)
+		tools, _ := info["tools"].([]any)
+		if len(tools) != 1 || tools[0] != want {
+			t.Fatalf("%s server info tools = %v, want %s", name, tools, want)
+		}
+		if _, ok := info["instructions"]; ok {
+			t.Fatalf("%s server info leaked instructions without a server grant", name)
+		}
+		if _, ok := info["capabilityStatus"]; ok {
+			t.Fatalf("%s server info leaked capability state without a server grant", name)
+		}
 	}
 }

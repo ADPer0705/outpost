@@ -49,6 +49,7 @@ type Event struct {
 	Phase           Phase
 	Time            time.Time
 	Agent           string
+	AgentKind       string
 	Client          string
 	Server          string
 	Method          string
@@ -63,6 +64,18 @@ type Event struct {
 	// Decision is the security verdict for this event. The security
 	// interceptor populates it before the audit interceptor runs.
 	Decision security.Decision
+	// Authorization is set when a request was refused by capability policy.
+	Authorization *AuthorizationDecision
+}
+
+// AuthorizationDecision is the audit-safe result of a capability policy
+// check. It never contains request content.
+type AuthorizationDecision struct {
+	Decision string
+	Source   string
+	Kind     string
+	Server   string
+	Item     string
 }
 
 // Interceptor inspects events. Before must be side-effect free on failure:

@@ -1,6 +1,6 @@
 # Outpost
 
-**Current version: `0.2.0`**
+**Current version: `0.3.0`**
 
 Outpost is an MCP proxy for home labs. It presents many upstream MCP servers
 as one MCP server, so an agent can discover and use tools, prompts, resources,
@@ -9,8 +9,9 @@ resource templates and completions from a single endpoint.
 It is a transparent bridge with a mandatory security layer. Every proxied
 request and result passes through one interceptor seam, and every text-bearing
 MCP value is inspected by a local prompt-injection classifier before it reaches
-an agent or an upstream. Auditing, sandboxing, taint tracking and per-agent
-policy can be added through the same security architecture without rewiring the
+an agent or an upstream. Per-agent capability authorization is always active:
+each agent sees an isolated view of the upstream registry. Auditing, sandboxing
+and taint tracking share the same architecture and do not require rewiring the
 transports or routing layer.
 
 ## What it does
@@ -31,7 +32,11 @@ transports or routing layer.
 - Pins upstream tool, prompt, resource, resource-template and server-instruction
   definitions to a per-server baseline. New or changed items are quarantined by
   default until an operator reviews and approves them.
-- Propagates upstream list changes to agents that subscribe to them.
+- Enforces a fail-closed per-agent capability policy. Denied tools, prompts,
+  resources and templates are absent from lists and discovery, and denied calls
+  look exactly like unknown names. By default, new configurations and new
+  agents start with no upstream capabilities.
+- Propagates upstream list changes only to agents whose view contains them.
 - Inspects requests, results, errors, schemas and metadata for prompt injection
   with a local classifier; blocks or quarantines findings and fails closed if
   the detector is unavailable.
@@ -67,8 +72,10 @@ upgrading the SDK widens support.
                      slog · JSONL audit · Prometheus · event bus
 ```
 
-- **Gateway** is the agent-facing `mcp.Server`. It exposes built-in discovery
-  tools and reconciles the agent-visible registry with upstream snapshots.
+- **Gateway** builds one agent-facing `mcp.Server` view per principal
+  (configured agent, `stdio` or `anonymous`). It exposes built-in discovery
+  tools and reconciles each view with the upstream snapshots and that
+  principal's authorization policy.
 - **Router** maps an exposed name or URI back to `(upstream server, original)`.
   Tools and prompts use `server` + `namespace_separator` + `name`; resources
   use `outpost://server/<original-uri>` with the original URI embedded verbatim.
@@ -96,23 +103,39 @@ upgrading the SDK widens support.
 
 ### Discovery tools
 
-These are always registered under fixed names:
+`outpost_list_servers` and `outpost_server_info` are always registered under
+fixed names; their results are filtered to the caller's visible capabilities.
+`outpost_refresh` is registered only when a matching grant permits it; the
+`server: "*"` wildcard does not cover built-ins.
 
 | Tool | Purpose |
 | --- | --- |
 | `outpost_list_servers` | Servers, status, protocol, and counts of exposed features |
 | `outpost_server_info` | Details and exposed names for one server |
-| `outpost_refresh` | Re-discover one server or all ready servers |
+| `outpost_refresh` | Re-discover one visible server or all visible ready servers |
 
-`outpost_list_servers` and `outpost_server_info` also report `capabilityStatus`,
-`capabilityMode`, `capabilityPending` and `capabilityRemoved` for ready
-upstreams. The built-ins never expose quarantined definitions or pending
-reports.
+When the caller has a `server` grant, `outpost_list_servers` and
+`outpost_server_info` also report `capabilityStatus`, `capabilityMode`,
+`capabilityPending` and `capabilityRemoved` for visible upstreams. The built-ins
+never expose quarantined definitions or pending reports.
 
 `outpost_refresh` is synchronous: it waits for the list operations to finish,
 so a following `tools/list` observes the refreshed registry. It returns
-`{"refreshed":"all servers"}` or `{"refreshed":"<server>"}`. Refreshing an
-unknown or not-ready server returns a tool error.
+`{"refreshed":"visible servers"}`, `{"refreshed":"no visible servers"}` or
+`{"refreshed":"<server>"}`. Refreshing an unknown or hidden server returns the
+same tool error as an unknown server. A named refresh of a visible server that
+is not ready is attempted and may return `outpost: refresh failed`. Grant it
+with a rule such as:
+
+```yaml
+authorization:
+  agents:
+    claude:
+      allow:
+        - server: outpost
+          kinds: [tool]
+          names: [outpost_refresh]
+```
 
 ## Quick start
 
@@ -152,6 +175,25 @@ make detector
 Point an HTTP MCP client at `http://127.0.0.1:8090/mcp` and send
 `Authorization: Bearer <token>`. A stdio client launches `outpost serve
 --stdio` as its MCP command; stdio has no bearer authentication.
+
+A new agent starts with **no upstream capabilities**. Grant the upstream access it needs
+in the config, then restart Outpost so the policy is compiled:
+
+```yaml
+authorization:
+  default: deny
+  agents:
+    claude:
+      allow:
+        - server: filesystem
+          kinds: [tool, prompt, resource, template]
+        - server: outpost
+          kinds: [tool]
+          names: [outpost_refresh]
+```
+
+`outpost_list_servers` and `outpost_server_info` remain available so an agent
+can discover only the servers and capabilities it is allowed to see.
 
 On first successful discovery Outpost records a trust-on-first-use (TOFU)
 baseline for each server at `<config-dir>/capabilities/<server>.json`. Later
@@ -236,6 +278,31 @@ namespace_separator: "__"  # server__tool; letters, digits, _, -, . only
 agents:
   - name: claude
     token_hash: "$argon2id$v=19$m=65536,t=3,p=2$..."  # written by agent add
+
+# Fail-closed capability policy. Omitting this section denies every upstream
+# capability; the two discovery tools remain available but filtered.
+authorization:
+  default: deny
+  roles:
+    reader:
+      allow:
+        - server: filesystem
+          kinds: [tool, prompt, resource, template]
+      deny:
+        - server: filesystem
+          kinds: [tool]
+          names: [filesystem__delete_*]
+  agents:
+    claude:
+      roles: [reader]
+      allow:
+        - server: outpost
+          kinds: [tool]
+          names: [outpost_refresh]
+  stdio:
+    default: deny
+  anonymous:
+    default: deny
 
 credentials:
   github:
@@ -401,6 +468,20 @@ served to agents. A definition hash cannot detect an unchanged definition whose
 runtime behavior changed; it detects protocol-level additions, removals and
 material metadata changes, not a compromised or malicious upstream.
 
+**Authorization.** Capability integrity and metadata sanitization run first;
+per-principal views then admit only allowed items. Outpost builds a separate
+MCP server view for each configured agent, for the local `stdio` transport and
+for unauthenticated HTTP. A verified token that does not map to a configured
+agent gets an empty view. Rules match an upstream server, optional capability
+kinds and optional exposed names; deny always wins. Listing,
+`server/discover`, list-change notifications and list caches are all scoped to
+the view. At call time, authorization gates the handler before the mandatory
+prompt-injection interceptor; a denied call returns the same generic unknown
+result as a name that does not exist. The built-in `outpost_refresh` tool needs
+a matching grant (not the `server: "*"` wildcard) and refreshes only visible
+servers. See [docs/configuration.md](docs/configuration.md) and
+[docs/security.md](docs/security.md).
+
 **Transparency.** Tool calls and prompt requests forward their arguments,
 metadata, `inputResponses` and `requestState`. Upstream `input_required`
 results are returned to the agent instead of being auto-fulfilled by Outpost.
@@ -411,11 +492,11 @@ the `outpost://` namespace.
 **Caching.** In addition to the MCP list caches, the security inspector keeps a
 bounded in-memory cache of classifier verdicts keyed by exact content. It only
 avoids repeated detector calls; it never bypasses the detector while detector
-health is failing. Agent-facing list operations advertise a 30-second cache TTL;
-discovery responses advertise five minutes. Upstream list-change notifications
-invalidate the registry and are delivered to agents that support/subscribe to
-them. Agents that do not receive unsolicited list-change notifications observe
-changes on their next list request.
+health is failing. Agent-facing list operations advertise a 30-second, private
+cache TTL; discovery responses advertise five minutes, also private. Upstream
+list-change notifications invalidate the registry and are delivered only to
+views whose registries changed. Agents that do not receive unsolicited
+list-change notifications observe changes on their next list request.
 
 **HTTP sessions.** The agent-facing Streamable HTTP endpoint runs in stateless
 mode. Each request is independent, and bearer authentication is checked per
@@ -448,17 +529,22 @@ forwarded to or accepted from agents.
   response metadata (agent, client, server, method, tool, direction, duration,
   outcome, protocol version and session ID), not full request/response
   payloads. It also records capability additions, changes, removals and errors
-  with kind, status, mode and hashes, never the pending definitions. By default
-  it is `audit.jsonl` beside the config file.
+  with kind, status, mode and hashes, never the pending definitions. Denied
+  capability calls add an `authorization` object with decision, source,
+  capability kind, server and escaped item; allowed requests are already
+  represented by the normal record. By default the trail is `audit.jsonl`
+  beside the config file.
 - **Metrics.** Prometheus text format at `/metrics` when enabled:
   `outpost_requests_total`, `outpost_request_duration_seconds`,
   `outpost_upstream_up`, `outpost_security_detector_up`,
   `outpost_security_scans_total`, `outpost_security_blocks_total`,
   `outpost_security_findings_total`, `outpost_security_metadata_scans_total`,
   `outpost_security_scan_duration_seconds`, `outpost_capability_pending`,
-  `outpost_capability_removed`, `outpost_capability_error` and
-  `outpost_capability_changes_total`. Metrics are process-local and reset on
-  restart.
+  `outpost_capability_removed`, `outpost_capability_error`,
+  `outpost_capability_changes_total` and
+  `outpost_authorization_decisions_total`. Authorization metrics are labelled
+  by agent, agent kind, capability kind, server, result and policy source.
+  Metrics are process-local and reset on restart.
 - **Health.** `GET /health` always returns HTTP 200. Read the `status` field:
   `ok`, `starting` or `degraded`. It reports configured/enabled/disabled/ready
   counts and per-upstream discovered feature counts, restarts and the last
@@ -470,12 +556,15 @@ forwarded to or accepted from agents.
   pending change degrades aggregate health. Disabled upstreams do not affect
   aggregate status.
 - **Events.** `GET /events` streams best-effort `upstream.state`, `tool.call`,
-  `registry.refresh`, `security.finding` and `capability.change` events.
+  `registry.refresh`, `security.finding`, `capability.change` and
+  `authorization.decision` events.
   Security events identify the phase (`request`, `result` or `metadata`),
   action, category, detector, path and content hash; they never contain the
   flagged content. Capability events identify the server, kind, item hash,
-  change, old/new hashes, mode and status; they never contain definitions. Slow
-  subscribers drop events rather than blocking the proxy.
+  change, old/new hashes, mode and status; they never contain definitions.
+  Authorization events identify the agent, agent kind, method, capability kind,
+  server, escaped item, decision and policy source. Slow subscribers drop
+  events rather than blocking the proxy.
 
 The discovery tools count only features that were successfully registered on
 the agent-facing server. `/health` counts discovered features, which can be
@@ -518,11 +607,14 @@ or `outpost_server_info` for the agent-visible view.
   files are mode `0600` inside a `0700` directory; symlinked files and
   group/world-writable directories are rejected. See
   [docs/security.md](docs/security.md).
-- **No authorization policy.** Every authenticated agent can use every exposed
-  upstream tool, prompt and resource. The interceptor seam exists, but per-agent
-  policy and sandboxing are not implemented in `0.2.0`.
+- **Per-agent authorization.** Capability visibility and calls are governed by
+  `authorization`. The policy is always active and defaults to deny. `stdio`
+  and `anonymous` are separate principals and are also denied by default. The
+  policy does not inspect tool arguments, results, timing, source IP or rates,
+  and does not provide a sandbox. See [docs/security.md](docs/security.md).
 - **Stdio trust.** Stdio has no bearer authentication; it trusts the local
   process that launches it and the child processes configured as upstreams.
+  Final stdio authorization and sandboxing semantics are deferred.
 
 See [docs/security.md](docs/security.md) for the trust model and deployment
 notes.
@@ -530,8 +622,8 @@ notes.
 ## Known limitations
 
 - Prompt-injection detection is single-turn and probabilistic. It does not
-  implement multi-turn semantic detection, taint tracking, per-agent capability
-  policy, sandboxing or rate limiting yet.
+  implement multi-turn semantic detection, taint tracking, sandboxing or rate
+  limiting yet.
 - Capability integrity compares advertised definitions, not behavior. An
   upstream that changes what a tool does without changing its name, description,
   schema, annotations, `_meta` or instructions is not detected. Sandboxing,
@@ -558,8 +650,10 @@ notes.
 - If a background refresh fails, Outpost keeps the last successful tool,
   prompt and resource lists and reports the error; the upstream may still show
   `ready`. Use `outpost_refresh` and the error field when freshness matters.
-- `outpost_refresh` with no server argument refreshes only ready upstreams and
-  silently skips degraded/stopped ones.
+- `outpost_refresh` with no server argument refreshes only ready servers visible
+  to the caller; a named refresh can target a visible server even when it is
+  degraded or stopped, and reports a refresh error instead of silently
+  succeeding.
 - Resource templates are optional even on resources-capable upstreams. If
   `resources/templates/list` fails, Outpost logs a warning and still exposes
   the upstream's concrete resources.
@@ -573,8 +667,9 @@ notes.
   and SSH port forwarding, or copy the token file from a browser-capable
   machine. `serve` never prompts or opens a browser.
 - Upstream OAuth identity is shared by all agents. Per-agent upstream
-  credentials, token passthrough and per-agent authorization policy are not
-  implemented.
+  credentials and token passthrough are not implemented. Authorization is about
+  which Outpost capabilities an agent may use, not which upstream identity it
+  uses.
 - Static file credentials are re-read on reconnect; environment-backed
   credentials require restarting Outpost to pick up a changed value. OAuth
   access tokens refresh automatically.
@@ -592,7 +687,7 @@ Requires Go `1.26.8` or newer. Building the detector worker additionally
 requires Rust and Cargo.
 
 ```sh
-make build            # bin/outpost, version 0.2.0 by default
+make build            # bin/outpost, version 0.3.0 by default
 make example-server   # bin/echo-server
 make detector         # bin/outpost-detector (Rust; needs cargo)
 make test             # unit + end-to-end tests
@@ -615,7 +710,11 @@ PKCE, issuer validation, login, token persistence and runtime refresh.
 Capability tests cover hashing, TOFU/manual trust, additions/changes/removals,
 incomplete discovery, observe/enforce behavior, storage permissions, gateway
 quarantine and CLI approval. An end-to-end test exercises the default-enforce
-quarantine and approval workflow.
+quarantine and approval workflow. Authorization tests cover deny precedence,
+roles, wildcards, glob names, strict configuration and per-view registration;
+an end-to-end test verifies two agents with disjoint tools, generic denials,
+filtered discovery, a granted `outpost_refresh` on one agent and its absence on
+the other.
 See [docs/development.md](docs/development.md) for the package layout and
 testing notes.
 

@@ -15,6 +15,41 @@ namespace_separator: "__"
 # Only the Argon2id hash is stored here; the raw token is printed once.
 agents: []
 
+# Capability authorization is always active and defaults to deny. Omitting this
+# section denies every upstream capability; outpost_list_servers and
+# outpost_server_info remain available but are filtered. A new agent has no
+# upstream capabilities until an allow rule matches it.
+authorization:
+  default: deny
+
+  # Optional reusable rule sets. A deny always overrides an allow.
+  # roles:
+  #   reader:
+  #     allow:
+  #       - server: filesystem
+  #         kinds: [tool, prompt, resource, template]
+  #     deny:
+  #       - server: filesystem
+  #         kinds: [tool]
+  #         names: [filesystem__delete_*]
+
+  # agents:
+  #   claude:
+  #     roles: [reader]
+  #     allow:
+  #       - server: outpost
+  #         kinds: [tool]
+  #         names: [outpost_refresh]
+
+  # Local stdio and unauthenticated HTTP are separate principals. Both default
+  # to deny.
+  # stdio:
+  #   allow:
+  #     - server: filesystem
+  #       kinds: [tool, prompt, resource, template]
+  # anonymous:
+  #   default: deny
+
 # Declare where upstream secrets live; reference them with
 # ${credential:NAME}. Values are read when a connection is built and are never
 # written back to this file.

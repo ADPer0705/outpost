@@ -529,3 +529,143 @@ func TestSecurityEnvExpansion(t *testing.T) {
 		t.Fatalf("original model dir was mutated: %q", cfg.Security.PromptInjection.ModelDir)
 	}
 }
+
+func authorizationTestConfig(t *testing.T) *Config {
+	t.Helper()
+	cfg := Default()
+	cfg.Agents = []Agent{{Name: "alice", TokenHash: testHash(t, "alice-token")}}
+	cfg.Servers["echo"] = &Server{
+		Enabled:   true,
+		Transport: TransportStdio,
+		Command:   "/bin/echo",
+	}
+	return cfg
+}
+
+func TestAuthorizationDefaultsToDeny(t *testing.T) {
+	cfg := Default()
+	if cfg.Authorization.Default != AuthorizationDeny {
+		t.Fatalf("default authorization = %q, want deny", cfg.Authorization.Default)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("default config rejected: %v", err)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("listen:\n  stdio: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path, true)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.Authorization.Default != AuthorizationDeny {
+		t.Fatalf("omitted authorization loaded as %q, want deny", loaded.Authorization.Default)
+	}
+}
+
+func TestAuthorizationValidation(t *testing.T) {
+	valid := func() *Config {
+		cfg := authorizationTestConfig(t)
+		cfg.Authorization = Authorization{
+			Default: AuthorizationDeny,
+			Roles: map[string]*AuthorizationRole{
+				"reader": {
+					Allow: []AuthorizationRule{{
+						Server: "echo",
+						Kinds:  []string{AuthorizationKindTool},
+						Names:  []string{"echo__*"},
+					}},
+					Deny: []AuthorizationRule{{
+						Server: "echo",
+						Kinds:  []string{AuthorizationKindTool},
+						Names:  []string{"echo__secret"},
+					}},
+				},
+			},
+			Agents: map[string]*AuthorizationPrincipal{
+				"alice": {Roles: []string{"reader"}},
+			},
+			Stdio: &AuthorizationPrincipal{Allow: []AuthorizationRule{{Server: "*"}}},
+			Anonymous: &AuthorizationPrincipal{
+				Default: AuthorizationAllow,
+			},
+		}
+		return cfg
+	}
+	if err := valid().Validate(); err != nil {
+		t.Fatalf("valid authorization rejected: %v", err)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{"bad default", func(c *Config) { c.Authorization.Default = "maybe" }, "authorization.default"},
+		{"unknown agent", func(c *Config) { c.Authorization.Agents["bob"] = &AuthorizationPrincipal{} }, "unknown agent"},
+		{"unknown role", func(c *Config) { c.Authorization.Agents["alice"].Roles = []string{"missing"} }, "unknown role"},
+		{"duplicate role", func(c *Config) { c.Authorization.Agents["alice"].Roles = []string{"reader", "reader"} }, "duplicate role"},
+		{"unknown server", func(c *Config) { c.Authorization.Stdio.Allow[0].Server = "missing" }, "unknown server"},
+		{"missing server", func(c *Config) { c.Authorization.Stdio.Allow[0].Server = "" }, "server is required"},
+		{"bad kind", func(c *Config) { c.Authorization.Stdio.Allow[0].Kinds = []string{"blob"} }, "unknown kind"},
+		{"credential ref", func(c *Config) { c.Authorization.Stdio.Allow[0].Names = []string{"${credential:x}"} }, "credential reference"},
+		{"empty agent definition", func(c *Config) { c.Authorization.Agents["alice"] = nil }, "empty definition"},
+		{"reserved upstream name", func(c *Config) {
+			c.Servers[AuthorizationServerOutpost] = &Server{Enabled: true, Transport: TransportStdio, Command: "/bin/echo"}
+		}, "reserved"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := valid()
+			tc.mutate(cfg)
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthorizationStrictFieldsAndRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	content := `
+agents:
+  - name: alice
+    token_hash: ` + testHash(t, "alice-token") + `
+authorization:
+  default: deny
+  agents:
+    alice:
+      allow:
+        - server: "*"
+          kinds: [tool]
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, true)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := cfg.Save(path); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	loaded, err := Load(path, true)
+	if err != nil {
+		t.Fatalf("reloading saved config: %v", err)
+	}
+	if loaded.Authorization.Default != AuthorizationDeny ||
+		loaded.Authorization.Agents["alice"] == nil ||
+		len(loaded.Authorization.Agents["alice"].Allow) != 1 {
+		t.Fatalf("authorization did not round-trip: %+v", loaded.Authorization)
+	}
+
+	bad := strings.Replace(content, "kinds: [tool]", "kinds: [tool]\n          surprise: true", 1)
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, true); err == nil || !strings.Contains(err.Error(), "field surprise not found") {
+		t.Fatalf("unknown authorization field error = %v", err)
+	}
+}
