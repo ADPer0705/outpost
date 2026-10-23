@@ -75,11 +75,23 @@ func (a *App) status(args []string) error {
 		if healthResp.Security.OCR.Enabled {
 			fmt.Fprintf(a.out, ", ocr: %s", healthResp.Security.OCR.Status)
 		}
-		fmt.Fprintln(a.out, ")")
+		fmt.Fprint(a.out, ")")
+		sl := healthResp.Security.Sandbox
+		if sl.Status != "" {
+			fmt.Fprintf(a.out, " sandbox: %s", sl.Status)
+			if sl.Enforced > 0 {
+				fmt.Fprintf(a.out, " (%d enforced", sl.Enforced)
+				if sl.Disabled > 0 {
+					fmt.Fprintf(a.out, ", %d disabled", sl.Disabled)
+				}
+				fmt.Fprint(a.out, ")")
+			}
+		}
+		fmt.Fprintln(a.out)
 	}
 
 	w := newTable(a.out)
-	fmt.Fprintln(w, "SERVER\tSTATUS\tTOOLS\tPROMPTS\tRESOURCES\tTEMPLATES\tCAPABILITIES\tPENDING\tERROR")
+	fmt.Fprintln(w, "SERVER\tSTATUS\tSANDBOX\tTOOLS\tPROMPTS\tRESOURCES\tTEMPLATES\tCAPABILITIES\tPENDING\tERROR")
 	for _, upstream := range healthResp.Upstreams {
 		status := upstream.Status
 		if !upstream.Enabled {
@@ -89,8 +101,15 @@ func (a *App) status(args []string) error {
 		if capabilities == "" {
 			capabilities = "-"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t%s\n",
-			upstream.Name, status, upstream.Tools, upstream.Prompts,
+		sandboxValue := "-"
+		if upstream.SandboxMode != "" {
+			sandboxValue = upstream.SandboxMode
+			if upstream.SandboxMode == config.SandboxModeEnforce && upstream.SandboxNetwork == config.SandboxNetworkHost {
+				sandboxValue = "enforce:host"
+			}
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t%s\n",
+			upstream.Name, status, sandboxValue, upstream.Tools, upstream.Prompts,
 			upstream.Resources, upstream.ResourceTemplates,
 			capabilities, upstream.CapabilityPending, upstream.Error)
 	}

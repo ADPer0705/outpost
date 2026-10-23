@@ -19,6 +19,7 @@ import (
 	"github.com/ADPer0705/outpost/internal/credential"
 	"github.com/ADPer0705/outpost/internal/credential/resolver"
 	"github.com/ADPer0705/outpost/internal/oauth"
+	"github.com/ADPer0705/outpost/internal/sandbox"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -26,7 +27,7 @@ import (
 // credentials are resolved here, at connection time, so file-backed secrets can
 // rotate without rewriting the config. OAuth tokens are handled by a
 // non-interactive runtime handler that refreshes them and persists rotations.
-func buildTransport(ctx context.Context, name string, s config.Server, creds *resolver.Resolver, cfgPath string, log *slog.Logger) (mcp.Transport, error) {
+func buildTransport(ctx context.Context, name string, s config.Server, creds *resolver.Resolver, cfgPath string, globalSandbox config.Sandbox, log *slog.Logger) (mcp.Transport, error) {
 	var values *resolver.Resolved
 	if creds != nil {
 		var err error
@@ -40,24 +41,53 @@ func buildTransport(ctx context.Context, name string, s config.Server, creds *re
 		if s.Command == "" {
 			return nil, fmt.Errorf("stdio transport requires a command")
 		}
-		cmd := exec.Command(s.Command, s.Args...)
-		cmd.Dir = s.Dir
-		baseEnv := os.Environ()
 		extraEnv := s.Env
 		if creds != nil {
-			baseEnv = stripEnv(baseEnv, creds.EnvNamesToStrip())
 			if values != nil {
 				extraEnv = values.Env
 			}
 		}
-		cmd.Env = mergeEnv(baseEnv, extraEnv)
+		var cmd *exec.Cmd
+		var cleanup func()
+		effective := sandbox.EffectiveFrom(globalSandbox, &s)
+		switch effective.Mode {
+		case config.SandboxModeEnforce:
+			var err error
+			var strip []string
+			if creds != nil {
+				strip = creds.EnvNamesToStrip()
+			}
+			cmd, cleanup, err = sandbox.Command(sandbox.CommandOptions{
+				Name:       name,
+				Server:     s,
+				Global:     globalSandbox,
+				ConfigPath: cfgPath,
+				ExtraEnv:   extraEnv,
+				StripEnv:   strip,
+				Logger:     log,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("sandboxing stdio server %q: %w", name, err)
+			}
+		case config.SandboxModeOff:
+			cmd = exec.Command(s.Command, s.Args...)
+			cmd.Dir = s.Dir
+			baseEnv := os.Environ()
+			if creds != nil {
+				baseEnv = stripEnv(baseEnv, creds.EnvNamesToStrip())
+			}
+			cmd.Env = mergeEnv(baseEnv, extraEnv)
+		default:
+			return nil, fmt.Errorf("server %q: unknown sandbox mode %q", name, effective.Mode)
+		}
 		configureCommand(cmd)
 		stderr := newLineWriter(log, name)
 		cmd.Stderr = stderr
 		return &managedCommandTransport{
-			inner:  &mcp.CommandTransport{Command: cmd},
-			cmd:    cmd,
-			stderr: stderr,
+			inner:   &mcp.CommandTransport{Command: cmd},
+			cmd:     cmd,
+			stderr:  stderr,
+			cleanup: cleanup,
 		}, nil
 	case config.TransportHTTP:
 		if s.URL == "" {
@@ -194,9 +224,11 @@ func envKey(name string) string {
 // managedCommandTransport wraps the SDK command transport so Outpost can flush
 // the final stderr line and clean up a process group after the session closes.
 type managedCommandTransport struct {
-	inner  mcp.Transport
-	cmd    *exec.Cmd
-	stderr *lineWriter
+	inner   mcp.Transport
+	cmd     *exec.Cmd
+	stderr  *lineWriter
+	cleanup func()
+	once    sync.Once
 }
 
 func (t *managedCommandTransport) Connect(ctx context.Context) (mcp.Connection, error) {
@@ -204,15 +236,25 @@ func (t *managedCommandTransport) Connect(ctx context.Context) (mcp.Connection, 
 	if err != nil {
 		t.flushStderr()
 		killProcessGroup(t.cmd)
+		t.runCleanup()
 		return nil, err
 	}
-	return &managedCommandConnection{Connection: conn, cmd: t.cmd, stderr: t.stderr}, nil
+	return &managedCommandConnection{Connection: conn, cmd: t.cmd, stderr: t.stderr, cleanup: t.runCleanup}, nil
+}
+
+func (t *managedCommandTransport) runCleanup() {
+	t.once.Do(func() {
+		if t.cleanup != nil {
+			t.cleanup()
+		}
+	})
 }
 
 type managedCommandConnection struct {
 	mcp.Connection
-	cmd    *exec.Cmd
-	stderr *lineWriter
+	cmd     *exec.Cmd
+	stderr  *lineWriter
+	cleanup func()
 }
 
 func (c *managedCommandConnection) Close() error {
@@ -221,6 +263,9 @@ func (c *managedCommandConnection) Close() error {
 		c.stderr.Flush()
 	}
 	killProcessGroup(c.cmd)
+	if c.cleanup != nil {
+		c.cleanup()
+	}
 	return err
 }
 
@@ -295,11 +340,16 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // lineWriter buffers a child process's stderr and emits one log line per line.
+// Individual lines are bounded so a malicious or noisy server cannot grow the
+// proxy's memory without limit.
 type lineWriter struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-	log *slog.Logger
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	log     *slog.Logger
+	discard bool
 }
+
+const maxStderrLine = 64 * 1024
 
 func newLineWriter(log *slog.Logger, prefix string) *lineWriter {
 	if log == nil {
@@ -323,10 +373,14 @@ func (w *lineWriter) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.flushLocked()
-	text := string(bytes.TrimRight(w.buf.Bytes(), "\r\n"))
+	text := w.buf.String()
 	w.buf.Reset()
-	if text != "" && w.log != nil {
-		w.log.Debug("upstream stderr", "line", text)
+	if w.discard {
+		w.discard = false
+		return
+	}
+	if text != "" {
+		w.emit(text, len(text) > maxStderrLine)
 	}
 }
 
@@ -334,13 +388,36 @@ func (w *lineWriter) flushLocked() {
 	for {
 		line, err := w.buf.ReadBytes('\n')
 		if err != nil {
-			// No complete line yet; keep the remainder buffered.
 			w.buf.Write(line)
+			if w.discard {
+				w.buf.Reset()
+				return
+			}
+			if w.buf.Len() > maxStderrLine {
+				partial := w.buf.Next(maxStderrLine)
+				w.emit(string(partial), true)
+				w.buf.Reset()
+				w.discard = true
+			}
 			return
 		}
-		text := string(bytes.TrimRight(line, "\r\n"))
-		if text != "" && w.log != nil {
-			w.log.Debug("upstream stderr", "line", text)
+		if w.discard {
+			w.discard = false
+			continue
 		}
+		w.emit(string(bytes.TrimRight(line, "\r\n")), len(line) > maxStderrLine)
+	}
+}
+
+func (w *lineWriter) emit(text string, truncated bool) {
+	text = strings.TrimRight(text, "\r\n")
+	if truncated {
+		if len(text) > maxStderrLine {
+			text = text[:maxStderrLine]
+		}
+		text += " [truncated]"
+	}
+	if text != "" && w.log != nil {
+		w.log.Debug("upstream stderr", "line", text)
 	}
 }

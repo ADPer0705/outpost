@@ -75,6 +75,15 @@ const (
 	CapabilityInitialManual = "manual"
 )
 
+// OS sandbox modes for stdio upstreams and network modes inside the sandbox.
+const (
+	SandboxModeEnforce      = "enforce"
+	SandboxModeOff          = "off"
+	SandboxNetworkNone      = "none"
+	SandboxNetworkHost      = "host"
+	DefaultSandboxOpenFiles = 4096
+)
+
 // Authorization decisions and capability kinds.
 const (
 	AuthorizationAllow = "allow"
@@ -136,6 +145,8 @@ type Config struct {
 	Credentials map[string]*Credential `yaml:"credentials,omitempty"`
 	// Servers are the upstream MCP servers Outpost bridges, keyed by name.
 	Servers map[string]*Server `yaml:"servers"`
+	// Sandbox configures the OS-level isolation applied to stdio servers.
+	Sandbox Sandbox `yaml:"sandbox,omitempty"`
 	// Logging controls local logging and the audit trail.
 	Logging Logging `yaml:"logging"`
 	// Metrics controls the Prometheus exposition endpoint.
@@ -230,6 +241,43 @@ type Server struct {
 
 	// Timeout bounds a single upstream request.
 	Timeout Duration `yaml:"timeout,omitempty"`
+
+	// Sandbox overrides the global OS sandbox policy for this stdio server.
+	Sandbox *Sandbox `yaml:"sandbox,omitempty"`
+}
+
+// Sandbox configures OS-level isolation for stdio servers. The top-level value
+// supplies defaults; a server-level value overrides mode and network and can
+// add filesystem grants and resource limits.
+type Sandbox struct {
+	// Mode is "enforce" or "off". Empty inherits the parent value.
+	Mode string `yaml:"mode,omitempty"`
+	// Network is "none" (private loopback only) or "host". Empty inherits.
+	Network string `yaml:"network,omitempty"`
+	// Env adds explicitly inherited host environment variables.
+	Env SandboxEnv `yaml:"env,omitempty"`
+	// Read adds read-only host paths. Only valid on a server.
+	Read []string `yaml:"read,omitempty"`
+	// Write adds read-write host paths. Only valid on a server.
+	Write []string `yaml:"write,omitempty"`
+	// Limits configures optional per-process resource limits.
+	Limits SandboxLimits `yaml:"limits,omitempty"`
+}
+
+// SandboxEnv configures environment inheritance for a sandboxed server.
+type SandboxEnv struct {
+	// Inherit lists exact host environment variable names to pass through.
+	Inherit []string `yaml:"inherit,omitempty"`
+}
+
+// SandboxLimits configures optional rlimits inside the sandbox. A zero value
+// disables the limit, except open_files which defaults to 4096.
+type SandboxLimits struct {
+	CPUSeconds int64 `yaml:"cpu_seconds,omitempty"`
+	FileSizeMB int64 `yaml:"file_size_mb,omitempty"`
+	OpenFiles  int64 `yaml:"open_files,omitempty"`
+	MemoryMB   int64 `yaml:"memory_mb,omitempty"`
+	Processes  int64 `yaml:"processes,omitempty"`
 }
 
 // Logging controls logging sinks.
@@ -435,6 +483,10 @@ func Default() *Config {
 		Authorization: Authorization{
 			Default: AuthorizationDeny,
 		},
+		Sandbox: Sandbox{
+			Mode:    SandboxModeEnforce,
+			Network: SandboxNetworkNone,
+		},
 		Security: Security{
 			PromptInjection: PromptInjection{
 				Model:        models.DefaultModel,
@@ -575,6 +627,10 @@ func (c *Config) Expanded() *Config {
 		cp.Auth.ClientSecret = expandEnv(cp.Auth.ClientSecret)
 		cp.Auth.RedirectURL = expandEnv(cp.Auth.RedirectURL)
 		cp.Auth.TokenFile = expandEnv(cp.Auth.TokenFile)
+		if s.Sandbox != nil {
+			sandbox := cloneSandbox(*s.Sandbox)
+			cp.Sandbox = &sandbox
+		}
 		clone.Servers[name] = &cp
 	}
 	clone.Logging.File = expandEnv(c.Logging.File)
@@ -583,7 +639,27 @@ func (c *Config) Expanded() *Config {
 	clone.Security.OCR.Command = expandEnv(c.Security.OCR.Command)
 	clone.Security.OCR.Languages = expandEnv(c.Security.OCR.Languages)
 	clone.Authorization = cloneAuthorization(c.Authorization)
+	clone.Sandbox = cloneSandbox(c.Sandbox)
 	return &clone
+}
+
+func cloneSandbox(s Sandbox) Sandbox {
+	clone := s
+	clone.Env.Inherit = append([]string(nil), s.Env.Inherit...)
+	clone.Read = expandPaths(s.Read)
+	clone.Write = expandPaths(s.Write)
+	return clone
+}
+
+func expandPaths(paths []string) []string {
+	if paths == nil {
+		return nil
+	}
+	out := make([]string, len(paths))
+	for i, path := range paths {
+		out[i] = expandEnv(path)
+	}
+	return out
 }
 
 // cloneAuthorization makes a deep copy of the policy so the runtime view cannot
@@ -801,6 +877,12 @@ func (c *Config) applyDefaults() {
 	if c.Authorization.Default == "" {
 		c.Authorization.Default = def.Authorization.Default
 	}
+	if c.Sandbox.Mode == "" {
+		c.Sandbox.Mode = def.Sandbox.Mode
+	}
+	if c.Sandbox.Network == "" {
+		c.Sandbox.Network = def.Sandbox.Network
+	}
 	for _, s := range c.Servers {
 		if s == nil {
 			continue
@@ -952,6 +1034,7 @@ func (c *Config) Validate() error {
 	}
 
 	declared := make(map[string]bool, len(c.Credentials))
+	credentialEnv := make(map[string]bool)
 	for _, name := range c.credentialNames() {
 		cred := c.Credentials[name]
 		if !credential.ValidName(name) {
@@ -977,6 +1060,7 @@ func (c *Config) Validate() error {
 			if !validEnvName(cred.Name) {
 				return fmt.Errorf("credential %q: invalid environment variable name %q", name, cred.Name)
 			}
+			credentialEnv[cred.Name] = true
 		case CredentialSourceFile:
 			if cred.Name != "" {
 				return fmt.Errorf("credential %q: name is not valid for source file", name)
@@ -994,6 +1078,9 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("credential %q: unknown source %q (want env or file)", name, cred.Source)
 		}
 		declared[name] = true
+	}
+	if err := validateSandbox("sandbox", c.Sandbox, true, credentialEnv); err != nil {
+		return err
 	}
 
 	seenTokenFiles := map[string]string{}
@@ -1059,6 +1146,14 @@ func (c *Config) Validate() error {
 		default:
 			return fmt.Errorf("server %q: unknown transport %q", name, s.Transport)
 		}
+		if s.Sandbox != nil {
+			if s.Transport != TransportStdio {
+				return fmt.Errorf("server %q: sandbox is only valid for stdio servers", name)
+			}
+			if err := validateSandbox(fmt.Sprintf("server %q sandbox", name), *s.Sandbox, false, credentialEnv); err != nil {
+				return err
+			}
+		}
 		switch s.Restart {
 		case "", RestartOnFailure, RestartAlways, RestartNever:
 		default:
@@ -1082,6 +1177,148 @@ func (c *Config) Validate() error {
 		return err
 	}
 	return nil
+}
+
+// validateSandbox checks a global or per-server sandbox policy. Global policies
+// may set mode, network, inherited environment and limits; filesystem grants
+// are intentionally server-scoped.
+func validateSandbox(field string, s Sandbox, global bool, credentialEnv map[string]bool) error {
+	switch s.Mode {
+	case "", SandboxModeEnforce, SandboxModeOff:
+	default:
+		return fmt.Errorf("%s.mode must be %q or %q", field, SandboxModeEnforce, SandboxModeOff)
+	}
+	switch s.Network {
+	case "", SandboxNetworkNone, SandboxNetworkHost:
+	default:
+		return fmt.Errorf("%s.network must be %q or %q", field, SandboxNetworkNone, SandboxNetworkHost)
+	}
+	if global && (len(s.Read) > 0 || len(s.Write) > 0) {
+		return fmt.Errorf("%s.read and %s.write are only valid on individual stdio servers", field, field)
+	}
+	seenEnv := map[string]bool{}
+	for i, name := range s.Env.Inherit {
+		if !validEnvName(name) {
+			return fmt.Errorf("%s.env.inherit[%d]: invalid environment variable name %q", field, i, name)
+		}
+		if seenEnv[name] {
+			return fmt.Errorf("%s.env.inherit[%d]: duplicate variable %q", field, i, name)
+		}
+		if sandboxReservedEnv(name) {
+			return fmt.Errorf("%s.env.inherit[%d]: %q is managed by the sandbox", field, i, name)
+		}
+		if credentialEnv[name] {
+			return fmt.Errorf("%s.env.inherit[%d]: %q is a credential source and must be passed through server env instead", field, i, name)
+		}
+		seenEnv[name] = true
+	}
+	if err := validateSandboxPaths(field+".read", s.Read, false); err != nil {
+		return err
+	}
+	if err := validateSandboxPaths(field+".write", s.Write, true); err != nil {
+		return err
+	}
+	if err := validateSandboxLimits(field+".limits", s.Limits); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateSandboxPaths(field string, paths []string, write bool) error {
+	seen := map[string]bool{}
+	for i, p := range paths {
+		if p == "" {
+			return fmt.Errorf("%s[%d]: path must not be empty", field, i)
+		}
+		if strings.TrimSpace(p) != p {
+			return fmt.Errorf("%s[%d]: path must not have leading or trailing whitespace", field, i)
+		}
+		if strings.ContainsAny(p, "\x00\r\n") {
+			return fmt.Errorf("%s[%d]: path contains an invalid character", field, i)
+		}
+		if strings.Contains(p, "${") {
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			return fmt.Errorf("%s[%d]: path must be absolute", field, i)
+		}
+		if filepath.Clean(p) != p {
+			return fmt.Errorf("%s[%d]: path must be clean (%q)", field, i, filepath.Clean(p))
+		}
+		if p == "/" {
+			return fmt.Errorf("%s[%d]: the host root cannot be granted", field, i)
+		}
+		if err := rejectDynamicGrant(p, write); err != nil {
+			return fmt.Errorf("%s[%d]: %w", field, i, err)
+		}
+		if seen[p] {
+			return fmt.Errorf("%s[%d]: duplicate path %q", field, i, p)
+		}
+		seen[p] = true
+	}
+	return nil
+}
+
+func rejectDynamicGrant(path string, write bool) error {
+	for _, root := range []string{"/proc", "/sys", "/dev", "/run"} {
+		if path == root || strings.HasPrefix(path, root+"/") {
+			return fmt.Errorf("path %q is managed by the sandbox and cannot be granted", path)
+		}
+	}
+	if !write {
+		for _, root := range []string{"/etc", "/home", "/root", "/var", "/tmp", "/var/tmp"} {
+			if path == root {
+				return fmt.Errorf("refusing to grant the whole %s tree read-only", root)
+			}
+		}
+		if home, err := os.UserHomeDir(); err == nil && filepath.Clean(home) == path {
+			return fmt.Errorf("refusing to grant the home directory itself read-only")
+		}
+		return nil
+	}
+	for _, root := range []string{"/boot", "/etc", "/home", "/root", "/usr", "/var", "/tmp", "/var/tmp"} {
+		if path == root {
+			return fmt.Errorf("refusing to grant the whole %s tree read-write", root)
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.Clean(home) == path {
+		return fmt.Errorf("refusing to grant the home directory itself read-write")
+	}
+	return nil
+}
+
+func validateSandboxLimits(field string, l SandboxLimits) error {
+	values := []struct {
+		name  string
+		value int64
+		max   int64
+	}{
+		{"cpu_seconds", l.CPUSeconds, 1 << 32},
+		{"file_size_mb", l.FileSizeMB, 1 << 30},
+		{"open_files", l.OpenFiles, 1 << 24},
+		{"memory_mb", l.MemoryMB, 1 << 30},
+		{"processes", l.Processes, 1 << 20},
+	}
+	for _, v := range values {
+		if v.value < 0 {
+			return fmt.Errorf("%s.%s must not be negative", field, v.name)
+		}
+		if v.value > v.max {
+			return fmt.Errorf("%s.%s exceeds the maximum of %d", field, v.name, v.max)
+		}
+	}
+	return nil
+}
+
+func sandboxReservedEnv(name string) bool {
+	upper := strings.ToUpper(name)
+	switch upper {
+	case "PATH", "HOME", "PWD", "TMPDIR", "TMP", "TEMP", "USER", "LOGNAME",
+		"SHELL", "OUTPOST_SANDBOX":
+		return true
+	}
+	return strings.HasPrefix(upper, "XDG_") || strings.HasPrefix(upper, "OUTPOST_") ||
+		strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_")
 }
 
 // validateAuthorization validates the per-principal policy against the

@@ -59,7 +59,7 @@ func TestBuildTransportRejectsInvalidHTTPURL(t *testing.T) {
 	if _, err := buildTransport(context.Background(), "remote", config.Server{
 		Transport: config.TransportHTTP,
 		URL:       "localhost:3000/mcp",
-	}, nil, "", slog.Default()); err == nil {
+	}, nil, "", config.Sandbox{Mode: config.SandboxModeOff}, slog.Default()); err == nil {
 		t.Fatal("expected an error for a relative HTTP URL")
 	}
 }
@@ -89,7 +89,7 @@ func TestBuildTransportStripsCredentialEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport, err := buildTransport(context.Background(), "local", *cfg.Servers["local"], creds, "/tmp/config.yaml", slog.Default())
+	transport, err := buildTransport(context.Background(), "local", *cfg.Servers["local"], creds, "/tmp/config.yaml", config.Sandbox{Mode: config.SandboxModeOff}, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestBuildTransportBearerAuth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport, err := buildTransport(context.Background(), "remote", *cfg.Servers["remote"], creds, "/tmp/config.yaml", slog.Default())
+	transport, err := buildTransport(context.Background(), "remote", *cfg.Servers["remote"], creds, "/tmp/config.yaml", config.Sandbox{Mode: config.SandboxModeOff}, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestBuildTransportConvertsURLUserinfo(t *testing.T) {
 		Transport: config.TransportHTTP,
 		URL:       "https://user:pass@example.com/mcp",
 	}
-	transport, err := buildTransport(context.Background(), "remote", srv, nil, "/tmp/config.yaml", slog.Default())
+	transport, err := buildTransport(context.Background(), "remote", srv, nil, "/tmp/config.yaml", config.Sandbox{Mode: config.SandboxModeOff}, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestBuildTransportOAuthRuntimeHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport, err := buildTransport(context.Background(), "remote", *cfg.Servers["remote"], creds, "/tmp/config.yaml", slog.Default())
+	transport, err := buildTransport(context.Background(), "remote", *cfg.Servers["remote"], creds, "/tmp/config.yaml", config.Sandbox{Mode: config.SandboxModeOff}, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}

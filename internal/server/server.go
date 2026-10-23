@@ -23,6 +23,7 @@ import (
 	"github.com/ADPer0705/outpost/internal/gateway"
 	"github.com/ADPer0705/outpost/internal/health"
 	"github.com/ADPer0705/outpost/internal/interceptor"
+	"github.com/ADPer0705/outpost/internal/sandbox"
 	"github.com/ADPer0705/outpost/internal/security"
 	"github.com/ADPer0705/outpost/internal/security/detector/worker"
 	"github.com/ADPer0705/outpost/internal/security/mcpguard"
@@ -58,6 +59,7 @@ type Server struct {
 	gateway   *gateway.Gateway
 	verifier  *agent.Verifier
 	inspector *security.Inspector
+	sandbox   *sandbox.HostStatus
 
 	httpServer *http.Server
 }
@@ -85,6 +87,14 @@ func New(cfg *config.Config, cfgPath string) (*Server, error) {
 	if preflightErr != nil {
 		return nil, fmt.Errorf("resolving upstream credentials: %w", preflightErr)
 	}
+	var sandboxHost *sandbox.HostStatus
+	if sandbox.AnyEnabled(cfg) {
+		status, err := sandbox.Preflight()
+		if err != nil {
+			return nil, fmt.Errorf("stdio sandbox preflight: %w", err)
+		}
+		sandboxHost = &status
+	}
 	verifier, err := agent.NewVerifier(cfg)
 	if err != nil {
 		return nil, err
@@ -104,9 +114,28 @@ func New(cfg *config.Config, cfgPath string) (*Server, error) {
 		metrics:  telemetry.NewMetrics(),
 		bus:      telemetry.NewBus(),
 		verifier: verifier,
+		sandbox:  sandboxHost,
 	}
 	if logCloser != nil {
 		s.closers = append(s.closers, logCloser.Close)
+	}
+	if sandboxHost != nil {
+		log.Info("stdio sandbox preflight passed",
+			"backend", "bubblewrap",
+			"bubblewrap", sandboxHost.BwrapVersion,
+			"landlock_abi", sandboxHost.LandlockABI)
+	}
+	for _, name := range cfg.ServerNames() {
+		server := cfg.Servers[name]
+		if server == nil || !server.Enabled || server.Transport != config.TransportStdio {
+			continue
+		}
+		effective := sandbox.Effective(cfg, server)
+		if effective.Mode == config.SandboxModeOff {
+			log.Warn("stdio server is running without an OS sandbox", "server", name)
+		} else if effective.Network == config.SandboxNetworkHost {
+			log.Warn("stdio sandbox uses the host network", "server", name)
+		}
 	}
 
 	auditPath, err := cfg.AuditPath(cfgPath)
@@ -395,6 +424,7 @@ func (s *Server) updateSecurityGauge() {
 }
 
 func (s *Server) securityHealth() *health.Security {
+	sandboxStatus := s.sandboxHealth()
 	if s.inspector == nil {
 		return &health.Security{
 			Status: health.StatusDegraded,
@@ -402,7 +432,8 @@ func (s *Server) securityHealth() *health.Security {
 				Status: health.StatusDegraded,
 				Error:  "security inspector is not configured",
 			},
-			OCR: health.OCR{Status: "disabled"},
+			OCR:     health.OCR{Status: "disabled"},
+			Sandbox: sandboxStatus,
 		}
 	}
 	status := s.inspector.Status()
@@ -425,6 +456,9 @@ func (s *Server) securityHealth() *health.Security {
 			securityStatus = health.StatusDegraded
 		}
 	}
+	if sandboxStatus.Status == health.StatusDegraded {
+		securityStatus = health.StatusDegraded
+	}
 	return &health.Security{
 		Status: securityStatus,
 		PromptInjection: health.Detector{
@@ -436,7 +470,44 @@ func (s *Server) securityHealth() *health.Security {
 			CheckedAt: status.CheckedAt,
 			Error:     status.Error,
 		},
-		OCR: ocrStatus,
+		OCR:     ocrStatus,
+		Sandbox: sandboxStatus,
+	}
+}
+
+// sandboxHealth summarizes the effective policy for enabled stdio upstreams.
+func (s *Server) sandboxHealth() health.Sandbox {
+	result := health.Sandbox{Status: health.StatusNotConfigured}
+	if s.cfg == nil {
+		return result
+	}
+	for _, name := range s.cfg.ServerNames() {
+		server := s.cfg.Servers[name]
+		if server == nil || !server.Enabled || server.Transport != config.TransportStdio {
+			continue
+		}
+		if sandbox.Effective(s.cfg, server).Mode == config.SandboxModeEnforce {
+			result.Enforced++
+		} else {
+			result.Disabled++
+		}
+	}
+	switch {
+	case result.Enforced == 0 && result.Disabled == 0:
+		return result
+	case result.Enforced == 0:
+		result.Status = health.StatusDisabled
+		return result
+	case s.sandbox == nil:
+		result.Status = health.StatusDegraded
+		result.Error = "sandbox preflight did not run"
+		return result
+	default:
+		result.Status = health.StatusOK
+		result.Backend = "bubblewrap"
+		result.Version = s.sandbox.BwrapVersion
+		result.LandlockABI = s.sandbox.LandlockABI
+		return result
 	}
 }
 
@@ -514,6 +585,8 @@ func buildHealthResponse(snaps []upstream.Snapshot, securityStatus ...*health.Se
 			ResourceTemplates: len(sn.ResourceTemplates),
 			Restarts:          sn.Restarts,
 			Error:             sn.Error,
+			SandboxMode:       sn.SandboxMode,
+			SandboxNetwork:    sn.SandboxNetwork,
 		})
 	}
 

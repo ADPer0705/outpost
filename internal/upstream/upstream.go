@@ -16,6 +16,7 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/credential/resolver"
 	"github.com/ADPer0705/outpost/internal/oauth"
+	"github.com/ADPer0705/outpost/internal/sandbox"
 	"github.com/ADPer0705/outpost/internal/telemetry"
 	"github.com/ADPer0705/outpost/internal/version"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -63,6 +64,10 @@ type Snapshot struct {
 	DiscoveryErrors map[string]string
 	ConnectedAt     time.Time
 	Restarts        int
+	// SandboxMode and SandboxNetwork are effective for stdio servers and empty
+	// for HTTP upstreams.
+	SandboxMode    string
+	SandboxNetwork string
 }
 
 // Manager owns every upstream connection.
@@ -578,7 +583,7 @@ func (sc *ServerConn) connect(ctx context.Context) error {
 		},
 	)
 
-	transport, err := buildTransport(ctx, sc.name, sc.cfg, sc.mgr.creds, sc.mgr.cfgPath, sc.mgr.log)
+	transport, err := buildTransport(ctx, sc.name, sc.cfg, sc.mgr.creds, sc.mgr.cfgPath, sc.mgr.cfg.Sandbox, sc.mgr.log)
 	if err != nil {
 		return err
 	}
@@ -841,6 +846,15 @@ func (sc *ServerConn) snapshot() Snapshot {
 	}
 	if sc.err != nil {
 		s.Error = sc.err.Error()
+	}
+	if sc.cfg.Transport == config.TransportStdio {
+		var global config.Sandbox
+		if sc.mgr != nil {
+			global = sc.mgr.cfg.Sandbox
+		}
+		effective := sandbox.EffectiveFrom(global, &sc.cfg)
+		s.SandboxMode = effective.Mode
+		s.SandboxNetwork = effective.Network
 	}
 	return s
 }

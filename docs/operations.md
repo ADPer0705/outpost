@@ -41,6 +41,12 @@ variable or unreadable file is a startup error. A missing or expired OAuth
 token is not: the upstream starts degraded until you run `outpost auth login`
 and reconnect or restart. `serve` never prompts or opens a browser.
 
+If any enabled stdio server has the sandbox enforced, startup also runs the
+Bubblewrap preflight described below. A missing or too-old `bwrap`, unavailable
+user namespaces, a failed sandbox probe or an invalid path grant aborts startup;
+Outpost does not fall back to an unsandboxed process. Servers with
+`sandbox.mode: off` log a warning and remain visible as disabled in health.
+
 Outpost then starts its mandatory prompt-injection detector worker. If the
 configured model artifacts are missing, the worker cannot start, or its probe
 does not report exactly `SAFE` and `INJECTION`, startup fails with `mandatory
@@ -76,6 +82,64 @@ closes upstream sessions and waits for child processes, then closes the audit
 and log files. On Unix, configured stdio children are terminated as a process
 group so grandchildren do not leak.
 
+## Sandbox operations
+
+Check the host once before first run, after a kernel or Bubblewrap upgrade, and
+whenever startup reports a sandbox preflight failure:
+
+```sh
+outpost sandbox check
+outpost sandbox check --json
+```
+
+The command checks Bubblewrap (`>= 0.6.1`), unprivileged user namespaces,
+seccomp, the Landlock ABI and runs a real probe through the same wrapper used
+for stdio servers. Use `OUTPOST_BWRAP=/absolute/path/to/bwrap` when the binary
+is not on `PATH`. If the probe fails, fix the host (install Bubblewrap, enable
+user namespaces, adjust an AppArmor restriction) rather than disabling the
+sandbox.
+
+Each stdio server gets a private workspace at
+`<config-dir>/sandboxes/<server>` unless `dir` is configured. The workspace
+persists across restarts and contains `.cache`, `.config`, `.local/share`,
+`.local/state` and `.run`; it is mounted at `/home/sandbox`. Back it up or remove
+it as appropriate for the server. Host paths needed by the server must be
+declared with `sandbox.read` or `sandbox.write`; there is no implicit access to
+the host working directory, `$HOME` or `/tmp`.
+
+`/health` reports the aggregate sandbox state in
+`security.sandbox` and per-upstream effective values in `sandboxMode` and
+`sandboxNetwork` for stdio servers:
+
+```json
+"security": {
+  "sandbox": {
+    "status": "ok",
+    "backend": "bubblewrap",
+    "version": "0.12.0",
+    "landlockABI": 6,
+    "enforced": 2,
+    "disabled": 0
+  }
+}
+```
+
+`status` is `ok` when at least one stdio server is enforced and preflight
+succeeded, `disabled` when all enabled stdio servers opted out, `degraded` if
+enforcement is expected but no probe result is available, and `not_configured`
+when there are no enabled stdio servers. A non-zero `disabled` count alongside
+`ok` means a mixed policy; `outpost status` prints the same information in its
+security summary and table. The server log also emits a warning for each
+explicit opt-out and for `network: host`.
+
+Migration from `0.3.0`: the sandbox defaults to `enforce`, so configs with stdio
+servers that do not mention `sandbox` will now require Bubblewrap. Run `outpost
+sandbox check` first. If a stdio server cannot run under the default policy, add
+narrow grants or set `network: host`; use `sandbox.mode: off` only as an
+explicit, health-visible compatibility escape hatch. `npx`/`uvx` downloads do not
+work with the default `network: none`; preinstall the package or opt into host
+networking for that server.
+
 ## Health and status
 
 ```sh
@@ -106,7 +170,15 @@ The response contains:
     "labels": ["INJECTION", "SAFE"],
     "checked_at": "..."
   },
-  "ocr": {"status": "disabled", "enabled": false}
+  "ocr": {"status": "disabled", "enabled": false},
+  "sandbox": {
+    "status": "ok",
+    "backend": "bubblewrap",
+    "version": "0.12.0",
+    "landlockABI": 6,
+    "enforced": 2,
+    "disabled": 0
+  }
 }
 ```
 
@@ -116,9 +188,10 @@ fields; they are sanitized and never include flagged content.
 
 The response includes total/configured, enabled, disabled and ready counts, and
 per-upstream status, transport, discovered feature counts, restart count and
-the last connection/refresh error. Ready upstreams also include capability
-status, mode, pending/removed counts and any capability error. Disabled
-upstreams do not affect the aggregate status.
+the last connection/refresh error. Stdio upstreams also carry `sandboxMode` and
+`sandboxNetwork`. Ready upstreams also include capability status, mode,
+pending/removed counts and any capability error. Disabled upstreams do not
+affect the aggregate status.
 
 Feature counts in `/health` are the **discovered** lists. Features that were
 skipped during registration (invalid names, collisions, invalid schemas,
@@ -564,6 +637,15 @@ its authorization entry; rotating a token preserves its rules.
 | `outpost_refresh` is missing | Grant it explicitly: `server: outpost`, `kinds: [tool]`, `names: [outpost_refresh]` |
 | `outpost_refresh` refreshes fewer servers than expected | A no-argument refresh only includes ready servers visible to the caller; grant the `server` kind or a capability for the others, or name a not-ready server to attempt recovery |
 | `outpost status` cannot connect | Outpost is running in HTTP mode and `--endpoint`/`listen.http` point at the right host and port; health is unauthenticated |
+| Startup fails with `sandbox preflight` | Run `outpost sandbox check`; install Bubblewrap `>= 0.6.1`, enable unprivileged user namespaces, or set `OUTPOST_BWRAP` to the correct binary |
+| `outpost must run as an unprivileged user` | Run Outpost as a dedicated non-root account; do not use `sandbox.mode: off` merely to bypass this check |
+| `bwrap: setting up uid map: Permission denied` | Unprivileged user namespaces are blocked (for example by an AppArmor restriction); fix the host policy or explicitly set `sandbox.mode: off` after accepting the risk |
+| A sandboxed server cannot find its command or libraries | The command must be under a system runtime prefix (`/usr`, `/opt`, `/snap`, or a project `dir`); home-installed commands need an explicit `sandbox.read` grant; relative commands resolve against `dir` |
+| A sandboxed server cannot see project files | Add absolute `sandbox.read`/`sandbox.write` grants; the host working directory and `$HOME` are not inherited; `dir` is writable when configured |
+| `npx`/`uvx` fails to download inside the sandbox | Default `network: none`; preinstall the package or set `sandbox.network: host` for that server |
+| Server works with sandbox off but fails enabled | Check stderr for `outpost sandbox:`; run `sandbox check`; inspect whether it needs another path, a writable `dir`, host DNS, or more `open_files`/`memory_mb` |
+| `security.sandbox.status` is `disabled` | Every enabled stdio server has `sandbox.mode: off`; expected only when explicitly opted out |
+| A different server works but one fails | Sandbox policies are per-server; compare `sandbox` blocks and path grants |
 | stdio client fails to initialize | Logs must be on stderr; no wrapper prints to stdout; the configured upstream command is executable |
 | Upstream repeatedly restarts | Inspect the `error` field and structured logs; verify command, URL, headers and environment; check timeout |
 | Startup says a credential is missing | Declare it with `credential add` or fix the environment/file source; `credential list` shows whether the source is available; only enabled servers are checked |

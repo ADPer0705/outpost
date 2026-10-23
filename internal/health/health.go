@@ -8,9 +8,11 @@ const Path = "/health"
 
 // Aggregate health states reported by the health endpoint.
 const (
-	StatusOK       = "ok"
-	StatusStarting = "starting"
-	StatusDegraded = "degraded"
+	StatusOK            = "ok"
+	StatusStarting      = "starting"
+	StatusDegraded      = "degraded"
+	StatusDisabled      = "disabled"
+	StatusNotConfigured = "not_configured"
 )
 
 // Response is the body returned by the health endpoint.
@@ -32,6 +34,19 @@ type Security struct {
 	Status          string   `json:"status"`
 	PromptInjection Detector `json:"prompt_injection"`
 	OCR             OCR      `json:"ocr"`
+	Sandbox         Sandbox  `json:"sandbox"`
+}
+
+// Sandbox reports the host sandbox backend and how many stdio upstreams use
+// enforced isolation versus an explicit opt-out.
+type Sandbox struct {
+	Status      string `json:"status"`
+	Backend     string `json:"backend,omitempty"`
+	Version     string `json:"version,omitempty"`
+	LandlockABI int    `json:"landlockABI,omitempty"`
+	Enforced    int    `json:"enforced"`
+	Disabled    int    `json:"disabled"`
+	Error       string `json:"error,omitempty"`
 }
 
 // Detector reports the prompt-injection classifier's health.
@@ -64,6 +79,11 @@ type Upstream struct {
 	ResourceTemplates int    `json:"resourceTemplates"`
 	Restarts          int    `json:"restarts,omitempty"`
 	Error             string `json:"error,omitempty"`
+
+	// SandboxMode is "enforce" or "off" for stdio servers. HTTP upstreams leave
+	// these fields empty.
+	SandboxMode    string `json:"sandboxMode,omitempty"`
+	SandboxNetwork string `json:"sandboxNetwork,omitempty"`
 
 	// Capability integrity state. These fields are absent when the server is
 	// not ready or integrity management is not configured.

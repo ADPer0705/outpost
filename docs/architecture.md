@@ -8,13 +8,13 @@ Outpost is a process that owns two kinds of MCP connections at once:
 - **Upstream-facing:** one MCP client per configured server, over stdio or
   Streamable HTTP.
 
-The design goal in `0.3.0` is transparent forwarding with mandatory security
-inspection, explicit ownership of upstream credentials, an operator-approved
-capability baseline and fail-closed per-agent capability authorization. Names,
-arguments, metadata, input-required state and result content are preserved as
-far as the MCP wire types allow; only names and resource URIs are deliberately
-rewritten to avoid collisions, and content that the security layer refuses is
-not forwarded. The security design is layered:
+The design goal in `0.4.0` is transparent forwarding with mandatory security
+inspection, fail-closed stdio sandboxing, explicit ownership of upstream
+credentials, an operator-approved capability baseline and fail-closed per-agent
+capability authorization. Names, arguments, metadata, input-required state and
+result content are preserved as far as the MCP wire types allow; only names and
+resource URIs are deliberately rewritten to avoid collisions, and content that
+the security layer refuses is not forwarded. The security design is layered:
 generic artifact/detector/OCR primitives live in `internal/security`, MCP-specific
 extraction and policy live in `internal/security/mcpguard`, capability
 fingerprinting and trust decisions live in `internal/capability`, per-principal
@@ -36,6 +36,7 @@ through to agents.
 | Authorization | `internal/authorization` | Compile per-principal roles/rules, deny-overrides evaluation, exposed-name glob matching |
 | Upstream manager | `internal/upstream` | Supervise connections, discover and cache feature lists, forward requests |
 | Transports | `internal/upstream/transport.go` | Build stdio and Streamable HTTP clients; inject credentials/headers; manage child process groups |
+| Stdio sandbox | `internal/sandbox` | Build Bubblewrap launches, private workspace and policy; verify namespaces, capabilities, seccomp, Landlock and rlimits in the helper |
 | Router | `internal/router` | Map exposed tool/prompt names and resource URIs back to upstream items |
 | Gateway | `internal/gateway` | Per-principal agent-facing MCP server views, policy-filtered reconciliation, forwarding and URI rewriting |
 | Interceptors | `internal/interceptor` | Request lifecycle seam; mandatory security enforcement, audit and metrics |
@@ -74,15 +75,18 @@ startup and never downloads anything itself.
 2. `server.New` expands `${VAR}` references, validates the runtime config,
    checks that no two OAuth servers share a token path, constructs the
    credential resolver and preflights static credentials for enabled servers.
-   It then resolves the installed model artifacts, opens the audit trail and
-   log sinks, and constructs the detector worker client, optional OCR
-   extractor, inspector and interceptor chain.
+   If any enabled stdio server uses the sandbox, it runs the Bubblewrap probe
+   before starting the detector; failure aborts startup. It then resolves the
+   installed model artifacts, opens the audit trail and log sinks, and
+   constructs the detector worker client, optional OCR extractor, inspector
+   and interceptor chain.
 3. Outpost starts the detector worker and probes it. The worker must start and
    report exactly `SAFE` and `INJECTION`. Failure is fatal: there is no
    unprotected mode.
-4. `Server.Run` starts one supervisor for each enabled upstream. Each
-   connection resolves static credentials and loads any OAuth token. Missing or
-   expired OAuth tokens degrade the upstream rather than failing startup.
+4. `Server.Run` starts one supervisor for each enabled upstream. Each stdio
+   connection builds a fresh Bubblewrap command, private policy and workspace;
+   each HTTP connection resolves headers or OAuth state. Missing or expired
+   OAuth tokens degrade the upstream rather than failing startup.
 5. Outpost waits up to **five seconds** for every enabled upstream to become
    ready. This makes the first agent `tools/list` include upstream features
    instead of only Outpost's built-ins. If the deadline expires, Outpost logs a
@@ -98,6 +102,30 @@ startup and never downloads anything itself.
 
 The readiness wait is bounded; it is not a requirement that every upstream be
 healthy. A broken upstream is reported in `/health` and the discovery tools.
+
+## Stdio sandbox
+
+Enabled stdio servers are wrapped in Bubblewrap before they are handed to the
+MCP SDK. The effective policy merges the global `sandbox` block with the
+server's overrides. `sandbox.Command` resolves the executable and grants,
+creates or reuses the private workspace, writes a policy file, and constructs
+the mount/namespace arguments. The child command is Outpost's own binary in
+hidden `__sandbox-exec` mode; that helper verifies the namespaces, applies
+rlimits, Landlock and seccomp, checks capabilities and `no_new_privs` again, and
+only then calls `execve` for the upstream.
+
+The policy file contains only the server name, network mode, path rules and
+limits. Server environment values, resolved credentials and command arguments
+stay in the sanitized process environment and argv; they are never serialized
+to the policy file. The workspace is
+`<config-dir>/sandboxes/<server>` unless `dir` is set. The returned cleanup
+function removes the temporary policy directory when the connection closes.
+
+Preflight is deliberately separate from per-connection construction. It runs a
+real probe through Bubblewrap and the same helper, which makes a missing
+backend, blocked user namespaces, seccomp failure or unusable Landlock a startup
+error rather than a later surprise. `sandbox.AnyEnabled` determines whether the
+probe is required; explicit opt-outs are reported in health and logs.
 
 ## Upstream authentication
 
@@ -361,8 +389,8 @@ copy, never the raw upstream snapshot.
 
 - No legacy HTTP+SSE, WebSocket or multi-version compatibility shim beyond what
   the Go SDK provides.
-- No multi-turn semantic attack detection, taint tracking, sandboxing,
-  argument-level authorization or rate limiting. Capability authorization is
+- No multi-turn semantic attack detection, taint tracking, HTTP-upstream
+  sandboxing, argument-level authorization or rate limiting. Capability authorization is
   per-agent and fail-closed, but it does not inspect arguments or results.
 - No runtime behavior monitoring or attestation behind an approved capability
   definition. Capability integrity compares advertised definitions, not what a

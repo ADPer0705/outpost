@@ -3,6 +3,73 @@
 All notable changes to Outpost are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-10-23
+
+Adds Linux-first, fail-closed Bubblewrap sandboxing for stdio upstreams. A
+`stdio` server is now isolated by default; if the sandbox backend or probe is
+unavailable, Outpost refuses to start instead of silently launching an
+unrestricted child.
+
+### Added
+
+- Top-level and per-server `sandbox` configuration. `mode` defaults to
+  `enforce`; `off` is the only explicit opt-out. `network` defaults to `none`
+  (a private network namespace with loopback only); `host` is an explicit
+  opt-in. A server-level policy overrides mode/network and can add grants and
+  limits.
+- Bubblewrap launcher with private user, mount, PID, IPC and UTS namespaces;
+  optional private network; private `/proc`, `/dev`, `/tmp`, `/run` and
+  `/var/tmp`; a clean environment; dropped capabilities; `no_new_privs`; a
+  seccomp deny-list; Landlock filesystem rules on ABI 2 or newer; and hard
+  rlimits for core dumps, open files, CPU, file size, address space and process
+  count.
+- Persistent per-server workspaces at `<config-dir>/sandboxes/<server>` mounted
+  at `/home/sandbox`, or the configured `dir` as a writable working directory.
+  Absolute `sandbox.read` and `sandbox.write` grants expose additional host
+  paths. A path in both lists is mounted read-write.
+- A hidden in-sandbox helper verifies namespaces, capabilities,
+  `no_new_privs`, seccomp and network isolation before `execve`. The preflight
+  probe runs a real command through the same wrapper.
+- `outpost sandbox check [--json]` and the `OUTPOST_BWRAP` override.
+  `server add` accepts `--sandbox-mode`, `--sandbox-network`, `--sandbox-read`,
+  `--sandbox-write`, `--sandbox-inherit-env` and `--no-sandbox`.
+- Sandbox backend, version, Landlock ABI, enforced/disabled counts and
+  per-upstream effective mode/network in `/health`; sandbox columns in
+  `outpost server list` and `outpost status`.
+- Startup warnings for explicit opt-outs and `network: host`, plus e2e coverage
+  for enforced isolation, sandbox health and fail-closed startup.
+
+### Security
+
+- Bubblewrap `0.6.1` or newer is required. Outpost refuses to run the sandbox
+  as root, and refuses to launch a stdio server if user namespaces, the probe,
+  seccomp, Landlock setup on supported kernels or a configured path grant
+  fails.
+- Host data paths are hidden unless explicitly granted. Writable grants that
+  contain the Outpost executable, config or Bubblewrap launcher are rejected so
+  a sandboxed server cannot replace control-plane inputs for a future launch.
+- Credentials are never written to the sandbox policy file or Bubblewrap
+  command line. Declared credential environment variables are stripped from the
+  inherited environment; only resolved server env values are injected.
+- The sandbox is a containment layer, not a trust decision. A compromised
+  Outpost process, a hostile kernel, `network: host`, writable grants, or an
+  explicit `mode: off` are outside its boundary.
+
+### Notes
+
+- **Upgrade impact:** stdio servers now require Bubblewrap and working
+  unprivileged user namespaces. Run `outpost sandbox check` after upgrading.
+  Add `sandbox: {mode: off}` (or `--no-sandbox` for one server) only as a
+  deliberate compatibility escape hatch; it is logged and reported as
+  `security.sandbox.status: disabled`.
+- `npx`/`uvx` style runtime downloads do not work with the default
+  `network: none`. Preinstall the package or set `network: host` for that
+  server.
+- The Linux `Pdeathsig` process attribute was removed from stdio launches;
+  Bubblewrap's `--die-with-parent` and process-group cleanup handle parent
+  death instead.
+- The version is `0.4.0`.
+
 ## [0.3.0] - 2026-10-22
 
 Adds fail-closed per-agent capability authorization. Every configured agent,

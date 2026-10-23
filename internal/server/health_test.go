@@ -11,6 +11,7 @@ import (
 	"github.com/ADPer0705/outpost/internal/capability"
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/health"
+	"github.com/ADPer0705/outpost/internal/sandbox"
 	"github.com/ADPer0705/outpost/internal/security"
 	"github.com/ADPer0705/outpost/internal/upstream"
 )
@@ -102,17 +103,19 @@ func TestBuildHealthResponse(t *testing.T) {
 
 func TestBuildHealthResponseDetails(t *testing.T) {
 	got := buildHealthResponse([]upstream.Snapshot{{
-		Name:      "echo",
-		Enabled:   true,
-		Transport: "stdio",
-		Status:    upstream.StatusReady,
-		Restarts:  2,
+		Name:           "echo",
+		Enabled:        true,
+		Transport:      "stdio",
+		Status:         upstream.StatusReady,
+		Restarts:       2,
+		SandboxMode:    config.SandboxModeEnforce,
+		SandboxNetwork: config.SandboxNetworkNone,
 	}})
 	if len(got.Upstreams) != 1 {
 		t.Fatalf("upstreams = %d", len(got.Upstreams))
 	}
 	up := got.Upstreams[0]
-	if !up.Enabled || up.Transport != "stdio" || up.Restarts != 2 {
+	if !up.Enabled || up.Transport != "stdio" || up.Restarts != 2 || up.SandboxMode != config.SandboxModeEnforce || up.SandboxNetwork != config.SandboxNetworkNone {
 		t.Fatalf("upstream = %+v", up)
 	}
 }
@@ -285,6 +288,39 @@ func (o *healthOCR) Name() string { return "fake-ocr" }
 
 func (o *healthOCR) Extract(context.Context, string, []byte) (string, error) {
 	return "recognized text", o.err
+}
+
+func TestSandboxHealth(t *testing.T) {
+	cfg := config.Default()
+	cfg.Sandbox.Mode = config.SandboxModeOff
+	cfg.Servers["local"] = &config.Server{Enabled: true, Transport: config.TransportStdio, Command: "/bin/echo"}
+	s := &Server{cfg: cfg}
+	got := s.sandboxHealth()
+	if got.Status != health.StatusDisabled || got.Disabled != 1 || got.Enforced != 0 {
+		t.Fatalf("disabled sandbox health = %+v", got)
+	}
+
+	cfg = config.Default()
+	cfg.Servers["local"] = &config.Server{Enabled: true, Transport: config.TransportStdio, Command: "/bin/echo"}
+	cfg.Servers["remote"] = &config.Server{Enabled: true, Transport: config.TransportHTTP, URL: "https://example.com/mcp"}
+	s = &Server{cfg: cfg}
+	got = s.sandboxHealth()
+	if got.Status != health.StatusDegraded || got.Enforced != 1 || got.Disabled != 0 {
+		t.Fatalf("missing preflight sandbox health = %+v", got)
+	}
+
+	s.sandbox = &sandbox.HostStatus{BwrapVersion: "0.12.0", LandlockABI: 10}
+	got = s.sandboxHealth()
+	if got.Status != health.StatusOK || got.Backend != "bubblewrap" || got.Version != "0.12.0" || got.LandlockABI != 10 {
+		t.Fatalf("enforced sandbox health = %+v", got)
+	}
+
+	cfg.Servers["local"].Sandbox = &config.Sandbox{Mode: config.SandboxModeOff}
+	cfg.Servers["local2"] = &config.Server{Enabled: true, Transport: config.TransportStdio, Command: "/bin/echo"}
+	got = s.sandboxHealth()
+	if got.Status != health.StatusOK || got.Enforced != 1 || got.Disabled != 1 {
+		t.Fatalf("mixed sandbox health = %+v", got)
+	}
 }
 
 func TestSecurityHealth(t *testing.T) {

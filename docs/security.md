@@ -1,13 +1,14 @@
 # Security
 
-Outpost `0.3.0` is a bridge with a mandatory, local prompt-injection security
-layer, a capability-integrity baseline and fail-closed per-agent capability
-authorization. It is not a general sandbox, an argument-level policy engine or
-a boundary between mutually distrusting agents that share one upstream identity.
+Outpost `0.4.0` is a bridge with a mandatory, local prompt-injection security
+layer, a capability-integrity baseline, fail-closed per-agent capability
+authorization, and Linux-first Bubblewrap isolation for stdio upstreams. It is
+not a general-purpose sandbox, an argument-level policy engine or a boundary
+between mutually distrusting agents that share one upstream identity.
 This document describes what is inspected, how findings are enforced, how
-upstream capability changes are pinned, how agents are authorized, how upstream
-credentials and OAuth tokens are handled, what the detector requires, and where
-the remaining risk lies.
+upstream capability changes are pinned, how agents are authorized, how stdio
+servers are isolated, how upstream credentials and OAuth tokens are handled,
+what the detector requires, and where the remaining risk lies.
 
 ## Trust boundaries
 
@@ -28,7 +29,7 @@ untrusted network
       ├── credential sources environment variables or operator-managed files
       ├── OAuth token files  0600 JSON, unencrypted, per upstream
       ├── capability files   0600 JSON baseline and pending diff, per upstream
-      ├── stdio child       full command execution as that user
+      ├── stdio child        Bubblewrap sandbox; private namespaces and workspace
       └── HTTP upstream     headers, URLs and resolved credentials
 ```
 
@@ -39,7 +40,9 @@ untrusted network
   denied by default and are configured separately from named agents.
 - The **operator** controls the config file and therefore every upstream
   command, URL, environment variable and header, as well as credential sources,
-  OAuth token files, the installed model artifacts and OCR command.
+  OAuth token files, the installed model artifacts, OCR command and sandbox
+  grants. Sandboxing constrains the server process; it does not make an
+  untrusted command safe to run as the Outpost account.
 - Static **credential sources** (environment variables and files) are trusted
   inputs. Outpost reads them at connection time and never writes their values
   into the config.
@@ -61,6 +64,52 @@ untrusted network
   stdio and never opens a network port. It sees the text being inspected.
 - Stdio mode has no token authentication. The local process that launched
   Outpost and everything it can read is inside the OS trust boundary.
+
+## Stdio sandboxing
+
+Every enabled stdio server runs under Bubblewrap by default. This is a
+mandatory, fail-closed boundary: if the backend is unavailable, the startup
+probe fails, a path grant cannot be resolved, or the in-sandbox helper cannot
+verify its namespaces and security state, Outpost refuses to launch the server.
+It never silently falls back to an unrestricted process. The only opt-out is an
+explicit `sandbox.mode: off` at the global or server level; Outpost logs a
+warning and reports `security.sandbox.status: disabled` in health.
+
+On Linux, `outpost sandbox check` verifies the host before `serve` does the same
+probe. Requirements are Bubblewrap `0.6.1` or newer, an unprivileged account
+(Outpost refuses to run the sandbox as root), and working unprivileged user
+namespaces. The probe runs a real command through the same wrapper and checks:
+
+- unprivileged user, PID, mount, IPC, UTS and (unless `network: host`) network
+  namespaces;
+- a private `/proc`, `/dev`, `/tmp`, `/run` and `/var`, with a minimal read-only
+  view of `/usr`, `/lib*`, `/bin`, `/sbin`, `/nix/store` and selected `/etc`
+  files;
+- no capabilities (`CapEff=0`), `no_new_privs`, `PR_SET_DUMPABLE=0`, a seccomp
+  deny-list and, on Landlock ABI 2 or newer, filesystem rules;
+- a clean environment and the absence of the host working directory and
+  undeclared host paths.
+
+The sandbox uses a persistent private workspace at
+`<config-dir>/sandboxes/<server>` unless the server sets `dir`, in which case
+that directory is the working directory and is writable. `sandbox.read` and
+`sandbox.write` add explicit absolute host grants; broad or sensitive trees are
+rejected. Resource limits bound core dumps, file descriptors, CPU time, file
+size, address space and process count. Per-server non-zero limits override the
+global defaults.
+
+The sandbox is a containment layer, not a trust decision. The operator still
+chooses which command to run and which paths to expose. A writable grant is
+writable by the server; secrets in granted files or in the server's resolved
+environment are visible to it. `network: host` gives the server the host network
+stack, and even `network: none` leaves loopback available inside its private
+namespace. Run Outpost and its children as a dedicated least-privilege user,
+prefer preinstalled tools over runtime downloads, and keep grants narrow. Use
+the detector, capability integrity, authorization and egress controls as
+separate layers.
+
+On non-Linux platforms, `enforce` fails closed at startup. Compatibility
+requires an explicit `mode: off`, which is not sandboxed.
 
 ## Prompt-injection protection
 
@@ -305,9 +354,10 @@ metadata changes. It cannot detect:
 - an operator or local process that can rewrite the config, baseline or
   pending files.
 
-Use sandboxing, network egress controls, independent server integrity monitoring
-and least privilege for those risks. Capability integrity is an integrity check,
-not an authorization system, a sandbox or a runtime behavior monitor.
+Use the stdio sandbox, network egress controls, independent server integrity
+monitoring and least privilege for those risks. Capability integrity is an
+integrity check, not an authorization system, a sandbox or a runtime behavior
+monitor.
 
 ## Per-agent authorization
 
@@ -427,11 +477,13 @@ exposed, not that every agent is authorized to use it.
 
 - Authorization controls capability exposure and invocation, not tool
   arguments, result content, time, source IP or request rate.
-- It does not provide a sandbox or OS-level isolation.
+- It does not provide a sandbox or OS-level isolation. Stdio sandboxing is a
+  separate transport-layer control; authorization rules do not widen or narrow
+  the sandbox policy.
 - Upstream credentials and OAuth identity are shared. Authorization does not
   create per-agent upstream identities or token passthrough.
-- Final stdio sandboxing and authorization semantics are deferred. `stdio` is
-  still a separate principal and defaults to deny.
+- `stdio` is a separate principal and defaults to deny. The stdio sandbox is
+  applied independently of authorization.
 - The policy is not a defense against a compromised Outpost process or a local
   process that can edit the config, audit trail or capability files.
 
@@ -792,10 +844,17 @@ externally.
 - **Shared upstream identity.** Authorization does not create per-agent
   upstream credentials or upstream-side authorization. All agents still act as
   the same upstream identity.
-- **Stdio authorization semantics are deferred.** `stdio` is a distinct
-  principal and defaults to deny, but no OS sandbox is applied in this release.
-- **Stdio upstreams** run as ordinary child processes of Outpost with Outpost's
-  user privileges, working directory and environment.
+- **Stdio sandbox limits.** The sandbox is Linux-only and depends on Bubblewrap,
+  unprivileged user namespaces and the host kernel. It can be explicitly
+  disabled with `sandbox.mode: off`; in that case the server runs as an ordinary
+  child process with Outpost's user privileges, working directory and
+  environment. A writable grant or `network: host` deliberately weakens the
+  boundary. The sandbox does not protect against kernel vulnerabilities, a
+  compromised Outpost process, an operator-controlled config, or data the
+  server is allowed to read.
+- **Stdio authorization and sandboxing are separate.** `stdio` is a distinct
+  principal and defaults to deny. Sandbox enforcement is independent of whether
+  an agent is authorized to call a capability.
 - **HTTP upstreams** use Outpost's configured client and headers; there is no
   per-upstream TLS policy or client certificate setting.
 - **OAuth token files are unencrypted.** There is no OS keyring, cloud secret
@@ -810,9 +869,9 @@ externally.
 - **Operator endpoints are unauthenticated** and may reveal metadata. Protect
   them at the network layer.
 
-Use OS-level containment for Outpost and its children, restrict which upstreams
-are configured, and do not treat Outpost as a boundary between mutually
-distrusting agents in this version.
+Use the stdio sandbox and OS-level containment for Outpost itself, restrict
+which upstreams are configured, and do not treat Outpost as a boundary between
+mutually distrusting agents in this version.
 
 ## Deployment checklist
 
@@ -820,35 +879,37 @@ distrusting agents in this version.
    artifacts (`outpost models pull`).
 2. Start Outpost; confirm it logs `prompt-injection security enabled` and
    `/health` reports `security.prompt_injection.status: ok`.
-3. Bind HTTP to loopback, or put it behind a TLS reverse proxy.
-4. Configure at least one agent before exposing `/mcp` beyond localhost.
-5. Protect `/health`, `/metrics` and `/events` at the proxy if their metadata is
+3. Run `outpost sandbox check`; confirm the probe succeeds and `/health`
+   reports `security.sandbox.status: ok` with the expected enforced count.
+4. Bind HTTP to loopback, or put it behind a TLS reverse proxy.
+5. Configure at least one agent before exposing `/mcp` beyond localhost.
+6. Protect `/health`, `/metrics` and `/events` at the proxy if their metadata is
    sensitive.
-6. Keep the config file mode `0600`; declare static secrets under
+7. Keep the config file mode `0600`; declare static secrets under
    `credentials` and reference them with `${credential:NAME}`. Keep static
    credential files readable only by the Outpost account.
-7. Run Outpost and its stdio children as a dedicated, least-privilege user.
-8. Install Tesseract only if image content is expected; otherwise leave OCR
+8. Run Outpost and its stdio children as a dedicated, least-privilege user.
+9. Install Tesseract only if image content is expected; otherwise leave OCR
    disabled and accept that images are blocked.
-9. Keep OAuth token files (`0600`) and their directory (`0700`) on a protected
+10. Keep OAuth token files (`0600`) and their directory (`0700`) on a protected
    filesystem. Include them in backup and access reviews as secrets.
-10. Run `outpost auth login` interactively before starting `serve`, or accept a
+11. Run `outpost auth login` interactively before starting `serve`, or accept a
     degraded upstream until login is complete. Never expect `serve` to prompt.
-11. Keep capability baselines and pending reports (`0600`) in a `0700`
+12. Keep capability baselines and pending reports (`0600`) in a `0700`
     directory. Review `outpost capability diff SERVER` after every upstream
     update, and use `initial_trust: manual` if first-contact trust is not
     acceptable.
-12. Keep the audit trail on a protected filesystem and rotate it externally.
-13. Define an explicit `authorization` policy for every agent. Keep the default
+13. Keep the audit trail on a protected filesystem and rotate it externally.
+14. Define an explicit `authorization` policy for every agent. Keep the default
     `deny`; grant only the servers, kinds and names each agent needs. Review
     denials in the audit trail and `authorization.decision` events.
-14. Review upstream instructions, tool descriptions and resource content before
+15. Review upstream instructions, tool descriptions and resource content before
     granting an agent access. Detection supplements, but does not replace,
     upstream selection and OS containment.
-15. Rotate or remove agent tokens through the CLI and restart Outpost after a
+16. Rotate or remove agent tokens through the CLI and restart Outpost after a
     suspected leak. Removing an agent also removes its authorization entry. Use
     `outpost auth logout` to remove a compromised upstream token, then
     reauthorize.
-16. Update the Go MCP SDK, the ONNX Runtime dependency, the worker and the
+17. Update the Go MCP SDK, the ONNX Runtime dependency, the worker and the
     model revision deliberately; behavior and detection quality change with
     them.

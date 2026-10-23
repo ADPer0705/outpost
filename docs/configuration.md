@@ -42,6 +42,14 @@ authorization:
 
 credentials: {}
 
+sandbox:
+  mode: enforce
+  network: none
+  env:
+    inherit: [LANG]
+  limits:
+    open_files: 4096
+
 servers: {}
 
 logging:
@@ -320,6 +328,104 @@ Rotating a file source takes effect on the next connection attempt; restart
 Outpost or force a reconnect. Rotating an environment variable requires
 restarting Outpost. OAuth tokens refresh automatically.
 
+### `sandbox`
+
+`stdio` upstreams run under Bubblewrap on Linux by default. The sandbox is
+fail-closed: if Bubblewrap, user namespaces, the probe, Landlock/seccomp setup or
+a required path grant fails, Outpost refuses to start the server. HTTP upstreams
+are not sandboxed by this section.
+
+The host needs Bubblewrap `0.6.1` or newer. Run `outpost sandbox check` (or
+`outpost sandbox check --json`) to verify the backend, version, user namespaces,
+seccomp, Landlock ABI and the real launch probe. Set `OUTPOST_BWRAP` to use a
+Bubblewrap binary outside `PATH`.
+
+```yaml
+sandbox:
+  mode: enforce             # enforce | off
+  network: none             # none | host
+  env:
+    inherit: [LANG, TZ]     # only these host variables are inherited
+  limits:
+    cpu_seconds: 0          # 0 means unlimited
+    file_size_mb: 0
+    open_files: 4096
+    memory_mb: 0
+    processes: 0
+
+servers:
+  filesystem:
+    enabled: true
+    transport: stdio
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
+    sandbox:
+      mode: enforce         # per-server override
+      network: none
+      read: ["/srv/data"]
+      write: ["/srv/data"]
+      limits:
+        memory_mb: 512      # non-zero values override the global default
+```
+
+| Field | Applies to | Default | Meaning |
+| --- | --- | --- | --- |
+| `mode` | global, stdio server | `enforce` | `off` is the only opt-out; Outpost logs a warning and health reports `disabled` |
+| `network` | global, stdio server | `none` | `none` gives the server a private network namespace with loopback only; `host` shares the host network stack |
+| `env.inherit` | global, stdio server | minimal locale/terminal vars | Additional host environment variables copied into the sandbox. `PATH`, `HOME`, `TMPDIR`, `XDG_*`, `LD_*`, `DYLD_*` and `OUTPOST_*` are reserved; declared credential source variables are rejected |
+| `read` | stdio server only | none | Absolute host paths or files mounted read-only. A missing or unresolvable path prevents that server from launching (it is never started unrestricted) |
+| `write` | stdio server only | none | Absolute host paths or files mounted read-write. A missing or unresolvable path prevents that server from launching |
+| `limits.*` | global, stdio server | see above | Kernel resource limits applied by the sandbox helper. A non-zero server value overrides the global default |
+
+The sandbox always provides a private mount namespace, PID namespace, IPC, UTS,
+`/tmp`, `/run`, `/dev`, `/proc` and `/var`, plus a minimal read-only view of the
+system runtime (`/usr`, `/lib*`, `/bin`, `/sbin`, `/nix/store` and selected
+`/etc` files). The server sees no host network by default, a cleared environment,
+no capabilities, `no_new_privs`, a seccomp deny-list and (when the kernel
+supports ABI 2 or newer) Landlock filesystem rules.
+
+The working directory is the server's `dir` when set, otherwise
+`/home/sandbox`. A configured `dir` is mounted read-write automatically; it must
+be an existing directory, and broad system directories or the home directory
+itself are rejected. Without `dir`, Outpost creates a private workspace at
+`<config-dir>/sandboxes/<server>` and mounts it at `/home/sandbox`; it is
+persistent across restarts but isolated from other servers. `read` and `write`
+grant additional host paths explicitly. `read` and `write` cannot grant `/`,
+`/proc`, `/sys`, `/dev` or `/run`; broad trees such as `/etc`, `/home`, `/var`,
+`/tmp`, `/usr` and `/root` are rejected for writes, and sensitive paths such as
+`/etc/shadow`, `/etc/ssh` and `~/.ssh` are rejected for reads.
+
+`write` also makes a path readable. If the same path appears in both `read` and
+`write`, the write grant wins. `${VAR}` references are expanded before the
+sandbox is built, so a grant must resolve to an existing absolute path.
+Commands installed below the operator's home (for example `~/.local/bin`) are
+not auto-mounted with their surrounding runtime prefix; add an explicit
+`sandbox.read` grant or use `dir` for that project.
+Environment values from a server's `env` block are still injected after the
+clean environment; `${credential:NAME}` values are resolved at connection time
+as usual. They are never written to the sandbox policy file or Bubblewrap
+command line. Loader-control variables (`LD_*` and `DYLD_*`) are rejected for a
+sandboxed server because they could affect the Bubblewrap process before the
+sandbox is established.
+
+Do not grant a server write access to Outpost's config, capability, audit or
+OAuth-token state. Outpost rejects writable grants that cover its main config
+file, executable or Bubblewrap launcher, but sibling state files still require
+operator care.
+
+`network: host` is needed for servers that download packages or call a remote
+service themselves. Prefer preinstalling the server and keeping `none`. `npx`
+with a package that is not already cached cannot download under `none`; either
+install it outside the sandbox or explicitly set `network: host` for that
+server.
+
+On non-Linux platforms the default is also `enforce`, so startup fails closed.
+Outpost also refuses to run the sandbox as root; run it as a dedicated,
+unprivileged account. Use a global or per-server `mode: off` only when you accept
+that the process runs with Outpost's user privileges and environment. The opt-out
+is visible in logs and in `/health`
+(`security.sandbox.status: disabled`).
+
 ### `servers`
 
 Servers are keyed by name. Names may contain letters, digits, `_` and `-`, must
@@ -336,6 +442,10 @@ servers:
       LOG_LEVEL: info
       # API_KEY: "${credential:filesystem-token}"
     dir: ""
+    sandbox:
+      network: none
+      read: ["/srv/data"]
+      write: ["/srv/data"]
     restart: on-failure
     timeout: 60s
 
@@ -373,8 +483,9 @@ servers:
 | `transport` | all | `stdio` or `http`; inferred from `command` or `url` when omitted |
 | `command` | stdio | Executable to spawn |
 | `args` | stdio | Argument array |
-| `env` | stdio | Additional environment variables, overlaid on Outpost's environment |
-| `dir` | stdio | Child working directory |
+| `env` | stdio | Additional environment variables, overlaid on the sandbox's clean environment |
+| `dir` | stdio | Child working directory; mounted read-write inside the sandbox |
+| `sandbox` | stdio | Per-server sandbox policy; see [`sandbox`](#sandbox) |
 | `url` | http | Absolute `http://` or `https://` Streamable HTTP endpoint |
 | `headers` | http | Headers added to every upstream HTTP request |
 | `auth` | http | Structured authentication; see below |
@@ -393,10 +504,14 @@ It bounds a single forwarded tool, prompt, resource or completion request; it
 does not bound initial connection or list discovery, which use separate
 30-second internal limits. Negative and out-of-range durations are rejected.
 
-`env` values are overlaid on the process environment. Existing keys are
-replaced; new keys are appended in sorted order. Declared env-backed credentials
-are stripped from the inherited environment first; only variables referenced by
-this server are injected.
+`env` values are added to the child environment. With the sandbox enabled they
+are overlaid on a minimal clean environment rather than Outpost's full
+environment; use `sandbox.env.inherit` for any additional host variables.
+Existing keys are replaced; new keys are appended in sorted order. Declared
+env-backed credentials are stripped from the inherited environment first; only
+variables referenced by this server are injected. `LD_*` and `DYLD_*` server
+values are rejected while the sandbox is enforced. With `sandbox.mode: off`,
+`env` is overlaid on Outpost's environment as before.
 
 #### `auth`
 
@@ -771,6 +886,9 @@ servers:
     transport: stdio
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
+    sandbox:
+      read: ["/srv/data"]
+      write: ["/srv/data"]
 
 security:
   prompt_injection:
@@ -783,8 +901,10 @@ security:
 No agent token is needed in stdio mode. The client that launches Outpost is
 trusted by the operating system, not authenticated by Outpost. Authorization is
 still active: `stdio` is a separate principal and defaults to deny, so the
-example above grants the filesystem capabilities it needs. Final stdio
-sandboxing semantics are deferred.
+example above grants the filesystem capabilities it needs. The server still
+runs under the default sandbox; the example includes `sandbox.read` and
+`sandbox.write` grants for `/srv/data`. Preinstall the `npx` package or choose
+`network: host` for that server.
 
 ### Multiple upstreams
 

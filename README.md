@@ -1,6 +1,6 @@
 # Outpost
 
-**Current version: `0.3.0`**
+**Current version: `0.4.0`**
 
 Outpost is an MCP proxy for home labs. It presents many upstream MCP servers
 as one MCP server, so an agent can discover and use tools, prompts, resources,
@@ -10,9 +10,9 @@ It is a transparent bridge with a mandatory security layer. Every proxied
 request and result passes through one interceptor seam, and every text-bearing
 MCP value is inspected by a local prompt-injection classifier before it reaches
 an agent or an upstream. Per-agent capability authorization is always active:
-each agent sees an isolated view of the upstream registry. Auditing, sandboxing
-and taint tracking share the same architecture and do not require rewiring the
-transports or routing layer.
+each agent sees an isolated view of the upstream registry. Auditing and stdio
+sandboxing use the same architecture and do not require rewiring the transports
+or routing layer.
 
 ## What it does
 
@@ -36,6 +36,9 @@ transports or routing layer.
   resources and templates are absent from lists and discovery, and denied calls
   look exactly like unknown names. By default, new configurations and new
   agents start with no upstream capabilities.
+- Runs stdio upstreams under a Linux Bubblewrap sandbox by default: private
+  namespaces and workspace, no host network, a clean environment, no
+  capabilities and fail-closed startup when the backend is unavailable.
 - Propagates upstream list changes only to agents whose view contains them.
 - Inspects requests, results, errors, schemas and metadata for prompt injection
   with a local classifier; blocks or quarantines findings and fails closed if
@@ -82,6 +85,9 @@ upgrading the SDK widens support.
 - **Upstream manager** runs one supervisor per configured server: connect,
   discover capabilities and lists, notify the gateway, watch for list changes,
   and reconnect with backoff according to the restart policy.
+- **Stdio sandbox** (`internal/sandbox`) builds the Bubblewrap command, private
+  policy and workspace, and verifies namespaces, capabilities, seccomp and
+  Landlock in a helper before `exec`. HTTP upstreams are not sandboxed by it.
 - **Capability integrity** (`internal/capability`) hashes the raw definitions
   that an upstream advertised, compares them with a per-server baseline, and
   decides which items may reach the gateway. It runs before prompt-injection
@@ -147,6 +153,11 @@ make detector
 
 # Install the pinned prompt-injection model (verified download; once per machine)
 ./bin/outpost models pull
+
+# Linux: stdio sandboxing requires Bubblewrap >= 0.6.1 and unprivileged user
+# namespaces. Install the package, then verify the host probe.
+sudo dnf install bubblewrap        # or: sudo apt install bubblewrap
+./bin/outpost sandbox check
 
 # Add an upstream server. Transport is inferred from --command/--url.
 ./bin/outpost server add echo --transport stdio --command "$PWD/bin/echo-server"
@@ -232,6 +243,7 @@ is `$OUTPOST_CONFIG`, then `$XDG_CONFIG_HOME/outpost/config.yaml` (usually
 | `outpost server remove NAME` | Remove an upstream |
 | `outpost server enable NAME` | Enable an upstream |
 | `outpost server disable NAME` | Disable an upstream |
+| `outpost sandbox check [--json]` | Verify Bubblewrap, namespaces, seccomp, Landlock and the launch probe |
 | `outpost agent add NAME` | Create an agent and print its token once |
 | `outpost agent list` | List agent names |
 | `outpost agent rotate NAME` | Replace an agent's token |
@@ -253,7 +265,10 @@ is `$OUTPOST_CONFIG`, then `$XDG_CONFIG_HOME/outpost/config.yaml` (usually
 | `outpost version` | Print the build version |
 
 `server add` accepts `--arg`, `--env KEY=VALUE`, `--header KEY=VALUE`,
-`--dir`, `--restart`, and `--timeout`. For HTTP upstreams it also accepts
+`--dir`, `--restart`, and `--timeout`. Stdio servers also accept
+`--sandbox-mode enforce|off`, `--sandbox-network none|host`,
+`--sandbox-read PATH`, `--sandbox-write PATH`, `--sandbox-inherit-env NAME`, and
+`--no-sandbox` (an explicit opt-out). For HTTP upstreams it also accepts
 `--bearer-credential NAME`, or `--oauth` with optional `--client-id`,
 `--client-secret-credential NAME`, `--scope VALUE`, `--redirect-url URL`, and
 `--token-file PATH`. Exit codes are `0` for success, `1` for
@@ -312,15 +327,26 @@ credentials:
     source: file           # path is read fresh at each connection
     path: /run/secrets/outpost-ca-token
 
+sandbox:
+  mode: enforce            # enforce | off
+  network: none            # none = private loopback only | host
+  env:
+    inherit: [LANG, TZ]    # sandbox gets a clean environment
+  limits:
+    open_files: 4096
+
 servers:
   filesystem:
     enabled: true
     transport: stdio       # inferred from command if omitted
-    command: npx
+    command: npx           # preinstall/cache the package; network is private by default
     args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
     env:
       LOG_LEVEL: "info"
-    dir: ""                # child working directory
+    dir: ""                # child working directory; writable when set
+    sandbox:
+      read: ["/srv/data"]
+      write: ["/srv/data"]
     restart: on-failure    # on-failure | always | never
     timeout: 60s           # per forwarded request; default 60s
 
@@ -402,6 +428,9 @@ you choose to write inline. Prefer `${credential:NAME}` or `${VAR}` references.
 - HTTP bind `127.0.0.1:8090`, MCP path `/mcp`, metrics path `/metrics`.
 - Namespace separator `__`; logging level `info`, format `json`.
 - Per-upstream timeout `60s`; restart policy `on-failure`.
+- Stdio sandbox `mode: enforce`, `network: none`, open-file limit `4096`;
+  non-zero server limits override global defaults. `sandbox.mode: off` is the
+  only opt-out.
 - Model `prompt-injection-guard-small` (`fp32`), request timeout `15s`, probe
   timeout `5s`; OCR disabled by default.
 - Capability integrity uses `mode: enforce` and `initial_trust: tofu`; baseline
@@ -422,7 +451,9 @@ you choose to write inline. Prefer `${credential:NAME}` or `${VAR}` references.
 ## Runtime behavior
 
 **Startup.** Before starting the detector, Outpost validates OAuth token paths
-and resolves every static credential used by an enabled server. A missing
+and resolves every static credential used by an enabled server. If any enabled
+stdio server has sandboxing enforced, it also runs the Bubblewrap preflight and
+aborts on failure; there is no silent unsandboxed fallback. A missing
 environment variable or unreadable secret file is a startup error. A missing or
 expired OAuth token is not: that upstream connects degraded until an operator
 runs `outpost auth login`. Outpost then probes the mandatory detector and exits
@@ -612,9 +643,18 @@ or `outpost_server_info` for the agent-visible view.
   and `anonymous` are separate principals and are also denied by default. The
   policy does not inspect tool arguments, results, timing, source IP or rates,
   and does not provide a sandbox. See [docs/security.md](docs/security.md).
+- **Stdio sandboxing.** Enabled stdio servers run under Bubblewrap by default
+  with private user/PID/mount/IPC/UTS/network namespaces, a private `/proc`,
+  `/tmp`, `/run`, `/dev` and workspace, a clean environment, no capabilities,
+  `no_new_privs`, seccomp and Landlock (when supported). A minimal read-only
+  runtime view is always mounted; other host data paths are exposed only through
+  explicit `sandbox.read`/`sandbox.write` grants. Startup is fail-closed if
+  Bubblewrap is missing or older than `0.6.1`, or if the probe fails. `mode: off`
+  is an explicit opt-out reported in health; `network: host` is also explicit.
+  See [docs/security.md](docs/security.md).
 - **Stdio trust.** Stdio has no bearer authentication; it trusts the local
-  process that launches it and the child processes configured as upstreams.
-  Final stdio authorization and sandboxing semantics are deferred.
+  process that launches it and the operator-selected sandbox policy. Sandboxing
+  does not protect against a compromised Outpost process or hostile kernel.
 
 See [docs/security.md](docs/security.md) for the trust model and deployment
 notes.
@@ -622,8 +662,12 @@ notes.
 ## Known limitations
 
 - Prompt-injection detection is single-turn and probabilistic. It does not
-  implement multi-turn semantic detection, taint tracking, sandboxing or rate
-  limiting yet.
+  implement multi-turn semantic detection, taint tracking or rate limiting.
+- Stdio sandboxing is Linux-only and depends on Bubblewrap and unprivileged user
+  namespaces. It can be explicitly disabled with `sandbox.mode: off`, in which
+  case the upstream runs with Outpost's user privileges and environment. Writable
+  grants and `network: host` weaken the boundary. It is not a defense against
+  kernel vulnerabilities or a compromised Outpost process.
 - Capability integrity compares advertised definitions, not behavior. An
   upstream that changes what a tool does without changing its name, description,
   schema, annotations, `_meta` or instructions is not detected. Sandboxing,
@@ -687,7 +731,7 @@ Requires Go `1.26.8` or newer. Building the detector worker additionally
 requires Rust and Cargo.
 
 ```sh
-make build            # bin/outpost, version 0.3.0 by default
+make build            # bin/outpost, version 0.4.0 by default
 make example-server   # bin/echo-server
 make detector         # bin/outpost-detector (Rust; needs cargo)
 make test             # unit + end-to-end tests

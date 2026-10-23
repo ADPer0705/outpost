@@ -71,6 +71,12 @@ var commands = []command{
 		run:     (*App).server,
 	},
 	{
+		name:    "sandbox",
+		summary: "verify stdio sandbox prerequisites",
+		usage:   "outpost sandbox check [--json]",
+		run:     (*App).sandbox,
+	},
+	{
 		name:    "agent",
 		summary: "manage agent identities",
 		usage:   "outpost agent add|list|rotate|remove",

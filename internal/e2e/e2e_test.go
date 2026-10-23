@@ -46,6 +46,8 @@ func TestListChangedPropagation(t *testing.T) {
 agents:
   - name: tester
     token_hash: %q
+sandbox:
+  mode: off
 servers:
   echo:
     enabled: true
@@ -151,6 +153,8 @@ func TestCapabilityQuarantineAndApprove(t *testing.T) {
 agents:
   - name: tester
     token_hash: %q
+sandbox:
+  mode: off
 servers:
   echo:
     enabled: true
@@ -387,6 +391,8 @@ func TestEndToEnd(t *testing.T) {
 agents:
   - name: tester
     token_hash: %q
+sandbox:
+  mode: off
 servers:
   echo:
     enabled: true
@@ -759,6 +765,8 @@ func TestHTTPUpstreamTemplatesAndInputRequired(t *testing.T) {
 agents:
   - name: tester
     token_hash: %q
+sandbox:
+  mode: off
 servers:
   remote:
     enabled: true
@@ -895,6 +903,8 @@ func TestStdioAgent(t *testing.T) {
 	cfgPath := filepath.Join(dir, "config.yaml")
 	cfg := fmt.Sprintf(`listen:
   stdio: true
+sandbox:
+  mode: off
 servers:
   echo:
     enabled: true
@@ -971,6 +981,8 @@ func TestLegacyProtocolNegotiation(t *testing.T) {
 agents:
   - name: tester
     token_hash: %q
+sandbox:
+  mode: off
 servers:
   echo:
     enabled: true
@@ -1141,6 +1153,166 @@ func postNotification(t *testing.T, endpoint, token, version, method string) {
 		data, _ := io.ReadAll(resp.Body)
 		t.Fatalf("notification %s: %s: %s", method, resp.Status, data)
 	}
+}
+
+// TestSandboxEnforcedStdio verifies that the default policy really launches a
+// stdio upstream under Bubblewrap and reports the backend in health.
+func TestSandboxEnforcedStdio(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping e2e test in short mode")
+	}
+	dir := t.TempDir()
+	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
+	if out, err := exec.Command(outpostBin, "sandbox", "check").CombinedOutput(); err != nil {
+		t.Skipf("sandbox unavailable on this host: %v\n%s", err, out)
+	}
+	echoBin := buildBinary(t, dir, "echo-server", "github.com/ADPer0705/outpost/examples/echo-server")
+	detector := startFakeDetector(t)
+
+	port := freePort(t)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf(`listen:
+  http: "127.0.0.1:%d"
+  path: "/mcp"
+agents:
+  - name: tester
+    token_hash: %q
+servers:
+  echo:
+    enabled: true
+    transport: stdio
+    command: %q
+logging:
+  level: error
+`, port, agentHash(t, agentToken), echoBin)
+	cfg += detector.configYAML()
+	cfg += e2eAgentPolicy
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	cmd := exec.Command(outpostBin, "serve", "--config", cfgPath)
+	cmd.Env = append(os.Environ(), detector.env()...)
+	cmd.Stdout = &logs
+	cmd.Stderr = &logs
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting outpost: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		if t.Failed() {
+			t.Logf("outpost logs:\n%s", logs.String())
+		}
+	})
+
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitReady(t, base, &logs)
+
+	resp, err := http.Get(base + health.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var healthResp health.Response
+	if err := json.NewDecoder(resp.Body).Decode(&healthResp); err != nil {
+		t.Fatal(err)
+	}
+	if healthResp.Security == nil {
+		t.Fatal("health response has no security section")
+	}
+	sb := healthResp.Security.Sandbox
+	if sb.Status != health.StatusOK || sb.Backend != "bubblewrap" || sb.Enforced != 1 || sb.Disabled != 0 {
+		t.Fatalf("sandbox health = %+v", sb)
+	}
+	if sb.Version == "" {
+		t.Fatalf("sandbox health has no backend version: %+v", sb)
+	}
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "test"}, nil)
+	transport := &mcp.StreamableClientTransport{
+		Endpoint:             base + "/mcp",
+		HTTPClient:           &http.Client{Transport: &bearerTransport{base: http.DefaultTransport, token: agentToken}},
+		DisableStandaloneSSE: true,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sess, err := client.Connect(ctx, transport, nil)
+	if err != nil {
+		t.Fatalf("connecting: %v\nlogs:\n%s", err, logs.String())
+	}
+	defer sess.Close()
+	names := listToolNames(t, ctx, sess, &logs)
+	if !names["echo__echo"] {
+		t.Fatalf("echo tool missing: %v", names)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sandboxes", "echo")); err != nil {
+		t.Fatalf("private workspace was not created: %v", err)
+	}
+}
+
+// TestSandboxFailsClosed verifies that an unavailable backend aborts startup
+// instead of silently launching the stdio server on the host.
+func TestSandboxFailsClosed(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping e2e test in short mode")
+	}
+	dir := t.TempDir()
+	outpostBin := buildBinary(t, dir, "outpost", "github.com/ADPer0705/outpost/cmd/outpost")
+	detector := startFakeDetector(t)
+	port := freePort(t)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := fmt.Sprintf(`listen:
+  http: "127.0.0.1:%d"
+  path: "/mcp"
+agents:
+  - name: tester
+    token_hash: %q
+servers:
+  echo:
+    enabled: true
+    transport: stdio
+    command: /bin/echo
+logging:
+  level: error
+`, port, agentHash(t, agentToken))
+	cfg += detector.configYAML()
+	cfg += e2eAgentPolicy
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, outpostBin, "serve", "--config", cfgPath)
+	cmd.Env = append(envWithout(os.Environ(), "OUTPOST_BWRAP"),
+		"OUTPOST_BWRAP=/nonexistent/outpost-bwrap", "OUTPOST_LOG_LEVEL=error")
+	cmd.Env = append(cmd.Env, detector.env()...)
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		t.Fatalf("outpost did not fail closed; logs:\n%s", out)
+	}
+	if err == nil {
+		t.Fatalf("outpost started despite a missing sandbox backend; logs:\n%s", out)
+	}
+	text := string(out)
+	if !strings.Contains(text, "sandbox") ||
+		(!strings.Contains(text, "bubblewrap") && !strings.Contains(text, "unprivileged user")) {
+		t.Fatalf("startup error did not identify the sandbox failure:\n%s", text)
+	}
+}
+
+func envWithout(env []string, name string) []string {
+	prefix := name + "="
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 func buildBinary(t *testing.T, dir, name, pkg string) string {
@@ -1434,6 +1606,8 @@ agents:
     token_hash: %q
   - name: agent-b
     token_hash: %q
+sandbox:
+  mode: off
 servers:
   echo:
     enabled: true

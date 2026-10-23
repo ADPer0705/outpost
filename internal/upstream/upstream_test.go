@@ -15,8 +15,14 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 )
 
+func testConfig() *config.Config {
+	cfg := config.Default()
+	cfg.Sandbox.Mode = config.SandboxModeOff
+	return cfg
+}
+
 func TestRefreshUnknownServer(t *testing.T) {
-	m := NewManager(config.Default(), nil, nil, nil)
+	m := NewManager(testConfig(), nil, nil, nil)
 	if err := m.Refresh("missing"); err == nil {
 		t.Fatal("expected an error for an unknown server")
 	}
@@ -37,7 +43,7 @@ func TestSnapshotEnabledAndRestarts(t *testing.T) {
 }
 
 func TestManagerStopCancelsConnectingUpstream(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig()
 	cfg.Servers["slow"] = &config.Server{
 		Enabled:   true,
 		Transport: config.TransportStdio,
@@ -63,7 +69,7 @@ func TestManagerStopCancelsConnectingUpstream(t *testing.T) {
 }
 
 func TestManagerWaitReadyWithoutEnabledServers(t *testing.T) {
-	m := NewManager(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
+	m := NewManager(testConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil)
 	if !m.WaitReady(context.Background(), 100*time.Millisecond) {
 		t.Fatal("WaitReady returned false with no enabled servers")
 	}
@@ -71,7 +77,7 @@ func TestManagerWaitReadyWithoutEnabledServers(t *testing.T) {
 }
 
 func TestInitialDiscoveryFailureNeverBecomesReady(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig()
 	cfg.Servers["broken"] = testMCPServer(t, config.RestartNever, "always")
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	m := NewManager(cfg, log, nil, nil)
@@ -104,7 +110,7 @@ func TestInitialDiscoveryFailureNeverBecomesReady(t *testing.T) {
 }
 
 func TestInitialDiscoveryFailureRetries(t *testing.T) {
-	cfg := config.Default()
+	cfg := testConfig()
 	cfg.Servers["flaky"] = testMCPServer(t, config.RestartOnFailure, "once")
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	m := NewManager(cfg, log, nil, nil)

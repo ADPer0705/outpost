@@ -129,7 +129,7 @@ func TestOAuthLoginAndRuntimeRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport, err := buildTransport(ctx, "remote", *runtimeCfg.Servers["remote"], creds, cfgPath, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	transport, err := buildTransport(ctx, "remote", *runtimeCfg.Servers["remote"], creds, cfgPath, config.Sandbox{Mode: config.SandboxModeOff}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("buildTransport: %v", err)
 	}

@@ -7,10 +7,12 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/credential"
+	"github.com/ADPer0705/outpost/internal/sandbox"
 )
 
 // ============================================================================
@@ -73,6 +75,13 @@ func (a *App) serverAdd(args []string) error {
 	dir := fs.String("dir", "", "working directory (stdio)")
 	restart := fs.String("restart", config.RestartOnFailure, "restart policy: on-failure, always, never")
 	timeout := fs.Duration("timeout", 0, "upstream request timeout (e.g. 60s)")
+	sandboxMode := fs.String("sandbox-mode", "", "stdio sandbox mode: enforce or off (default: config)")
+	sandboxNetwork := fs.String("sandbox-network", "", "sandbox network: none or host (default: config)")
+	noSandbox := fs.Bool("no-sandbox", false, "run this stdio server without an OS sandbox (same as --sandbox-mode off)")
+	var sandboxRead, sandboxWrite, sandboxEnv stringList
+	fs.Var(&sandboxRead, "sandbox-read", "read-only host path granted to the stdio sandbox (repeatable)")
+	fs.Var(&sandboxWrite, "sandbox-write", "read-write host path granted to the stdio sandbox (repeatable)")
+	fs.Var(&sandboxEnv, "sandbox-inherit-env", "host environment variable to inherit in the stdio sandbox (repeatable)")
 	bearerCredential := fs.String("bearer-credential", "", "credential name for Authorization: Bearer (http)")
 	oauthMode := fs.Bool("oauth", false, "use OAuth authorization-code auth (http)")
 	clientID := fs.String("client-id", "", "pre-registered OAuth client ID; omit for dynamic registration")
@@ -138,6 +147,20 @@ func (a *App) serverAdd(args []string) error {
 	if tr == config.TransportStdio && (*bearerCredential != "" || *oauthMode || hasOAuthFlags) {
 		return usageErrorf("server add: authentication flags require --transport http")
 	}
+	hasSandboxFlags := *sandboxMode != "" || *sandboxNetwork != "" || *noSandbox ||
+		len(sandboxRead) > 0 || len(sandboxWrite) > 0 || len(sandboxEnv) > 0
+	if tr != config.TransportStdio && hasSandboxFlags {
+		return usageErrorf("server add: sandbox flags are only valid with --transport stdio")
+	}
+	if *noSandbox && *sandboxMode != "" {
+		return usageErrorf("server add: --no-sandbox cannot be combined with --sandbox-mode")
+	}
+	if *sandboxMode != "" && *sandboxMode != config.SandboxModeEnforce && *sandboxMode != config.SandboxModeOff {
+		return usageErrorf("server add: --sandbox-mode must be enforce or off")
+	}
+	if *sandboxNetwork != "" && *sandboxNetwork != config.SandboxNetworkNone && *sandboxNetwork != config.SandboxNetworkHost {
+		return usageErrorf("server add: --sandbox-network must be none or host")
+	}
 
 	cfg, resolved, err := common.load(false)
 	if err != nil {
@@ -182,6 +205,29 @@ func (a *App) serverAdd(args []string) error {
 			srv.Auth.ClientSecret = credential.Ref(*clientSecretCredential)
 		}
 	}
+	if hasSandboxFlags {
+		mode := *sandboxMode
+		if *noSandbox {
+			mode = config.SandboxModeOff
+		}
+		sb := &config.Sandbox{Mode: mode, Network: *sandboxNetwork}
+		for _, path := range sandboxRead {
+			clean, err := cleanSandboxFlag(path)
+			if err != nil {
+				return err
+			}
+			sb.Read = append(sb.Read, clean)
+		}
+		for _, path := range sandboxWrite {
+			clean, err := cleanSandboxFlag(path)
+			if err != nil {
+				return err
+			}
+			sb.Write = append(sb.Write, clean)
+		}
+		sb.Env.Inherit = append([]string(nil), sandboxEnv...)
+		srv.Sandbox = sb
+	}
 	cfg.Servers[name] = srv
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -206,19 +252,47 @@ func (a *App) serverList(args []string) error {
 		return err
 	}
 	w := newTable(a.out)
-	fmt.Fprintln(w, "NAME\tENABLED\tTRANSPORT\tTARGET\tAUTH\tRESTART")
+	fmt.Fprintln(w, "NAME\tENABLED\tTRANSPORT\tSANDBOX\tTARGET\tAUTH\tRESTART")
 	for _, name := range cfg.ServerNames() {
 		s := cfg.Servers[name]
 		target := config.RedactURL(s.URL)
+		sandboxValue := "-"
 		if s.Transport == config.TransportStdio {
 			target = s.Command
 			if len(s.Args) > 0 {
 				target += " " + fmt.Sprint(s.Args)
 			}
+			sandboxValue = sandboxSummary(cfg, s)
 		}
-		fmt.Fprintf(w, "%s\t%t\t%s\t%s\t%s\t%s\n", name, s.Enabled, s.Transport, target, authSummary(s), s.Restart)
+		fmt.Fprintf(w, "%s\t%t\t%s\t%s\t%s\t%s\t%s\n", name, s.Enabled, s.Transport, sandboxValue, target, authSummary(s), s.Restart)
 	}
 	return w.Flush()
+}
+
+func sandboxSummary(cfg *config.Config, s *config.Server) string {
+	effective := sandbox.Effective(cfg, s)
+	if effective.Mode == config.SandboxModeOff {
+		return "off"
+	}
+	if effective.Network == config.SandboxNetworkHost {
+		return "enforce:host"
+	}
+	return "enforce"
+}
+
+// cleanSandboxFlag converts a CLI filesystem grant to an absolute, clean path.
+func cleanSandboxFlag(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", usageErrorf("server add: sandbox paths must not be empty")
+	}
+	if strings.Contains(path, "${") {
+		return "", usageErrorf("server add: sandbox paths must be literal absolute paths")
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(absolute), nil
 }
 
 // authSummary renders a non-secret auth description for "server list".

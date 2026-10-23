@@ -33,7 +33,7 @@ go test -count=1 -race ./...
 go vet ./...
 gofmt -l .            # must print nothing
 make build
-./bin/outpost version # 0.3.0
+./bin/outpost version # 0.4.0
 ```
 
 The e2e tests build real `outpost` and `echo-server` binaries into a temporary
@@ -53,6 +53,8 @@ directory. They cover:
 - default-enforce capability quarantine, health reporting and CLI approval
 - two agents with disjoint authorization rules, generic denials, filtered
   discovery, and `outpost_refresh` granted on one agent but not the other
+- default-enforced Bubblewrap stdio isolation, sandbox health fields, and
+  fail-closed startup when `OUTPOST_BWRAP` points at a missing backend
 
 The e2e security tests build `internal/testutil/fakeworker`, a small Go binary
 that speaks the worker's stdio protocol and classifies by the
@@ -181,8 +183,8 @@ string — not model quality.
 
 ## Versioning
 
-`internal/version.Version` defaults to `0.3.0`; the `Makefile` also defaults
-`VERSION` to `0.3.0`. Linker flags set the version, commit and build date:
+`internal/version.Version` defaults to `0.4.0`; the `Makefile` also defaults
+`VERSION` to `0.4.0`. Linker flags set the version, commit and build date:
 
 ```sh
 make build

@@ -63,6 +63,20 @@ credentials:
   #   source: file
   #   path: /run/secrets/outpost-internal-token
 
+# stdio servers run under Bubblewrap by default. Verify the host once with:
+#   outpost sandbox check
+# `mode: off` is the only opt-out and is reported as disabled in health.
+# Other platforms fail closed unless every stdio server explicitly opts out.
+sandbox:
+  mode: enforce
+  network: none
+  # Only this small allowlist is inherited from Outpost's environment. Declared
+  # credentials are still injected through each server's resolved env.
+  env:
+    inherit: [LANG, TZ]
+  limits:
+    open_files: 4096
+
 servers:
   # A local server spawned and supervised by Outpost over stdio.
   filesystem:
@@ -72,6 +86,14 @@ servers:
     args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
     # env:
     #   API_KEY: "${credential:internal-token}"
+    # The sandbox has no host network and a private $HOME. npx needs either a
+    # preinstalled package (recommended) or `sandbox.network: host`.
+    sandbox:
+      network: none
+      # `dir` (if set) is writable automatically. Otherwise the private
+      # workspace is <config-dir>/sandboxes/<server> at /home/sandbox.
+      read: ["/srv/data"]
+      write: ["/srv/data"]
     restart: on-failure
     timeout: 60s
 
