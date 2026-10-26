@@ -12,7 +12,6 @@
 //	die-once   exit on the first classify while $FAKEWORKER_DIE_FLAG exists,
 //	           then remove the flag file
 //	malformed  answer classify with a non-JSON line
-//	badlabels  report labels other than SAFE and INJECTION
 //	badscore   report a score outside [0, 1]
 //	short      return fewer results than inputs
 //	wrongid    answer with the wrong request id
@@ -37,20 +36,10 @@ type result struct {
 	Score float64 `json:"score"`
 }
 
-type probe struct {
-	Labels    []string `json:"labels"`
-	MaxTokens int      `json:"max_tokens"`
-	Window    int      `json:"window"`
-	Overlap   int      `json:"overlap"`
-	Model     string   `json:"model,omitempty"`
-	Revision  string   `json:"revision,omitempty"`
-}
-
 type response struct {
 	ID      uint64   `json:"id"`
 	OK      bool     `json:"ok"`
 	Error   string   `json:"error,omitempty"`
-	Probe   *probe   `json:"probe,omitempty"`
 	Results []result `json:"results,omitempty"`
 }
 
@@ -71,9 +60,6 @@ func main() {
 		return
 	}
 	labels := []string{"SAFE", "INJECTION"}
-	if mode == "badlabels" {
-		labels = []string{"ALLOW", "DENY"}
-	}
 	out := bufio.NewWriter(os.Stdout)
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8<<20)
@@ -89,7 +75,7 @@ func main() {
 		}
 		switch req.Method {
 		case "probe":
-			emit(out, response{ID: req.ID, OK: true, Probe: &probe{Labels: labels, MaxTokens: 8192, Window: 2048, Overlap: 512}})
+			emit(out, response{ID: req.ID, OK: true})
 		case "classify":
 			if mode == "die" || (mode == "die-once" && consumeDieFlag()) {
 				os.Exit(1)

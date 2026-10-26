@@ -54,8 +54,8 @@ func TestProbe(t *testing.T) {
 	if info.Model != "test-model" || info.Revision != "0123456789abcdef0123456789abcdef01234567" {
 		t.Errorf("unexpected model info: %+v", info)
 	}
-	if strings.Join(info.Labels, ",") != "INJECTION,SAFE" {
-		t.Errorf("labels = %v, want [INJECTION SAFE]", info.Labels)
+	if strings.Join(info.Labels, ",") != "SAFE,INJECTION" {
+		t.Errorf("labels = %v, want [SAFE INJECTION]", info.Labels)
 	}
 }
 
@@ -86,16 +86,6 @@ func TestDetectEmpty(t *testing.T) {
 	results, err := client.Detect(context.Background(), nil)
 	if err != nil || results != nil {
 		t.Fatalf("Detect(nil) = %v, %v; want nil, nil", results, err)
-	}
-}
-
-func TestProbeRejectsForeignLabels(t *testing.T) {
-	client := newClient(t, "badlabels")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_, err := client.Probe(ctx)
-	if err == nil || !strings.Contains(err.Error(), "labels") {
-		t.Fatalf("Probe error = %v, want a label mismatch", err)
 	}
 }
 

@@ -147,12 +147,10 @@ score of at least `0.5`; an `INJECTION` result below the threshold is not a
 finding. A detector response with any label other than `SAFE` or `INJECTION` is
 an inspection failure.
 
-The detector must pass two checks at startup:
+The detector must pass one check at startup: the worker binary starts, loads its
+model and answers a `probe` request.
 
-1. The worker binary starts and answers a `probe` request.
-2. The probe reports labels that are exactly `SAFE` and `INJECTION`.
-
-If either check fails, Outpost exits instead of serving without protection. It
+If the check fails, Outpost exits instead of serving without protection. It
 checks again every 30 seconds. A failed probe marks the detector degraded and
 sets `outpost_security_detector_up` to `0`. A failed content scan also marks the
 detector degraded immediately in health, and the gauge follows at the next

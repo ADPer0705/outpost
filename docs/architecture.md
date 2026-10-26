@@ -42,7 +42,7 @@ through to agents.
 | Interceptors | `internal/interceptor` | Request lifecycle seam; mandatory security enforcement, audit and metrics |
 | Security core | `internal/security` | Artifacts, detector/OCR interfaces, fail-closed inspector, cache, health |
 | MCP security adapter | `internal/security/mcpguard` | Request/result extraction, schema/metadata walking, sanitization and quarantine |
-| Detector worker client | `internal/security/detector/worker` | Supervise the ONNX worker, probe labels, batch classification over stdio |
+| Detector worker client | `internal/security/detector/worker` | Supervise the ONNX worker, probe its health, batch classification over stdio |
 | Detector worker | `detector/` (Rust) | ONNX Runtime inference, tokenizer windowing, batched classification |
 | Model artifacts | `internal/security/models` | Pinned manifest, cache resolution, verified `models pull` downloads |
 | OCR adapter | `internal/security/ocr` | Optional local Tesseract image-to-text projection |

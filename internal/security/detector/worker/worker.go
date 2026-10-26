@@ -19,9 +19,7 @@ import (
 	"math"
 	"os/exec"
 	"slices"
-	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -145,48 +143,27 @@ type result struct {
 	Score float64 `json:"score"`
 }
 
-type probeResponse struct {
-	Labels    []string `json:"labels"`
-	MaxTokens int      `json:"max_tokens"`
-	Window    int      `json:"window"`
-	Overlap   int      `json:"overlap"`
-	Model     string   `json:"model,omitempty"`
-	Revision  string   `json:"revision,omitempty"`
-}
-
 type response struct {
-	ID      uint64         `json:"id"`
-	OK      bool           `json:"ok"`
-	Error   string         `json:"error,omitempty"`
-	Probe   *probeResponse `json:"probe,omitempty"`
-	Results []result       `json:"results,omitempty"`
+	ID      uint64   `json:"id"`
+	OK      bool     `json:"ok"`
+	Error   string   `json:"error,omitempty"`
+	Results []result `json:"results,omitempty"`
 }
 
 // Probe implements security.Detector. It starts the worker if necessary and
-// verifies that it reports exactly the configured labels.
+// confirms that it answers a probe. The worker has no configuration to report
+// back: labels and model identity are Outpost's own, not the worker's.
 func (c *Client) Probe(ctx context.Context) (security.DetectorInfo, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	resp, err := c.call(ctx, request{Method: "probe"})
-	if err != nil {
+	if _, err := c.call(ctx, request{Method: "probe"}); err != nil {
 		c.stop()
 		return security.DetectorInfo{}, err
-	}
-	if resp.Probe == nil {
-		c.stop()
-		return security.DetectorInfo{}, errors.New("detector worker probe returned no information")
-	}
-	labels := append([]string(nil), resp.Probe.Labels...)
-	sort.Strings(labels)
-	if !slices.Equal(labels, []string{security.LabelInjection, security.LabelSafe}) {
-		c.stop()
-		return security.DetectorInfo{}, fmt.Errorf("detector worker reports labels %v, expected [%s %s]",
-			resp.Probe.Labels, security.LabelSafe, security.LabelInjection)
 	}
 	return security.DetectorInfo{
 		Model:    c.cfg.Model,
 		Revision: c.cfg.Revision,
-		Labels:   labels,
+		Labels:   []string{security.LabelSafe, security.LabelInjection},
 	}, nil
 }
 
@@ -276,13 +253,9 @@ func (c *Client) start() error {
 	args := []string{
 		"--model", c.cfg.ModelPath,
 		"--tokenizer", c.cfg.TokenizerPath,
-		"--labels", strings.Join(c.cfg.Labels, ","),
-		"--max-tokens", strconv.Itoa(c.cfg.MaxTokens),
 		"--window", strconv.Itoa(c.cfg.Window),
 		"--overlap", strconv.Itoa(c.cfg.Overlap),
 		"--batch", strconv.Itoa(c.cfg.Batch),
-		"--model-id", c.cfg.Model,
-		"--revision", c.cfg.Revision,
 	}
 	cmd := exec.Command(c.cfg.Path, args...)
 	cmd.Stderr = &stderrWriter{log: c.log}
