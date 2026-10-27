@@ -18,7 +18,6 @@ import (
 // source descriptions, never cached secret values.
 type Resolver struct {
 	cfg      *config.Config
-	cfgPath  string
 	sources  map[string]credential.Source
 	stripEnv []string
 }
@@ -36,16 +35,14 @@ type Resolved struct {
 	HasOAuthClientSecret bool
 }
 
-// New builds a resolver from an expanded config. cfgPath is used only for
-// diagnostics and default OAuth token paths; credential values are not read
+// New builds a resolver from an expanded config. Credential values are not read
 // until Resolve is called.
-func New(cfg *config.Config, cfgPath string) (*Resolver, error) {
+func New(cfg *config.Config) (*Resolver, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("config must not be nil")
 	}
 	r := &Resolver{
 		cfg:     cfg,
-		cfgPath: cfgPath,
 		sources: make(map[string]credential.Source, len(cfg.Credentials)),
 	}
 	for _, name := range cfg.CredentialNames() {
@@ -172,18 +169,6 @@ func (r *Resolver) Preflight(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// ResolveCredential resolves one declared credential for a CLI diagnostic.
-func (r *Resolver) ResolveCredential(ctx context.Context, name string) (credential.Secret, error) {
-	return r.resolveName(ctx, name)
-}
-
-// CheckCredential reports whether a declared credential can be resolved
-// without returning its value.
-func (r *Resolver) CheckCredential(ctx context.Context, name string) error {
-	_, err := r.resolveName(ctx, name)
-	return err
-}
-
 // EnvNamesToStrip returns the sorted environment variable names that must be
 // removed from every stdio child process. The list contains every declared
 // env-backed credential, whether or not a particular server references it, so
@@ -191,9 +176,6 @@ func (r *Resolver) CheckCredential(ctx context.Context, name string) error {
 func (r *Resolver) EnvNamesToStrip() []string {
 	return append([]string(nil), r.stripEnv...)
 }
-
-// ConfigPath returns the config path supplied at construction.
-func (r *Resolver) ConfigPath() string { return r.cfgPath }
 
 func (r *Resolver) expand(ctx context.Context, value string) (string, error) {
 	return credential.Replace(value, func(name string) (credential.Secret, error) {

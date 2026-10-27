@@ -85,7 +85,7 @@ func TestBuildTransportStripsCredentialEnvironment(t *testing.T) {
 		Command:   "/bin/echo",
 		Env:       map[string]string{"API_KEY": "${credential:api}", "KEPT": "configured"},
 	}
-	creds, err := resolver.New(cfg.Expanded(), "/tmp/config.yaml")
+	creds, err := resolver.New(cfg.Expanded())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestBuildTransportBearerAuth(t *testing.T) {
 		URL:       "https://example.com/mcp",
 		Auth:      config.Auth{Type: config.AuthTypeBearer, Token: "${credential:token}"},
 	}
-	creds, err := resolver.New(cfg.Expanded(), "/tmp/config.yaml")
+	creds, err := resolver.New(cfg.Expanded())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestBuildTransportOAuthRuntimeHandler(t *testing.T) {
 		URL:       "https://example.com/mcp",
 		Auth:      config.Auth{Type: config.AuthTypeOAuth, ClientID: "client"},
 	}
-	creds, err := resolver.New(cfg.Expanded(), "/tmp/config.yaml")
+	creds, err := resolver.New(cfg.Expanded())
 	if err != nil {
 		t.Fatal(err)
 	}

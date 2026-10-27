@@ -77,7 +77,7 @@ func New(cfg *config.Config, cfgPath string) (*Server, error) {
 	if err := cfg.ValidateOAuthTokenPaths(cfgPath); err != nil {
 		return nil, err
 	}
-	creds, err := resolver.New(cfg, cfgPath)
+	creds, err := resolver.New(cfg)
 	if err != nil {
 		return nil, err
 	}

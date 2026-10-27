@@ -125,7 +125,7 @@ func TestOAuthLoginAndRuntimeRefresh(t *testing.T) {
 		t.Fatalf("expiring token: %v", err)
 	}
 	runtimeCfg := cfg.Expanded()
-	creds, err := resolver.New(runtimeCfg, cfgPath)
+	creds, err := resolver.New(runtimeCfg)
 	if err != nil {
 		t.Fatal(err)
 	}

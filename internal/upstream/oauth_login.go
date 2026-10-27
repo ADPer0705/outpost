@@ -48,7 +48,7 @@ func LoginOAuth(ctx context.Context, cfg *config.Config, cfgPath, serverName str
 	if s.Auth.Type != config.AuthTypeOAuth {
 		return fmt.Errorf("server %q does not use OAuth auth", serverName)
 	}
-	creds, err := resolver.New(cfg, cfgPath)
+	creds, err := resolver.New(cfg)
 	if err != nil {
 		return err
 	}

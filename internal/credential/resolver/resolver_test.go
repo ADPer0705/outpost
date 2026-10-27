@@ -22,7 +22,7 @@ func testConfig(t *testing.T) (*config.Config, string) {
 
 func TestResolveEnvAndStripNames(t *testing.T) {
 	t.Setenv("OUTPOST_TEST_API_KEY", "api-secret")
-	cfg, path := testConfig(t)
+	cfg, _ := testConfig(t)
 	cfg.Credentials["api"] = &config.Credential{Source: config.CredentialSourceEnv, Name: "OUTPOST_TEST_API_KEY"}
 	cfg.Servers["echo"] = &config.Server{
 		Enabled:   true,
@@ -33,7 +33,7 @@ func TestResolveEnvAndStripNames(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(cfg.Expanded(), path)
+	r, err := New(cfg.Expanded())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestResolveFileRotation(t *testing.T) {
 	if err := os.WriteFile(secretPath, []byte("first\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, path := testConfig(t)
+	cfg, _ := testConfig(t)
 	cfg.Credentials["api"] = &config.Credential{Source: config.CredentialSourceFile, Path: secretPath}
 	cfg.Servers["remote"] = &config.Server{
 		Enabled:   true,
@@ -67,7 +67,7 @@ func TestResolveFileRotation(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(cfg.Expanded(), path)
+	r, err := New(cfg.Expanded())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestResolveFileRotation(t *testing.T) {
 func TestResolveBearerAndOAuthSecrets(t *testing.T) {
 	t.Setenv("OUTPOST_TEST_BEARER", "bearer-secret")
 	t.Setenv("OUTPOST_TEST_CLIENT", "client-secret")
-	cfg, path := testConfig(t)
+	cfg, _ := testConfig(t)
 	cfg.Credentials["bearer"] = &config.Credential{Source: config.CredentialSourceEnv, Name: "OUTPOST_TEST_BEARER"}
 	cfg.Credentials["client"] = &config.Credential{Source: config.CredentialSourceEnv, Name: "OUTPOST_TEST_CLIENT"}
 	cfg.Servers["bearer"] = &config.Server{
@@ -115,7 +115,7 @@ func TestResolveBearerAndOAuthSecrets(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(cfg.Expanded(), path)
+	r, err := New(cfg.Expanded())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestResolveBearerAndOAuthSecrets(t *testing.T) {
 }
 
 func TestPreflightOnlyEnabledServers(t *testing.T) {
-	cfg, path := testConfig(t)
+	cfg, _ := testConfig(t)
 	cfg.Credentials["api"] = &config.Credential{Source: config.CredentialSourceEnv, Name: "OUTPOST_TEST_MISSING_PREFLIGHT"}
 	cfg.Servers["enabled"] = &config.Server{
 		Enabled:   true,
@@ -153,7 +153,7 @@ func TestPreflightOnlyEnabledServers(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(cfg.Expanded(), path)
+	r, err := New(cfg.Expanded())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestPreflightOnlyEnabledServers(t *testing.T) {
 		t.Fatalf("Preflight error = %v", err)
 	}
 	cfg.Servers["enabled"].Enabled = false
-	r, err = New(cfg.Expanded(), path)
+	r, err = New(cfg.Expanded())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestPreflightOnlyEnabledServers(t *testing.T) {
 
 func TestResolveRejectsControlCharacters(t *testing.T) {
 	t.Setenv("OUTPOST_TEST_CONTROL", "bad\r\nvalue")
-	cfg, path := testConfig(t)
+	cfg, _ := testConfig(t)
 	cfg.Credentials["api"] = &config.Credential{Source: config.CredentialSourceEnv, Name: "OUTPOST_TEST_CONTROL"}
 	cfg.Servers["remote"] = &config.Server{
 		Enabled:   true,
@@ -184,7 +184,7 @@ func TestResolveRejectsControlCharacters(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(cfg.Expanded(), path)
+	r, err := New(cfg.Expanded())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestResolveRejectsControlCharacters(t *testing.T) {
 }
 
 func TestResolveIgnoresIrrelevantFields(t *testing.T) {
-	cfg, path := testConfig(t)
+	cfg, _ := testConfig(t)
 	cfg.Credentials["missing"] = &config.Credential{Source: config.CredentialSourceEnv, Name: "OUTPOST_TEST_IRRELEVANT_MISSING"}
 	cfg.Servers["remote"] = &config.Server{
 		Enabled:   true,
@@ -205,7 +205,7 @@ func TestResolveIgnoresIrrelevantFields(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(cfg.Expanded(), path)
+	r, err := New(cfg.Expanded())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,9 +215,9 @@ func TestResolveIgnoresIrrelevantFields(t *testing.T) {
 }
 
 func TestNewRejectsUnexpandedPath(t *testing.T) {
-	cfg, path := testConfig(t)
+	cfg, _ := testConfig(t)
 	cfg.Credentials["api"] = &config.Credential{Source: config.CredentialSourceFile, Path: "${OUTPOST_TEST_FILE}"}
-	if _, err := New(cfg, path); err == nil {
+	if _, err := New(cfg); err == nil {
 		t.Fatal("expected an error for an unexpanded file path")
 	}
 }
