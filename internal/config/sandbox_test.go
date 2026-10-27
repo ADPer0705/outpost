@@ -12,6 +12,9 @@ func TestDefaultSandboxPolicy(t *testing.T) {
 	if cfg.Sandbox.Mode != SandboxModeEnforce || cfg.Sandbox.Network != SandboxNetworkNone {
 		t.Fatalf("default sandbox = %+v", cfg.Sandbox)
 	}
+	if cfg.Sandbox.Limits.TmpfsMB != DefaultSandboxTmpfsMB || cfg.Sandbox.Limits.ShmMB != DefaultSandboxShmMB {
+		t.Fatalf("default tmpfs limits = %+v", cfg.Sandbox.Limits)
+	}
 }
 
 func TestLoadSandboxAndExpandPaths(t *testing.T) {

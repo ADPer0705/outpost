@@ -640,6 +640,8 @@ its authorization entry; rotating a token preserves its rules.
 | Startup fails with `sandbox preflight` | Run `outpost sandbox check`; install Bubblewrap `>= 0.6.1`, enable unprivileged user namespaces, or set `OUTPOST_BWRAP` to the correct binary |
 | `outpost must run as an unprivileged user` | Run Outpost as a dedicated non-root account; do not use `sandbox.mode: off` merely to bypass this check |
 | `bwrap: setting up uid map: Permission denied` | Unprivileged user namespaces are blocked (for example by an AppArmor restriction); fix the host policy or explicitly set `sandbox.mode: off` after accepting the risk |
+| `memory_mb and processes require systemd-run and cgroup v2` | Enable the systemd user manager and delegated cgroup v2 memory/pids controllers, or remove `memory_mb`/`processes`; `outpost sandbox check` shows whether the cgroup path is available |
+| A server filling `/tmp` fails with `No space left on device` | Expected: `/tmp`, `/var/tmp` and `/dev/shm` are size-capped by `limits.tmpfs_mb`/`limits.shm_mb`; raise the limits or use the workspace for large files |
 | A sandboxed server cannot find its command or libraries | The command must be under a system runtime prefix (`/usr`, `/opt`, `/snap`, or a project `dir`); home-installed commands need an explicit `sandbox.read` grant; relative commands resolve against `dir` |
 | A sandboxed server cannot see project files | Add absolute `sandbox.read`/`sandbox.write` grants; the host working directory and `$HOME` are not inherited; `dir` is writable when configured |
 | `npx`/`uvx` fails to download inside the sandbox | Default `network: none`; preinstall the package or set `sandbox.network: host` for that server |

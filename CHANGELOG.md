@@ -3,6 +3,23 @@
 All notable changes to Outpost are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- `memory_mb` and `processes` are now enforced per sandbox with cgroup v2
+  (`MemoryMax`/`TasksMax`) through a transient systemd user scope. They no
+  longer map to `RLIMIT_AS`/`RLIMIT_NPROC`, which measured the wrong thing. A
+  server that requests either limit fails closed when cgroup delegation is
+  unavailable.
+- `/tmp` and `/var/tmp` are capped at `sandbox.limits.tmpfs_mb` (default 256
+  MiB) and `/dev/shm` at `sandbox.limits.shm_mb` (default 64 MiB).
+
+### Fixed
+
+- Sandboxed servers can no longer exhaust host memory by filling writable
+  tmpfs mounts.
+
 ## [0.4.0] - 2026-10-23
 
 Adds Linux-first, fail-closed Bubblewrap sandboxing for stdio upstreams. A

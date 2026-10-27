@@ -94,19 +94,24 @@ The sandbox uses a persistent private workspace at
 `<config-dir>/sandboxes/<server>` unless the server sets `dir`, in which case
 that directory is the working directory and is writable. `sandbox.read` and
 `sandbox.write` add explicit absolute host grants; broad or sensitive trees are
-rejected. Resource limits bound core dumps, file descriptors, CPU time, file
-size, address space and process count. Per-server non-zero limits override the
-global defaults.
+rejected. Per-process rlimits bound core dumps, file descriptors, CPU time and
+file size. Memory and process count are enforced with a transient systemd user
+scope (cgroup v2 `MemoryMax`/`TasksMax`); a server that requests either limit
+fails closed when cgroup delegation is unavailable. Writable tmpfs mounts are
+size-capped (`/tmp` and `/var/tmp` at 256 MiB, `/dev/shm` at 64 MiB by default).
+Per-server non-zero limits override the global defaults.
 
 The sandbox is a containment layer, not a trust decision. The operator still
 chooses which command to run and which paths to expose. A writable grant is
 writable by the server; secrets in granted files or in the server's resolved
 environment are visible to it. `network: host` gives the server the host network
 stack, and even `network: none` leaves loopback available inside its private
-namespace. Run Outpost and its children as a dedicated least-privilege user,
-prefer preinstalled tools over runtime downloads, and keep grants narrow. Use
-the detector, capability integrity, authorization and egress controls as
-separate layers.
+namespace. There is no built-in hostname allowlist: `network: host` is
+all-or-nothing, so enforce egress restrictions outside Outpost when a server
+needs network access. Run Outpost and its children as a dedicated
+least-privilege user, prefer preinstalled tools over runtime downloads, and keep
+grants narrow. Use the detector, capability integrity, authorization and
+network-level controls as separate layers.
 
 On non-Linux platforms, `enforce` fails closed at startup. Compatibility
 requires an explicit `mode: off`, which is not sandboxed.

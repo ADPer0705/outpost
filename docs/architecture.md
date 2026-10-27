@@ -36,7 +36,7 @@ through to agents.
 | Authorization | `internal/authorization` | Compile per-principal roles/rules, deny-overrides evaluation, exposed-name glob matching |
 | Upstream manager | `internal/upstream` | Supervise connections, discover and cache feature lists, forward requests |
 | Transports | `internal/upstream/transport.go` | Build stdio and Streamable HTTP clients; inject credentials/headers; manage child process groups |
-| Stdio sandbox | `internal/sandbox` | Build Bubblewrap launches, private workspace and policy; verify namespaces, capabilities, seccomp, Landlock and rlimits in the helper |
+| Stdio sandbox | `internal/sandbox` | Build Bubblewrap launches, private workspace and policy; verify namespaces, capabilities, seccomp and Landlock in the helper; apply cgroup limits outside it |
 | Router | `internal/router` | Map exposed tool/prompt names and resource URIs back to upstream items |
 | Gateway | `internal/gateway` | Per-principal agent-facing MCP server views, policy-filtered reconciliation, forwarding and URI rewriting |
 | Interceptors | `internal/interceptor` | Request lifecycle seam; mandatory security enforcement, audit and metrics |
@@ -111,13 +111,15 @@ server's overrides. `sandbox.Command` resolves the executable and grants,
 creates or reuses the private workspace, writes a policy file, and constructs
 the mount/namespace arguments. The child command is Outpost's own binary in
 hidden `__sandbox-exec` mode; that helper verifies the namespaces, applies
-rlimits, Landlock and seccomp, checks capabilities and `no_new_privs` again, and
-only then calls `execve` for the upstream.
+per-process rlimits, Landlock and seccomp, checks capabilities and
+`no_new_privs` again, and only then calls `execve` for the upstream. Memory and
+PID limits are applied by a transient systemd user scope around the Bubblewrap
+launch, so they cover the whole process tree rather than one process.
 
 The policy file contains only the server name, network mode, path rules and
-limits. Server environment values, resolved credentials and command arguments
-stay in the sanitized process environment and argv; they are never serialized
-to the policy file. The workspace is
+per-process rlimits. Server environment values, resolved credentials and
+command arguments stay in the sanitized process environment and argv; they are
+never serialized to the policy file. The workspace is
 `<config-dir>/sandboxes/<server>` unless `dir` is set. The returned cleanup
 function removes the temporary policy directory when the connection closes.
 

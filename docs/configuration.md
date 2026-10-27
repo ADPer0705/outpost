@@ -350,8 +350,10 @@ sandbox:
     cpu_seconds: 0          # 0 means unlimited
     file_size_mb: 0
     open_files: 4096
-    memory_mb: 0
-    processes: 0
+    memory_mb: 0            # cgroup v2 MemoryMax; 0 means unlimited
+    processes: 0            # cgroup v2 TasksMax; 0 means unlimited
+    tmpfs_mb: 256           # /tmp and /var/tmp
+    shm_mb: 64              # /dev/shm
 
 servers:
   filesystem:
@@ -371,18 +373,27 @@ servers:
 | Field | Applies to | Default | Meaning |
 | --- | --- | --- | --- |
 | `mode` | global, stdio server | `enforce` | `off` is the only opt-out; Outpost logs a warning and health reports `disabled` |
-| `network` | global, stdio server | `none` | `none` gives the server a private network namespace with loopback only; `host` shares the host network stack |
+| `network` | global, stdio server | `none` | `none` gives the server a private network namespace with loopback only; `host` shares the host network stack. There is no hostname allowlist |
 | `env.inherit` | global, stdio server | minimal locale/terminal vars | Additional host environment variables copied into the sandbox. `PATH`, `HOME`, `TMPDIR`, `XDG_*`, `LD_*`, `DYLD_*` and `OUTPOST_*` are reserved; declared credential source variables are rejected |
 | `read` | stdio server only | none | Absolute host paths or files mounted read-only. A missing or unresolvable path prevents that server from launching (it is never started unrestricted) |
 | `write` | stdio server only | none | Absolute host paths or files mounted read-write. A missing or unresolvable path prevents that server from launching |
-| `limits.*` | global, stdio server | see above | Kernel resource limits applied by the sandbox helper. A non-zero server value overrides the global default |
+| `limits.*` | global, stdio server | see above | Per-process rlimits for open files, CPU time and file size; cgroup v2 limits for memory and process count; size caps for writable tmpfs. A non-zero server value overrides the global default |
 
 The sandbox always provides a private mount namespace, PID namespace, IPC, UTS,
 `/tmp`, `/run`, `/dev`, `/proc` and `/var`, plus a minimal read-only view of the
 system runtime (`/usr`, `/lib*`, `/bin`, `/sbin`, `/nix/store` and selected
 `/etc` files). The server sees no host network by default, a cleared environment,
 no capabilities, `no_new_privs`, a seccomp deny-list and (when the kernel
-supports ABI 2 or newer) Landlock filesystem rules.
+supports ABI 2 or newer) Landlock filesystem rules. `/tmp` and `/var/tmp` are
+size-capped by `limits.tmpfs_mb` (default 256 MiB), and `/dev/shm` by
+`limits.shm_mb` (default 64 MiB).
+
+`memory_mb` and `processes` are enforced with a transient systemd user scope
+(cgroup v2 `MemoryMax` and `TasksMax`). They require a working `systemd --user`
+manager and delegated memory/pids controllers; if those are unavailable, a
+server that requests either limit refuses to start. `cpu_seconds`,
+`file_size_mb` and `open_files` remain per-process rlimits. `outpost sandbox
+check` reports whether the cgroup path is available.
 
 The working directory is the server's `dir` when set, otherwise
 `/home/sandbox`. A configured `dir` is mounted read-write automatically; it must

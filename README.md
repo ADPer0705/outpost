@@ -334,6 +334,8 @@ sandbox:
     inherit: [LANG, TZ]    # sandbox gets a clean environment
   limits:
     open_files: 4096
+    tmpfs_mb: 256          # /tmp and /var/tmp
+    shm_mb: 64             # /dev/shm
 
 servers:
   filesystem:
@@ -428,7 +430,8 @@ you choose to write inline. Prefer `${credential:NAME}` or `${VAR}` references.
 - HTTP bind `127.0.0.1:8090`, MCP path `/mcp`, metrics path `/metrics`.
 - Namespace separator `__`; logging level `info`, format `json`.
 - Per-upstream timeout `60s`; restart policy `on-failure`.
-- Stdio sandbox `mode: enforce`, `network: none`, open-file limit `4096`;
+- Stdio sandbox `mode: enforce`, `network: none`, open-file limit `4096`,
+  tmpfs cap `256 MiB` for `/tmp` and `/var/tmp`, shared-memory cap `64 MiB`;
   non-zero server limits override global defaults. `sandbox.mode: off` is the
   only opt-out.
 - Model `prompt-injection-guard-small` (`fp32`), request timeout `15s`, probe
