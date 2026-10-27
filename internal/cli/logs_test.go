@@ -1,8 +1,3 @@
-// ============================================================================
-// File: logs_test.go
-// Purpose: Test audit-trail output and flag validation.
-// ============================================================================
-
 package cli
 
 import (
@@ -16,7 +11,7 @@ import (
 )
 
 // ============================================================================
-// Section: Tail limits
+// Tail limits
 // ============================================================================
 
 // TestLogsLines verifies that --lines prints the requested suffix in order.
@@ -44,7 +39,7 @@ func TestLogsLines(t *testing.T) {
 }
 
 // ============================================================================
-// Section: Flag validation
+// Flag validation
 // ============================================================================
 
 // TestLogsFollowAndLinesConflict verifies the mutually exclusive flag error.

@@ -50,6 +50,15 @@ func usageErrorf(format string, args ...any) error {
 	return &usageError{message: fmt.Sprintf(format, args...)}
 }
 
+// exitError requests a specific exit code after the command has written its
+// own diagnostic. Root dispatch prints nothing further for it.
+type exitError struct {
+	code int
+}
+
+// Error implements error.
+func (e *exitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
+
 // ============================================================================
 // FlagSet construction and parsing
 // ============================================================================

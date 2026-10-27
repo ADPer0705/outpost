@@ -1,8 +1,3 @@
-// ============================================================================
-// File: status_test.go
-// Purpose: Test endpoint resolution and the status command.
-// ============================================================================
-
 package cli
 
 import (
@@ -19,7 +14,7 @@ import (
 )
 
 // ============================================================================
-// Section: Endpoint resolution
+// Endpoint resolution
 // ============================================================================
 
 // TestResolveEndpoint verifies base URLs, host:port values, and explicit paths.
@@ -61,7 +56,7 @@ func TestResolveEndpointRejectsInvalid(t *testing.T) {
 }
 
 // ============================================================================
-// Section: Status command
+// Status command
 // ============================================================================
 
 // TestStatusCommand verifies the status command against the health endpoint.

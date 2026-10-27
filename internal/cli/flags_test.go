@@ -1,8 +1,3 @@
-// ============================================================================
-// File: flags_test.go
-// Purpose: Test the custom flag parser and shared value parsers.
-// ============================================================================
-
 package cli
 
 import (
@@ -12,7 +7,7 @@ import (
 )
 
 // ============================================================================
-// Section: Positional parsing
+// Positional parsing
 // ============================================================================
 
 // TestParseOne verifies flag/positional interleaving and its error cases.
@@ -64,7 +59,7 @@ func TestParseFlagsRejectsPositional(t *testing.T) {
 }
 
 // ============================================================================
-// Section: Flag parsing
+// Flag parsing
 // ============================================================================
 
 // TestParseBoolsAndRepeats verifies booleans and repeated string flags.
@@ -85,7 +80,7 @@ func TestParseBoolsAndRepeats(t *testing.T) {
 }
 
 // ============================================================================
-// Section: Help handling
+// Help handling
 // ============================================================================
 
 // TestParseHelp verifies that help flags produce a helpError.
@@ -118,7 +113,7 @@ func TestParseHelpIsNotMistakenForAFlagValue(t *testing.T) {
 }
 
 // ============================================================================
-// Section: KEY=VALUE parsing
+// KEY=VALUE parsing
 // ============================================================================
 
 // TestParseStringMap verifies splitting at the first equals sign.
@@ -137,7 +132,7 @@ func TestParseStringMap(t *testing.T) {
 }
 
 // ============================================================================
-// Section: Error classification
+// Error classification
 // ============================================================================
 
 // TestParseOneReturnsUsageErrors verifies flag errors are classified as usage

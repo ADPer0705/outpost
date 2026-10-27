@@ -262,7 +262,8 @@ is `$OUTPOST_CONFIG`, then `$XDG_CONFIG_HOME/outpost/config.yaml` (usually
 | `outpost status [--endpoint URL]` | Query the running `/health` endpoint |
 | `outpost logs [--follow] [--lines N]` | Read or follow the audit trail |
 | `outpost models pull [MODEL] [--variant V] [--force]` | Download and verify pinned model artifacts |
-| `outpost version` | Print the build version |
+| `outpost version` (`-v`, `--version`) | Print the build version |
+| `outpost help [command]` (`-h`, `--help`) | Show the command list or one command's usage |
 
 `server add` accepts `--arg`, `--env KEY=VALUE`, `--header KEY=VALUE`,
 `--dir`, `--restart`, and `--timeout`. Stdio servers also accept

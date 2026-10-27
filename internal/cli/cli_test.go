@@ -1,8 +1,3 @@
-// ============================================================================
-// File: cli_test.go
-// Purpose: Test top-level dispatch, help, and exit-code behavior.
-// ============================================================================
-
 package cli
 
 import (
@@ -12,10 +7,11 @@ import (
 )
 
 // ============================================================================
-// Section: Help and version
+// Help
 // ============================================================================
 
-// TestRunHelp verifies every supported top-level help spelling.
+// TestRunHelp verifies every supported top-level help spelling and that the
+// registry lists the built-in commands.
 func TestRunHelp(t *testing.T) {
 	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}} {
 		var out, errOut bytes.Buffer
@@ -23,26 +19,64 @@ func TestRunHelp(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("Run(%v) = %d, want 0", args, code)
 		}
-		if !strings.Contains(out.String(), "Usage:") && !strings.Contains(out.String(), "COMMAND") {
-			t.Fatalf("Run(%v) output = %q", args, out.String())
+		for _, want := range []string{"COMMAND", "outpost help [command]", "outpost version"} {
+			if !strings.Contains(out.String(), want) {
+				t.Fatalf("Run(%v) output missing %q: %q", args, want, out.String())
+			}
 		}
 	}
 }
 
-// TestRunVersion verifies that the version command succeeds and prints output.
-func TestRunVersion(t *testing.T) {
+// TestRunHelpCommand verifies "help <command>" and its unknown-command error.
+func TestRunHelpCommand(t *testing.T) {
 	var out, errOut bytes.Buffer
-	code := New(&out, &errOut).Run([]string{"version"})
-	if code != 0 {
-		t.Fatalf("Run(version) = %d, want 0", code)
+	if code := New(&out, &errOut).Run([]string{"help", "serve"}); code != 0 {
+		t.Fatalf("Run(help serve) = %d, want 0", code)
 	}
-	if strings.TrimSpace(out.String()) == "" {
-		t.Fatal("version printed nothing")
+	if !strings.Contains(out.String(), "outpost serve") {
+		t.Fatalf("stdout = %q", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := New(&out, &errOut).Run([]string{"help", "nope"}); code != 2 {
+		t.Fatalf("Run(help nope) = %d, want 2", code)
+	}
+	if !strings.Contains(errOut.String(), "unknown command") {
+		t.Fatalf("stderr = %q", errOut.String())
 	}
 }
 
 // ============================================================================
-// Section: Dispatch errors
+// Version
+// ============================================================================
+
+// TestRunVersion verifies every supported version spelling.
+func TestRunVersion(t *testing.T) {
+	for _, args := range [][]string{{"version"}, {"-v"}, {"--version"}} {
+		var out, errOut bytes.Buffer
+		if code := New(&out, &errOut).Run(args); code != 0 {
+			t.Fatalf("Run(%v) = %d, want 0", args, code)
+		}
+		if strings.TrimSpace(out.String()) == "" {
+			t.Fatalf("Run(%v) printed nothing", args)
+		}
+	}
+}
+
+// TestRunVersionRejectsArgs verifies that version takes no arguments.
+func TestRunVersionRejectsArgs(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := New(&out, &errOut).Run([]string{"version", "extra"}); code != 2 {
+		t.Fatalf("Run(version extra) = %d, want 2", code)
+	}
+	if !strings.Contains(errOut.String(), "unexpected argument") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
+
+// ============================================================================
+// Dispatch errors
 // ============================================================================
 
 // TestRunUnknownCommand verifies the exit code and diagnostic for a bad name.
@@ -85,7 +119,7 @@ func TestRunInvalidFlag(t *testing.T) {
 }
 
 // ============================================================================
-// Section: Command help
+// Command help
 // ============================================================================
 
 // TestRunCommandHelp verifies command help includes usage and flag defaults.

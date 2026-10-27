@@ -24,10 +24,34 @@ func (a *App) usage(w io.Writer) {
 	for _, cmd := range commands {
 		fmt.Fprintf(tw, "%s\t%s\n", cmd.usage, cmd.summary)
 	}
-	fmt.Fprintln(tw, "outpost version\tprint version information")
 	if err := tw.Flush(); err != nil {
 		return
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Configuration defaults to $XDG_CONFIG_HOME/outpost/config.yaml (or ~/.config/...).")
+}
+
+// ============================================================================
+// Help
+// ============================================================================
+
+// help implements "outpost help [command]". With no argument it prints the
+// top-level command list; with a command name it prints that command's usage.
+func (a *App) help(args []string) error {
+	fs := newFlagSet("help")
+	target, err := parseAtMostOne(fs, args, "outpost help [command]")
+	if err != nil {
+		return err
+	}
+	if target == "" {
+		a.usage(a.out)
+		return nil
+	}
+	cmd := lookupCommand(target)
+	if cmd == nil {
+		fmt.Fprintf(a.err, "outpost: unknown command %q\n", target)
+		return &exitError{code: 2}
+	}
+	fmt.Fprintln(a.out, cmd.usage)
+	return nil
 }

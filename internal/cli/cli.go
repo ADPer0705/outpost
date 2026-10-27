@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-
-	"github.com/ADPer0705/outpost/internal/version"
 )
 
 // ============================================================================
@@ -30,74 +28,105 @@ func New(out, err io.Writer) *App {
 
 // command describes a top-level CLI command.
 type command struct {
-	name    string                     // invocation name, e.g. "serve"
+	name    string                     // canonical invocation name, e.g. "serve"
+	aliases []string                   // additional accepted names, e.g. "--version"
 	summary string                     // one-line description for help
 	usage   string                     // full usage line shown by "help <command>"
 	run     func(*App, []string) error // command implementation
 }
 
-// commands is the top-level command registry, in help-output order.
-var commands = []command{
-	{
-		name:    "serve",
-		summary: "run the proxy",
-		usage:   "outpost serve [--config FILE] [--http ADDR] [--stdio]",
-		run:     (*App).serve,
-	},
-	{
-		name:    "server",
-		summary: "manage upstream servers",
-		usage:   "outpost server add|list|remove|enable|disable",
-		run:     (*App).server,
-	},
-	{
-		name:    "sandbox",
-		summary: "verify stdio sandbox prerequisites",
-		usage:   "outpost sandbox check [--json]",
-		run:     (*App).sandbox,
-	},
-	{
-		name:    "agent",
-		summary: "manage agent identities",
-		usage:   "outpost agent add|list|rotate|remove",
-		run:     (*App).agent,
-	},
-	{
-		name:    "credential",
-		summary: "declare upstream credential sources",
-		usage:   "outpost credential add|list|remove",
-		run:     (*App).credential,
-	},
-	{
-		name:    "auth",
-		summary: "manage upstream OAuth logins",
-		usage:   "outpost auth login|status|logout",
-		run:     (*App).auth,
-	},
-	{
-		name:    "capability",
-		summary: "review and approve upstream capability changes",
-		usage:   "outpost capability status|list|diff|approve",
-		run:     (*App).capability,
-	},
-	{
-		name:    "status",
-		summary: "show upstream health",
-		usage:   "outpost status [--config FILE] [--endpoint URL]",
-		run:     (*App).status,
-	},
-	{
-		name:    "logs",
-		summary: "print the audit trail",
-		usage:   "outpost logs [--config FILE] [--follow] [--lines N]",
-		run:     (*App).logs,
-	},
-	{
-		name:    "models",
-		summary: "manage local model artifacts",
-		usage:   "outpost models pull [MODEL] [--variant VARIANT] [--force]",
-		run:     (*App).models,
-	},
+// commands is the top-level command registry, in help-output order. It is
+// populated by init because "help" lists and looks up the registry and is
+// itself a command, which would otherwise form an initialization cycle.
+var commands []command
+
+// commandIndex maps every canonical name and alias to its command.
+var commandIndex = map[string]*command{}
+
+func init() {
+	commands = []command{
+		{
+			name:    "serve",
+			summary: "run the proxy",
+			usage:   "outpost serve [--config FILE] [--http ADDR] [--stdio]",
+			run:     (*App).serve,
+		},
+		{
+			name:    "server",
+			summary: "manage upstream servers",
+			usage:   "outpost server add|list|remove|enable|disable",
+			run:     (*App).server,
+		},
+		{
+			name:    "sandbox",
+			summary: "verify stdio sandbox prerequisites",
+			usage:   "outpost sandbox check [--json]",
+			run:     (*App).sandbox,
+		},
+		{
+			name:    "agent",
+			summary: "manage agent identities",
+			usage:   "outpost agent add|list|rotate|remove",
+			run:     (*App).agent,
+		},
+		{
+			name:    "credential",
+			summary: "declare upstream credential sources",
+			usage:   "outpost credential add|list|remove",
+			run:     (*App).credential,
+		},
+		{
+			name:    "auth",
+			summary: "manage upstream OAuth logins",
+			usage:   "outpost auth login|status|logout",
+			run:     (*App).auth,
+		},
+		{
+			name:    "capability",
+			summary: "review and approve upstream capability changes",
+			usage:   "outpost capability status|list|diff|approve",
+			run:     (*App).capability,
+		},
+		{
+			name:    "status",
+			summary: "show upstream health",
+			usage:   "outpost status [--config FILE] [--endpoint URL]",
+			run:     (*App).status,
+		},
+		{
+			name:    "logs",
+			summary: "print the audit trail",
+			usage:   "outpost logs [--config FILE] [--follow] [--lines N]",
+			run:     (*App).logs,
+		},
+		{
+			name:    "models",
+			summary: "manage local model artifacts",
+			usage:   "outpost models pull [MODEL] [--variant VARIANT] [--force]",
+			run:     (*App).models,
+		},
+		{
+			name:    "help",
+			aliases: []string{"-h", "--help"},
+			summary: "show help for a command",
+			usage:   "outpost help [command]",
+			run:     (*App).help,
+		},
+		{
+			name:    "version",
+			aliases: []string{"-v", "--version"},
+			summary: "print version information",
+			usage:   "outpost version",
+			run:     (*App).version,
+		},
+	}
+	for i := range commands {
+		cmd := &commands[i]
+		commandIndex[cmd.name] = cmd
+		for _, alias := range cmd.aliases {
+			commandIndex[alias] = cmd
+		}
+	}
 }
 
 // ============================================================================
@@ -109,16 +138,6 @@ func (a *App) Run(args []string) int {
 	if len(args) == 0 {
 		a.usage(a.err)
 		return 2
-	}
-
-	switch args[0] {
-	case "version", "--version", "-v":
-		if _, err := fmt.Fprintln(a.out, version.String()); err != nil {
-			return 1
-		}
-		return 0
-	case "help", "--help", "-h":
-		return a.help(args[1:])
 	}
 
 	cmd := lookupCommand(args[0])
@@ -141,6 +160,9 @@ func (a *App) Run(args []string) int {
 		}
 		return 0
 	}
+	if exit, ok := errors.AsType[*exitError](err); ok {
+		return exit.code
+	}
 	if _, ok := errors.AsType[*usageError](err); ok {
 		fmt.Fprintf(a.err, "outpost: %v\n", err)
 		fmt.Fprintf(a.err, "run %q for usage\n", "outpost "+cmd.name+" --help")
@@ -150,27 +172,7 @@ func (a *App) Run(args []string) int {
 	return 1
 }
 
-// help handles "outpost help" and "outpost help <command>".
-func (a *App) help(args []string) int {
-	if len(args) == 0 {
-		a.usage(a.out)
-		return 0
-	}
-	cmd := lookupCommand(args[0])
-	if cmd == nil {
-		fmt.Fprintf(a.err, "outpost: unknown command %q\n", args[0])
-		return 2
-	}
-	fmt.Fprintln(a.out, cmd.usage)
-	return 0
-}
-
-// lookupCommand returns the registered command named name, or nil.
+// lookupCommand returns the registered command whose name or alias matches.
 func lookupCommand(name string) *command {
-	for i := range commands {
-		if commands[i].name == name {
-			return &commands[i]
-		}
-	}
-	return nil
+	return commandIndex[name]
 }
