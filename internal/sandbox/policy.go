@@ -56,6 +56,12 @@ func EffectiveFrom(global config.Sandbox, s *config.Server) EffectiveConfig {
 	if limits.OpenFiles == 0 {
 		limits.OpenFiles = config.DefaultSandboxOpenFiles
 	}
+	if limits.TmpfsMB == 0 {
+		limits.TmpfsMB = config.DefaultSandboxTmpfsMB
+	}
+	if limits.ShmMB == 0 {
+		limits.ShmMB = config.DefaultSandboxShmMB
+	}
 	return EffectiveConfig{
 		Mode:    mode,
 		Network: network,
@@ -81,6 +87,12 @@ func mergeLimits(base, override config.SandboxLimits) config.SandboxLimits {
 	}
 	if override.Processes != 0 {
 		base.Processes = override.Processes
+	}
+	if override.TmpfsMB != 0 {
+		base.TmpfsMB = override.TmpfsMB
+	}
+	if override.ShmMB != 0 {
+		base.ShmMB = override.ShmMB
 	}
 	return base
 }

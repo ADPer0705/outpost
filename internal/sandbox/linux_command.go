@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/ADPer0705/outpost/internal/config"
@@ -24,6 +25,7 @@ type launchSpec struct {
 	readGrants      []string
 	writeGrants     []string
 	env             []string
+	limits          config.SandboxLimits
 	policy          execPolicy
 }
 
@@ -198,6 +200,7 @@ func buildLaunchSpec(opts CommandOptions, effective EffectiveConfig, bwrap strin
 		readGrants:      readGrants,
 		writeGrants:     writeGrants,
 		env:             env,
+		limits:          effective.Limits,
 		policy:          policy,
 	}, nil
 }
@@ -215,13 +218,9 @@ func bwrapArgs(spec *launchSpec, version, network, policyPath string) []string {
 		"--hostname", "outpost",
 		"--proc", "/proc",
 		"--dev", "/dev",
-		"--tmpfs", "/tmp",
-		"--tmpfs", "/run",
-		"--dir", "/var",
-		"--tmpfs", "/var/tmp",
-		"--tmpfs", "/dev/shm",
-		"--dir", "/home",
 	)
+	args = append(args, tmpfsArgs(spec.limits.TmpfsMB, spec.limits.ShmMB)...)
+	args = append(args, "--dir", "/home")
 	// System files are read-only and optional; NixOS and unusual distros do not
 	// have all of them. The probe and the server's own error make missing
 	// runtime pieces visible.
@@ -251,6 +250,26 @@ func bwrapArgs(spec *launchSpec, version, network, policyPath string) []string {
 	}
 	args = append(args, "--chdir", spec.cwd)
 	return args
+}
+
+// tmpfsArgs sizes the writable in-memory mounts. Sizes precede each --tmpfs,
+// which is how Bubblewrap applies --size.
+func tmpfsArgs(tmpfsMB, shmMB int64) []string {
+	const runMB = 16
+	if tmpfsMB <= 0 {
+		tmpfsMB = config.DefaultSandboxTmpfsMB
+	}
+	if shmMB <= 0 {
+		shmMB = config.DefaultSandboxShmMB
+	}
+	size := func(mb int64) string { return strconv.FormatInt(mb<<20, 10) }
+	return []string{
+		"--size", size(tmpfsMB), "--tmpfs", "/tmp",
+		"--size", size(runMB), "--tmpfs", "/run",
+		"--dir", "/var",
+		"--size", size(tmpfsMB), "--tmpfs", "/var/tmp",
+		"--size", size(shmMB), "--tmpfs", "/dev/shm",
+	}
 }
 
 func namespaceArgs(version, network string) []string {

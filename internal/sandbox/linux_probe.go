@@ -27,13 +27,9 @@ func runProbe(bwrap, version string) error {
 		"--hostname", "outpost-probe",
 		"--proc", "/proc",
 		"--dev", "/dev",
-		"--tmpfs", "/tmp",
-		"--tmpfs", "/run",
-		"--dir", "/var",
-		"--tmpfs", "/var/tmp",
-		"--tmpfs", "/dev/shm",
-		"--dir", "/home",
 	)
+	args = append(args, tmpfsArgs(0, 0)...)
+	args = append(args, "--dir", "/home")
 	for _, path := range systemReadOnlyPaths() {
 		args = append(args, "--ro-bind-try", path, path)
 	}

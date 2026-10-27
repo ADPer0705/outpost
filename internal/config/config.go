@@ -82,6 +82,8 @@ const (
 	SandboxNetworkNone      = "none"
 	SandboxNetworkHost      = "host"
 	DefaultSandboxOpenFiles = 4096
+	DefaultSandboxTmpfsMB   = 256
+	DefaultSandboxShmMB     = 64
 )
 
 // Authorization decisions and capability kinds.
@@ -278,6 +280,8 @@ type SandboxLimits struct {
 	OpenFiles  int64 `yaml:"open_files,omitempty"`
 	MemoryMB   int64 `yaml:"memory_mb,omitempty"`
 	Processes  int64 `yaml:"processes,omitempty"`
+	TmpfsMB    int64 `yaml:"tmpfs_mb,omitempty"`
+	ShmMB      int64 `yaml:"shm_mb,omitempty"`
 }
 
 // Logging controls logging sinks.
@@ -486,6 +490,10 @@ func Default() *Config {
 		Sandbox: Sandbox{
 			Mode:    SandboxModeEnforce,
 			Network: SandboxNetworkNone,
+			Limits: SandboxLimits{
+				TmpfsMB: DefaultSandboxTmpfsMB,
+				ShmMB:   DefaultSandboxShmMB,
+			},
 		},
 		Security: Security{
 			PromptInjection: PromptInjection{
@@ -882,6 +890,12 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Sandbox.Network == "" {
 		c.Sandbox.Network = def.Sandbox.Network
+	}
+	if c.Sandbox.Limits.TmpfsMB == 0 {
+		c.Sandbox.Limits.TmpfsMB = def.Sandbox.Limits.TmpfsMB
+	}
+	if c.Sandbox.Limits.ShmMB == 0 {
+		c.Sandbox.Limits.ShmMB = def.Sandbox.Limits.ShmMB
 	}
 	for _, s := range c.Servers {
 		if s == nil {
@@ -1298,6 +1312,8 @@ func validateSandboxLimits(field string, l SandboxLimits) error {
 		{"open_files", l.OpenFiles, 1 << 24},
 		{"memory_mb", l.MemoryMB, 1 << 30},
 		{"processes", l.Processes, 1 << 20},
+		{"tmpfs_mb", l.TmpfsMB, 1 << 20},
+		{"shm_mb", l.ShmMB, 1 << 20},
 	}
 	for _, v := range values {
 		if v.value < 0 {
