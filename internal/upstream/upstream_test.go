@@ -23,7 +23,7 @@ func testConfig() *config.Config {
 
 func TestRefreshUnknownServer(t *testing.T) {
 	m := NewManager(testConfig(), nil, nil, nil)
-	if err := m.Refresh("missing"); err == nil {
+	if err := m.RefreshNow(context.Background(), "missing"); err == nil {
 		t.Fatal("expected an error for an unknown server")
 	}
 	m.RefreshAll()

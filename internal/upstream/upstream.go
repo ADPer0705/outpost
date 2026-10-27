@@ -159,9 +159,6 @@ func (m *Manager) Start(ctx context.Context) {
 	}
 }
 
-// Wait blocks until every supervisor has exited.
-func (m *Manager) Wait() { m.wg.Wait() }
-
 // WaitReady waits until every enabled server is ready, or timeout expires. It
 // returns true when all enabled servers are ready (or none are enabled). It is
 // used before accepting agents so the first tools/list already contains the
@@ -192,18 +189,6 @@ func (m *Manager) WaitReady(ctx context.Context, timeout time.Duration) bool {
 	}
 }
 
-// Refresh schedules a re-discovery of one upstream server.
-func (m *Manager) Refresh(server string) error {
-	m.mu.RLock()
-	sc, ok := m.conns[server]
-	m.mu.RUnlock()
-	if !ok {
-		return fmt.Errorf("unknown server %q", server)
-	}
-	sc.triggerRefresh()
-	return nil
-}
-
 // RefreshNow re-discovers one upstream server and waits for the lists to
 // complete. It is used by the outpost_refresh tool so a following tools/list
 // observes the new registry.
@@ -218,26 +203,6 @@ func (m *Manager) RefreshNow(ctx context.Context, server string) error {
 		return fmt.Errorf("server %q is not ready (%s)", server, sc.getStatus())
 	}
 	return sc.refresh(ctx)
-}
-
-// RefreshAllNow re-discovers every ready server and waits for completion.
-func (m *Manager) RefreshAllNow(ctx context.Context) error {
-	m.mu.RLock()
-	conns := make([]*ServerConn, 0, len(m.conns))
-	for _, sc := range m.conns {
-		conns = append(conns, sc)
-	}
-	m.mu.RUnlock()
-	var errs []error
-	for _, sc := range conns {
-		if sc.getStatus() != StatusReady {
-			continue
-		}
-		if err := sc.refresh(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", sc.name, err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // RefreshAll schedules a re-discovery of every connected upstream server.
