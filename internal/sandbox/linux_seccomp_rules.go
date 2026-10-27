@@ -4,6 +4,10 @@ package sandbox
 
 import "golang.org/x/sys/unix"
 
+// ============================================================================
+// Deny list
+// ============================================================================
+
 // seccompDenyRules lists administrative syscalls that are not needed by a
 // stdio MCP server. clone3 returns ENOSYS so libc falls back to clone, whose
 // namespace flags are checked separately.

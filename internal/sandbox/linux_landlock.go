@@ -10,6 +10,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// ============================================================================
+// Filesystem rules
+// ============================================================================
+
 // pathRule is a Landlock hierarchy grant. Write implies the full set of
 // filesystem mutation rights; read-only grants still allow execute.
 type pathRule struct {

@@ -3,7 +3,6 @@
 package sandbox
 
 import (
-	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -14,25 +13,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// execPolicy is the only data passed to the sandbox helper through the policy
-// file. Environment values, credentials and command arguments are deliberately
-// excluded: credentials are inherited only through the sanitized environment.
-type execPolicy struct {
-	Version   int          `json:"version"`
-	Name      string       `json:"name"`
-	Network   string       `json:"network"`
-	ReadOnly  []string     `json:"readOnly,omitempty"`
-	ReadWrite []string     `json:"readWrite,omitempty"`
-	Limits    policyLimits `json:"limits"`
-}
-
-type policyLimits struct {
-	CPUSeconds int64 `json:"cpuSeconds,omitempty"`
-	FileSizeMB int64 `json:"fileSizeMB,omitempty"`
-	OpenFiles  int64 `json:"openFiles,omitempty"`
-	MemoryMB   int64 `json:"memoryMB,omitempty"`
-	Processes  int64 `json:"processes,omitempty"`
-}
+// ============================================================================
+// Helper dispatch
+// ============================================================================
 
 func helperMainPlatform(args []string) int {
 	switch args[0] {
@@ -93,38 +76,9 @@ func runProbeHelper() int {
 	return 0
 }
 
-func readExecPolicy(path string) (execPolicy, error) {
-	var policy execPolicy
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return policy, fmt.Errorf("reading policy: %w", err)
-	}
-	if err := json.Unmarshal(data, &policy); err != nil {
-		return policy, fmt.Errorf("parsing policy: %w", err)
-	}
-	if policy.Version != 1 {
-		return policy, fmt.Errorf("unsupported policy version %d", policy.Version)
-	}
-	if policy.Network != "none" && policy.Network != "host" {
-		return policy, fmt.Errorf("invalid network policy %q", policy.Network)
-	}
-	if policy.Limits.CPUSeconds < 0 || policy.Limits.FileSizeMB < 0 ||
-		policy.Limits.OpenFiles < 0 || policy.Limits.MemoryMB < 0 || policy.Limits.Processes < 0 {
-		return policy, fmt.Errorf("invalid negative resource limit")
-	}
-	return policy, nil
-}
-
-func policyRules(policy execPolicy) []pathRule {
-	rules := make([]pathRule, 0, len(policy.ReadOnly)+len(policy.ReadWrite))
-	for _, path := range policy.ReadOnly {
-		rules = append(rules, pathRule{Path: path})
-	}
-	for _, path := range policy.ReadWrite {
-		rules = append(rules, pathRule{Path: path, Write: true})
-	}
-	return rules
-}
+// ============================================================================
+// In-sandbox setup
+// ============================================================================
 
 func prepareSandbox(network string, limits policyLimits, rules []pathRule) error {
 	// Landlock and seccomp apply per thread. Pin this goroutine so the same
@@ -150,6 +104,10 @@ func prepareSandbox(network string, limits policyLimits, rules []pathRule) error
 	}
 	return nil
 }
+
+// ============================================================================
+// Verification
+// ============================================================================
 
 func verifySandbox(network string, afterSeccomp bool) error {
 	if os.Geteuid() == 0 {

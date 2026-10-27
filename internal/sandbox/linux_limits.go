@@ -8,6 +8,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// ============================================================================
+// Resource limits
+// ============================================================================
+
 // applyLimits applies the configured rlimits. Both the soft and hard limits are
 // set so the server cannot raise its own soft limit back to the host default.
 // Core dumps are always disabled so a crashed server cannot write memory
