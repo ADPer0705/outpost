@@ -9,16 +9,10 @@ import (
 	"strings"
 )
 
-// NewLogger builds a logger that writes to stderr and, when file is non-empty,
+// NewLoggerTo builds a logger that writes to out and, when file is non-empty,
 // appends the same records to that file. The returned Closer closes the log file
-// (if any) and may be nil.
-func NewLogger(level, format, file string) (*slog.Logger, io.Closer, error) {
-	return NewLoggerTo(os.Stderr, level, format, file)
-}
-
-// NewLoggerTo is NewLogger with an explicit process-output destination. HTTP
-// mode passes stdout; stdio mode must pass stderr because stdout carries MCP
-// protocol frames.
+// (if any) and may be nil. HTTP mode passes stdout; stdio mode must pass stderr
+// because stdout carries MCP protocol frames.
 func NewLoggerTo(out io.Writer, level, format, file string) (*slog.Logger, io.Closer, error) {
 	if out == nil {
 		out = os.Stderr
@@ -63,14 +57,6 @@ func NewLoggerTo(out io.Writer, level, format, file string) (*slog.Logger, io.Cl
 	}
 	return slog.New(handler), closer, nil
 }
-
-// NopCloser returns a Closer that does nothing, for use when no file sink is
-// configured.
-func NopCloser() io.Closer { return nopCloser{} }
-
-type nopCloser struct{}
-
-func (nopCloser) Close() error { return nil }
 
 // WithMinLevel returns a logger derived from log that drops records below min.
 // It is used to keep the MCP SDK's own verbose per-session logging out of an

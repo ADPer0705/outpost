@@ -143,9 +143,6 @@ func (a *Audit) Close() error {
 	return err
 }
 
-// NullAudit returns an Audit whose writes are discarded. Useful in tests.
-func NullAudit() *Audit { return &Audit{} }
-
 // Tail streams existing lines from path to w and, when follow is true, blocks
 // until ctx is cancelled streaming newly appended lines.
 func Tail(ctx context.Context, path string, w io.Writer, follow bool) error {

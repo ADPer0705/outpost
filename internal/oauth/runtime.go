@@ -147,13 +147,12 @@ func (h *RuntimeHandler) Reason() string { return h.reason }
 // savingTokenSource persists rotated tokens. A save failure is logged but does
 // not discard the usable in-memory token.
 type savingTokenSource struct {
-	mu     sync.Mutex
-	src    oauth2.TokenSource
-	store  *Store
-	cfg    *oauth2.Config
-	last   string
-	log    *slog.Logger
-	server string
+	mu    sync.Mutex
+	src   oauth2.TokenSource
+	store *Store
+	cfg   *oauth2.Config
+	last  string
+	log   *slog.Logger
 }
 
 func newSavingTokenSource(src oauth2.TokenSource, store *Store, cfg *oauth2.Config, initial *oauth2.Token, log *slog.Logger) oauth2.TokenSource {

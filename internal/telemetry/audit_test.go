@@ -42,7 +42,7 @@ func TestAuditWriteAndTail(t *testing.T) {
 }
 
 func TestAuditNull(t *testing.T) {
-	a := NullAudit()
+	a := &Audit{}
 	a.Write(AuditEvent{Method: "x"}) // must not panic
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
