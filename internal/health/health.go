@@ -44,6 +44,7 @@ type Sandbox struct {
 	Backend     string `json:"backend,omitempty"`
 	Version     string `json:"version,omitempty"`
 	LandlockABI int    `json:"landlockABI,omitempty"`
+	Cgroup      bool   `json:"cgroup"`
 	Enforced    int    `json:"enforced"`
 	Disabled    int    `json:"disabled"`
 	Error       string `json:"error,omitempty"`

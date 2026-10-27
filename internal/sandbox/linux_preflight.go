@@ -110,6 +110,11 @@ func preflightPlatform() (HostStatus, error) {
 		Seccomp:        seccompAvailable(),
 		AppArmorUserns: appArmorRestrictsUserns(),
 	}
+	if _, _, err := cgroupAvailable(); err != nil {
+		status.CgroupError = err.Error()
+	} else {
+		status.Cgroup = true
+	}
 	if data, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
 		status.Kernel = strings.TrimSpace(string(data))
 	}

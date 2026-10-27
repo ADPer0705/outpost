@@ -70,6 +70,11 @@ func (a *App) sandboxCheck(args []string) error {
 	} else {
 		fmt.Fprintln(a.out, "landlock: unavailable (Bubblewrap remains the primary boundary)")
 	}
+	if status.Cgroup {
+		fmt.Fprintln(a.out, "cgroup v2 limits: ok")
+	} else if status.CgroupError != "" {
+		fmt.Fprintf(a.out, "cgroup v2 limits: unavailable (%s)\n", status.CgroupError)
+	}
 	if status.AppArmorUserns {
 		fmt.Fprintln(a.out, "apparmor userns restriction: enabled")
 	}

@@ -27,8 +27,6 @@ type policyLimits struct {
 	CPUSeconds int64 `json:"cpuSeconds,omitempty"`
 	FileSizeMB int64 `json:"fileSizeMB,omitempty"`
 	OpenFiles  int64 `json:"openFiles,omitempty"`
-	MemoryMB   int64 `json:"memoryMB,omitempty"`
-	Processes  int64 `json:"processes,omitempty"`
 }
 
 // writeExecPolicy serializes policy into a private temporary directory that is
@@ -71,8 +69,7 @@ func readExecPolicy(path string) (execPolicy, error) {
 	if policy.Network != "none" && policy.Network != "host" {
 		return policy, fmt.Errorf("invalid network policy %q", policy.Network)
 	}
-	if policy.Limits.CPUSeconds < 0 || policy.Limits.FileSizeMB < 0 ||
-		policy.Limits.OpenFiles < 0 || policy.Limits.MemoryMB < 0 || policy.Limits.Processes < 0 {
+	if policy.Limits.CPUSeconds < 0 || policy.Limits.FileSizeMB < 0 || policy.Limits.OpenFiles < 0 {
 		return policy, fmt.Errorf("invalid negative resource limit")
 	}
 	return policy, nil

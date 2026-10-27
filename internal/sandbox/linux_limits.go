@@ -33,8 +33,6 @@ func applyLimits(limits policyLimits) error {
 		{unix.RLIMIT_NOFILE, openFiles, 1, "open_files"},
 		{unix.RLIMIT_CPU, limits.CPUSeconds, 1, "cpu_seconds"},
 		{unix.RLIMIT_FSIZE, limits.FileSizeMB, 1 << 20, "file_size_mb"},
-		{unix.RLIMIT_AS, limits.MemoryMB, 1 << 20, "memory_mb"},
-		{unix.RLIMIT_NPROC, limits.Processes, 1, "processes"},
 	}
 	for _, item := range values {
 		if item.value == 0 {

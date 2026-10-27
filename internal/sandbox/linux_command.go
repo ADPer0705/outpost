@@ -50,9 +50,22 @@ func commandPlatform(opts CommandOptions) (*exec.Cmd, func(), error) {
 	args := bwrapArgs(spec, version, effective.Network, policyPath)
 	args = append(args, "--", "/run/outpost/outpost", HelperExec, "/run/outpost/policy.json", "--", spec.command)
 	args = append(args, opts.Server.Args...)
-	cmd := exec.Command(bwrap, args...)
+	argv := append([]string{bwrap}, args...)
+	var cmd *exec.Cmd
+	if needsCgroup(effective.Limits) {
+		systemdRun, envPath, err := cgroupAvailable()
+		if err != nil {
+			return nil, nil, fmt.Errorf("sandbox: %w", err)
+		}
+		cmd = cgroupCommand(systemdRun, envPath, argv, spec.env, effective.Limits)
+		// systemd-run must see the host user-manager environment; env -i gives
+		// the sandboxed command its sanitized environment.
+		cmd.Env = nil
+	} else {
+		cmd = exec.Command(bwrap, args...)
+		cmd.Env = spec.env
+	}
 	cmd.Dir = "/"
-	cmd.Env = spec.env
 	if opts.Logger != nil {
 		opts.Logger.Debug("prepared stdio sandbox",
 			"server", opts.Name,
@@ -185,8 +198,6 @@ func buildLaunchSpec(opts CommandOptions, effective EffectiveConfig, bwrap strin
 			CPUSeconds: effective.Limits.CPUSeconds,
 			FileSizeMB: effective.Limits.FileSizeMB,
 			OpenFiles:  effective.Limits.OpenFiles,
-			MemoryMB:   effective.Limits.MemoryMB,
-			Processes:  effective.Limits.Processes,
 		},
 	}
 	return &launchSpec{

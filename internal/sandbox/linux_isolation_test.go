@@ -22,6 +22,39 @@ func TestPreflight(t *testing.T) {
 	}
 }
 
+func TestCommandUsesCgroupLimits(t *testing.T) {
+	if _, _, err := cgroupAvailable(); err != nil {
+		t.Skipf("cgroup unavailable: %v", err)
+	}
+	cmd, cleanup, err := Command(CommandOptions{
+		Name: "cgroup",
+		Server: config.Server{
+			Transport: config.TransportStdio,
+			Command:   "/bin/sh",
+			Args:      []string{"-c", `test "$HOME" = /home/sandbox && echo cgroup-ok`},
+		},
+		Global: config.Sandbox{
+			Mode:    config.SandboxModeEnforce,
+			Network: config.SandboxNetworkNone,
+			Limits:  config.SandboxLimits{MemoryMB: 128, Processes: 32},
+		},
+		ConfigPath: filepath.Join(t.TempDir(), "config.yaml"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("cgroup sandbox failed: %v\n%s", err, output.String())
+	}
+	if !strings.Contains(output.String(), "cgroup-ok") {
+		t.Fatalf("cgroup output = %q", output.String())
+	}
+}
+
 func TestCommandProvidesIsolation(t *testing.T) {
 	if _, err := Preflight(); err != nil {
 		t.Skipf("sandbox unavailable on this host: %v", err)

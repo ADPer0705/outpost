@@ -507,6 +507,7 @@ func (s *Server) sandboxHealth() health.Sandbox {
 		result.Backend = "bubblewrap"
 		result.Version = s.sandbox.BwrapVersion
 		result.LandlockABI = s.sandbox.LandlockABI
+		result.Cgroup = s.sandbox.Cgroup
 		return result
 	}
 }

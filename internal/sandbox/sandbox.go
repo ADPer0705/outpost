@@ -44,6 +44,8 @@ type HostStatus struct {
 	LandlockABI    int    `json:"landlockABI,omitempty"`
 	Landlock       bool   `json:"landlock"`
 	AppArmorUserns bool   `json:"appArmorUserns"`
+	Cgroup         bool   `json:"cgroup"`
+	CgroupError    string `json:"cgroupError,omitempty"`
 	Root           bool   `json:"root"`
 	ProbeError     string `json:"probeError,omitempty"`
 }
