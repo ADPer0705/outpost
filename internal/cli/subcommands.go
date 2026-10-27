@@ -22,12 +22,12 @@ type subcommand struct {
 // runSubcommands dispatches args to one of subs, or prints the subcommand list.
 func (a *App) runSubcommands(parent string, args []string, subs []subcommand) error {
 	if len(args) == 0 {
-		a.printSubcommands(parent, subs, a.err)
+		printSubcommands(parent, subs, a.err)
 		return usageErrorf("%s: missing subcommand", parent)
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
-		a.printSubcommands(parent, subs, a.out)
+		printSubcommands(parent, subs, a.out)
 		return nil
 	}
 	for _, sub := range subs {
@@ -39,7 +39,7 @@ func (a *App) runSubcommands(parent string, args []string, subs []subcommand) er
 }
 
 // printSubcommands writes a table of subcommands to w.
-func (a *App) printSubcommands(parent string, subs []subcommand, w io.Writer) {
+func printSubcommands(parent string, subs []subcommand, w io.Writer) {
 	fmt.Fprintf(w, "Usage: outpost %s <command> [flags]\n\n", parent)
 	tw := newTable(w)
 	fmt.Fprintln(tw, "COMMAND\tDESCRIPTION")

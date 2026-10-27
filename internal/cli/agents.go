@@ -71,7 +71,7 @@ func (a *App) agentAdd(args []string) error {
 	return nil
 }
 
-// agentList prints the configured agent names and token storage type.
+// agentList prints the configured agent names.
 func (a *App) agentList(args []string) error {
 	fs := newFlagSet("agent list")
 	var common commonFlags
@@ -84,9 +84,9 @@ func (a *App) agentList(args []string) error {
 		return err
 	}
 	w := newTable(a.out)
-	fmt.Fprintln(w, "NAME\tTOKEN")
+	fmt.Fprintln(w, "NAME")
 	for _, agent := range cfg.Agents {
-		fmt.Fprintf(w, "%s\targon2id\n", agent.Name)
+		fmt.Fprintln(w, agent.Name)
 	}
 	return w.Flush()
 }

@@ -36,8 +36,7 @@ type command struct {
 }
 
 // commands is the top-level command registry, in help-output order. It is
-// populated by init because "help" lists and looks up the registry and is
-// itself a command, which would otherwise form an initialization cycle.
+// populated by init.
 var commands []command
 
 // commandIndex maps every canonical name and alias to its command.
@@ -120,6 +119,7 @@ func init() {
 			run:     (*App).version,
 		},
 	}
+
 	for i := range commands {
 		cmd := &commands[i]
 		commandIndex[cmd.name] = cmd
@@ -136,14 +136,14 @@ func init() {
 // Run executes the CLI and returns a process exit code.
 func (a *App) Run(args []string) int {
 	if len(args) == 0 {
-		a.usage(a.err)
+		usage(a.err)
 		return 2
 	}
 
 	cmd := lookupCommand(args[0])
 	if cmd == nil {
 		fmt.Fprintf(a.err, "outpost: unknown command %q\n\n", args[0])
-		a.usage(a.err)
+		usage(a.err)
 		return 2
 	}
 

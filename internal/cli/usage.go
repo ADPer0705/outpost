@@ -16,7 +16,7 @@ func newTable(w io.Writer) *tabwriter.Writer {
 }
 
 // usage writes the top-level command list to w.
-func (a *App) usage(w io.Writer) {
+func usage(w io.Writer) {
 	fmt.Fprintln(w, "outpost - an MCP proxy for home labs")
 	fmt.Fprintln(w)
 	tw := newTable(w)
@@ -44,7 +44,7 @@ func (a *App) help(args []string) error {
 		return err
 	}
 	if target == "" {
-		a.usage(a.out)
+		usage(a.out)
 		return nil
 	}
 	cmd := lookupCommand(target)
