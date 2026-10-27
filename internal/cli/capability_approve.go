@@ -12,7 +12,7 @@ import (
 )
 
 // ============================================================================
-// 1. Selection
+// 1. Command
 // ============================================================================
 
 func (a *App) capabilityApprove(args []string) error {
@@ -54,6 +54,7 @@ func (a *App) capabilityApprove(args []string) error {
 		return err
 	}
 
+	// Select the requested pending changes.
 	selected := make(map[string]bool, len(items))
 	for _, spec := range items {
 		kind, key, ok := strings.Cut(spec, ":")
@@ -66,6 +67,7 @@ func (a *App) capabilityApprove(args []string) error {
 		selected[capability.ItemID(kind, key)] = true
 	}
 
+	// Apply selected changes to the trusted baseline.
 	approved := 0
 	remaining := make([]capability.Change, 0, len(pending.Changes))
 	for _, change := range pending.Changes {
@@ -120,6 +122,7 @@ func (a *App) capabilityApprove(args []string) error {
 			return fmt.Errorf("one or more --item selections do not name a pending addition or change")
 		}
 	}
+	// Persist the new baseline and any remaining pending changes.
 	baseline.UpdatedAt = time.Now().UTC()
 	if err := store.Save(baseline); err != nil {
 		return err
@@ -142,6 +145,10 @@ func (a *App) capabilityApprove(args []string) error {
 	fmt.Fprintln(a.out, "the running server will use the new baseline on its next refresh or restart")
 	return nil
 }
+
+// ============================================================================
+// 5. Helpers
+// ============================================================================
 
 func validCapabilityKind(kind string) bool {
 	switch kind {

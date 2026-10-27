@@ -57,6 +57,12 @@ func (a *App) logs(args []string) error {
 	}
 
 	if *lines <= 0 {
+		if _, err := os.Stat(path); err != nil {
+			if os.IsNotExist(err) {
+				return fmt.Errorf("no audit trail yet at %s", path)
+			}
+			return err
+		}
 		if err := telemetry.Tail(context.Background(), path, a.out, false); err != nil {
 			return err
 		}

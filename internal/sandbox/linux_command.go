@@ -57,6 +57,7 @@ func commandPlatform(opts CommandOptions) (*exec.Cmd, func(), error) {
 	if needsCgroup(effective.Limits) {
 		systemdRun, envPath, err := cgroupAvailable()
 		if err != nil {
+			cleanup()
 			return nil, nil, fmt.Errorf("sandbox: %w", err)
 		}
 		cmd = cgroupCommand(systemdRun, envPath, argv, spec.env, effective.Limits)

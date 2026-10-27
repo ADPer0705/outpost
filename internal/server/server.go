@@ -123,7 +123,8 @@ func New(cfg *config.Config, cfgPath string) (*Server, error) {
 		log.Info("stdio sandbox preflight passed",
 			"backend", "bubblewrap",
 			"bubblewrap", sandboxHost.BwrapVersion,
-			"landlock_abi", sandboxHost.LandlockABI)
+			"landlock_abi", sandboxHost.LandlockABI,
+			"cgroup", sandboxHost.Cgroup)
 	}
 	for _, name := range cfg.ServerNames() {
 		server := cfg.Servers[name]

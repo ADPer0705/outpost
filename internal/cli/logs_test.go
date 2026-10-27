@@ -76,3 +76,21 @@ func TestLogsFollowMissingFile(t *testing.T) {
 		t.Fatalf("stderr = %q", errOut.String())
 	}
 }
+
+func TestLogsMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfg := config.Default()
+	cfg.Logging.AuditFile = filepath.Join(dir, "missing.jsonl")
+	if err := cfg.Save(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	code := New(&out, &errOut).Run([]string{"logs", "--config", cfgPath})
+	if code == 0 {
+		t.Fatalf("logs missing file succeeded: %q", out.String())
+	}
+	if !strings.Contains(errOut.String(), "no audit trail yet") {
+		t.Fatalf("stderr = %q", errOut.String())
+	}
+}
