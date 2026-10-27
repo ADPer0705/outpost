@@ -290,9 +290,6 @@ func validateHTTPPaths(cfg *config.Config) error {
 	return nil
 }
 
-// Log returns the server's logger.
-func (s *Server) Log() *slog.Logger { return s.log }
-
 // Run starts serving and blocks until ctx is cancelled or a fatal error occurs.
 func (s *Server) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)

@@ -99,11 +99,6 @@ func New(items ...Interceptor) *Chain {
 	return &Chain{items: items}
 }
 
-// Items returns the configured interceptors.
-func (c *Chain) Items() []Interceptor {
-	return c.items
-}
-
 // Before runs every interceptor's Before hook, stopping at the first error.
 func (c *Chain) Before(ctx context.Context, ev *Event) error {
 	for _, it := range c.items {

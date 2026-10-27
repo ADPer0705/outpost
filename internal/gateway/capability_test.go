@@ -12,16 +12,17 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func testIntegrityGateway(t *testing.T, mode, initial string) *Gateway {
+func testIntegrityGateway(t *testing.T, mode, initial string) (*Gateway, string) {
 	t.Helper()
-	mgr := capability.NewManager(t.TempDir(), mode, initial)
+	dir := t.TempDir()
+	mgr := capability.NewManager(dir, mode, initial)
 	return &Gateway{
 		integrity: mgr,
 		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		metrics:   telemetry.NewMetrics(),
 		capStates: map[string]capability.State{},
 		capSig:    map[string]string{},
-	}
+	}, dir
 }
 
 func integrityTool(name, description string) *mcp.Tool {
@@ -33,7 +34,7 @@ func integrityTool(name, description string) *mcp.Tool {
 }
 
 func TestApplyCapabilityIntegrityQuarantinesChanges(t *testing.T) {
-	g := testIntegrityGateway(t, capability.ModeEnforce, capability.InitialTOFU)
+	g, dir := testIntegrityGateway(t, capability.ModeEnforce, capability.InitialTOFU)
 	initial := []upstream.Snapshot{{
 		Name:         "srv",
 		Enabled:      true,
@@ -65,7 +66,7 @@ func TestApplyCapabilityIntegrityQuarantinesChanges(t *testing.T) {
 		t.Fatalf("state = %+v, ok=%v", state, ok)
 	}
 
-	store := capability.NewStore(g.integrity.Dir(), "srv")
+	store := capability.NewStore(dir, "srv")
 	pending, err := store.LoadPending()
 	if err != nil {
 		t.Fatalf("loading pending: %v", err)
@@ -76,7 +77,7 @@ func TestApplyCapabilityIntegrityQuarantinesChanges(t *testing.T) {
 }
 
 func TestApplyCapabilityIntegrityKeepsRawDefinitionsAsBaseline(t *testing.T) {
-	g := testIntegrityGateway(t, capability.ModeEnforce, capability.InitialTOFU)
+	g, dir := testIntegrityGateway(t, capability.ModeEnforce, capability.InitialTOFU)
 	rawDescription := "raw definition " + gatewayTestMarker
 	snap := []upstream.Snapshot{{
 		Name:    "srv",
@@ -85,7 +86,7 @@ func TestApplyCapabilityIntegrityKeepsRawDefinitionsAsBaseline(t *testing.T) {
 		Tools:   []*mcp.Tool{integrityTool("tool", rawDescription)},
 	}}
 	g.applyCapabilityIntegrity(snap)
-	store := capability.NewStore(g.integrity.Dir(), "srv")
+	store := capability.NewStore(dir, "srv")
 	manifest, err := store.Load()
 	if err != nil {
 		t.Fatalf("loading baseline: %v", err)
@@ -99,7 +100,7 @@ func TestApplyCapabilityIntegrityKeepsRawDefinitionsAsBaseline(t *testing.T) {
 }
 
 func TestApplyCapabilityIntegrityIncompleteDiscoveryHidesKind(t *testing.T) {
-	g := testIntegrityGateway(t, capability.ModeEnforce, capability.InitialTOFU)
+	g, dir := testIntegrityGateway(t, capability.ModeEnforce, capability.InitialTOFU)
 	initial := []upstream.Snapshot{{
 		Name:    "srv",
 		Enabled: true,
@@ -122,14 +123,14 @@ func TestApplyCapabilityIntegrityIncompleteDiscoveryHidesKind(t *testing.T) {
 	if state.Status != capability.StatusError || state.Removed != 0 {
 		t.Fatalf("state = %+v", state)
 	}
-	store := capability.NewStore(g.integrity.Dir(), "srv")
+	store := capability.NewStore(dir, "srv")
 	if _, err := store.LoadPending(); err == nil {
 		t.Fatal("failed discovery produced a removal pending report")
 	}
 }
 
 func TestApplyCapabilityIntegrityObserveExposesChanges(t *testing.T) {
-	g := testIntegrityGateway(t, capability.ModeObserve, capability.InitialTOFU)
+	g, _ := testIntegrityGateway(t, capability.ModeObserve, capability.InitialTOFU)
 	initial := []upstream.Snapshot{{
 		Name:    "srv",
 		Enabled: true,

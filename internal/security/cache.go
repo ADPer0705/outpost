@@ -89,12 +89,3 @@ func (c *verdictCache) removeLocked(el *list.Element) {
 	c.lru.Remove(el)
 	delete(c.items, el.Value.(*cacheEntry).key)
 }
-
-func (c *verdictCache) len() int {
-	if c == nil {
-		return 0
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.lru.Len()
-}

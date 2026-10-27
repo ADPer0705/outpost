@@ -178,22 +178,6 @@ func NewManager(dir, mode, initial string) *Manager {
 	}
 }
 
-// Mode returns the configured enforcement mode.
-func (m *Manager) Mode() string {
-	if m == nil {
-		return ""
-	}
-	return m.mode
-}
-
-// Dir returns the baseline directory.
-func (m *Manager) Dir() string {
-	if m == nil {
-		return ""
-	}
-	return m.dir
-}
-
 // ItemID returns the stable identity used inside a manifest.
 func ItemID(kind, key string) string {
 	return kind + "\x00" + key

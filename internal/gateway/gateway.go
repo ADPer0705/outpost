@@ -250,14 +250,6 @@ func (g *Gateway) CapabilityStates() map[string]capability.State {
 	return out
 }
 
-// CapabilityMode returns the configured enforcement mode.
-func (g *Gateway) CapabilityMode() string {
-	if g.integrity == nil {
-		return ""
-	}
-	return g.integrity.Mode()
-}
-
 // applyCapabilityIntegrity replaces raw upstream inventories with the items
 // that capability integrity permits. It runs before mcpguard sanitization so
 // fingerprints are always computed from the upstream's original definitions.

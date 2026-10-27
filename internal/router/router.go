@@ -66,9 +66,6 @@ func New(separator string) *Router {
 	}
 }
 
-// Separator returns the configured namespace separator.
-func (r *Router) Separator() string { return r.separator }
-
 // ExposeTool returns the agent-facing name for a tool.
 func (r *Router) ExposeTool(server, original string) string {
 	return server + r.separator + original

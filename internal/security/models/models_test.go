@@ -38,7 +38,7 @@ func TestManifest(t *testing.T) {
 	if _, err := Lookup(DefaultModel); err != nil {
 		t.Fatalf("default model %q missing from manifest: %v", DefaultModel, err)
 	}
-	for _, m := range List() {
+	for _, m := range manifest {
 		if m.ID == "" || m.Repo == "" || !strings.Contains(m.Repo, "/") || len(m.Revision) != 40 {
 			t.Errorf("model %+v is not pinned to a repository and revision", m.ID)
 		}

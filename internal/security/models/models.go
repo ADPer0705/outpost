@@ -178,13 +178,6 @@ var manifest = []Model{
 	},
 }
 
-// List returns every model in the manifest, sorted by ID.
-func List() []Model {
-	out := append([]Model(nil), manifest...)
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
-}
-
 // Lookup returns the manifest entry for id, or an error listing the known IDs.
 func Lookup(id string) (Model, error) {
 	if id == "" {

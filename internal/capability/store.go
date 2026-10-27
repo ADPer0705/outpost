@@ -51,12 +51,6 @@ func NewStore(dir, server string) *Store {
 	return &Store{dir: dir, server: server}
 }
 
-// Dir returns the store directory.
-func (s *Store) Dir() string { return s.dir }
-
-// Server returns the server name bound to this store.
-func (s *Store) Server() string { return s.server }
-
 // BaselinePath returns the trusted manifest path.
 func (s *Store) BaselinePath() string {
 	return filepath.Join(s.dir, s.server+".json")

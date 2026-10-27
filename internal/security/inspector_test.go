@@ -141,8 +141,8 @@ func TestInspectorCachesVerdicts(t *testing.T) {
 	if got := detector.count(); got != 1 {
 		t.Fatalf("detector calls = %d, want 1", got)
 	}
-	if in.cache.len() != 1 {
-		t.Fatalf("cache size = %d, want 1", in.cache.len())
+	if got := in.cache.lru.Len(); got != 1 {
+		t.Fatalf("cache size = %d, want 1", got)
 	}
 }
 
@@ -308,8 +308,8 @@ func TestVerdictCacheExpiry(t *testing.T) {
 	cache.put("a", Assessment{Label: LabelSafe, Score: 0.1})
 	cache.put("b", Assessment{Label: LabelSafe, Score: 0.2})
 	cache.put("c", Assessment{Label: LabelSafe, Score: 0.3})
-	if cache.len() != 2 {
-		t.Fatalf("cache size = %d, want 2", cache.len())
+	if got := cache.lru.Len(); got != 2 {
+		t.Fatalf("cache size = %d, want 2", got)
 	}
 	if _, ok := cache.get("a"); ok {
 		t.Fatal("oldest entry was not evicted")
