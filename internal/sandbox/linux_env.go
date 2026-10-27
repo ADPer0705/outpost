@@ -69,7 +69,7 @@ func buildEnvironment(opts CommandOptions, effective EffectiveConfig, cwd, prefi
 	values["PATH"] = sandboxPath(prefix, command, dir, "/home/sandbox")
 
 	for name, value := range opts.ExtraEnv {
-		if name == "" || strings.ContainsAny(name, "=\x00") || strings.ContainsAny(value, "\x00") {
+		if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "=\x00") || strings.ContainsAny(value, "\x00") {
 			return nil, fmt.Errorf("invalid server environment variable")
 		}
 		upper := strings.ToUpper(name)
