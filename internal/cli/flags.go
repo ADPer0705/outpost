@@ -1,8 +1,3 @@
-// ============================================================================
-// File: flags.go
-// Purpose: Parse standard-library flags and shared command-line values.
-// ============================================================================
-
 package cli
 
 import (
@@ -16,7 +11,7 @@ import (
 )
 
 // ============================================================================
-// Section: Flag values and control-flow errors
+// Flag values and control-flow errors
 // ============================================================================
 
 // stringList collects a repeatable string flag in command-line order.
@@ -56,7 +51,7 @@ func usageErrorf(format string, args ...any) error {
 }
 
 // ============================================================================
-// Section: FlagSet construction and parsing
+// FlagSet construction and parsing
 // ============================================================================
 
 // newFlagSet returns a FlagSet that reports parse errors to the caller instead
@@ -67,14 +62,24 @@ func newFlagSet(name string) *flag.FlagSet {
 	return fs
 }
 
-// parseFlags parses args and rejects positional arguments.
-func parseFlags(fs *flag.FlagSet, args []string, usage string) error {
+// parseArgs parses args and returns the positional arguments. Help and parse
+// failures are converted to the control-flow errors the root command handles.
+func parseArgs(fs *flag.FlagSet, args []string, usage string) ([]string, error) {
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return &helpError{usage: usage, flags: fs}
+			return nil, &helpError{usage: usage, flags: fs}
 		}
-		return &usageError{message: err.Error()}
+		return nil, &usageError{message: err.Error()}
+	}
+	return pos, nil
+}
+
+// parseFlags parses args and rejects positional arguments.
+func parseFlags(fs *flag.FlagSet, args []string, usage string) error {
+	pos, err := parseArgs(fs, args, usage)
+	if err != nil {
+		return err
 	}
 	if len(pos) > 0 {
 		return usageErrorf("%s: unexpected argument %q", fs.Name(), pos[0])
@@ -85,12 +90,9 @@ func parseFlags(fs *flag.FlagSet, args []string, usage string) error {
 // parseOne parses args and requires exactly one positional argument. The
 // positional may appear before, after, or between flags.
 func parseOne(fs *flag.FlagSet, args []string, what, usage string) (string, error) {
-	pos, err := parseInterspersed(fs, args)
+	pos, err := parseArgs(fs, args, usage)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return "", &helpError{usage: usage, flags: fs}
-		}
-		return "", &usageError{message: err.Error()}
+		return "", err
 	}
 	if len(pos) == 0 {
 		return "", usageErrorf("%s: missing %s", fs.Name(), what)
@@ -103,12 +105,9 @@ func parseOne(fs *flag.FlagSet, args []string, what, usage string) (string, erro
 
 // parseAtMostOne parses args and allows zero or one positional argument.
 func parseAtMostOne(fs *flag.FlagSet, args []string, usage string) (string, error) {
-	pos, err := parseInterspersed(fs, args)
+	pos, err := parseArgs(fs, args, usage)
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return "", &helpError{usage: usage, flags: fs}
-		}
-		return "", &usageError{message: err.Error()}
+		return "", err
 	}
 	if len(pos) > 1 {
 		return "", usageErrorf("%s: unexpected argument %q", fs.Name(), pos[1])
@@ -175,7 +174,7 @@ func isBoolFlag(f *flag.Flag) bool {
 }
 
 // ============================================================================
-// Section: Shared flag groups
+// Shared flag groups
 // ============================================================================
 
 // commonFlags are the flags shared by every command that reads the config.
@@ -203,7 +202,7 @@ func (f *commonFlags) load(mustExist bool) (*config.Config, string, error) {
 }
 
 // ============================================================================
-// Section: Key/value arguments
+// Key/value arguments
 // ============================================================================
 
 // parseStringMap converts repeated KEY=VALUE flags into a map.

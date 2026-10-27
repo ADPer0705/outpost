@@ -1,8 +1,3 @@
-// ============================================================================
-// File: status.go
-// Purpose: Query a running Outpost's health endpoint and display upstreams.
-// ============================================================================
-
 package cli
 
 import (
@@ -19,7 +14,7 @@ import (
 )
 
 // ============================================================================
-// Section: Status command
+// Status command
 // ============================================================================
 
 // status prints the health of a running Outpost and each upstream server.
@@ -117,7 +112,7 @@ func (a *App) status(args []string) error {
 }
 
 // ============================================================================
-// Section: Endpoint resolution
+// Endpoint resolution
 // ============================================================================
 
 // resolveEndpoint accepts a base URL or a full MCP endpoint. When the caller
@@ -146,7 +141,7 @@ func resolveEndpoint(raw string, cfg *config.Config) (*url.URL, error) {
 }
 
 // ============================================================================
-// Section: Health endpoint resolution
+// Health endpoint resolution
 // ============================================================================
 
 // healthURL returns the health endpoint corresponding to an MCP endpoint,

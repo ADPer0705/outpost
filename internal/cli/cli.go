@@ -1,35 +1,15 @@
-// ============================================================================
-// File: cli.go
-// Purpose: Define the CLI application, command model, and top-level dispatch.
-// ============================================================================
-
-// Package cli implements Outpost's command-line interface.
-//
-// The package is organized around [App], which owns the command's output
-// streams, and a registry of top-level commands. Each command file registers
-// its command in [commands] and implements a method on [App]. Commands use the
-// standard library flag package through the helpers in flags.go, and write
-// through App so their output can be captured in tests.
-//
-// Exit codes are:
-//
-//	0  success, including an explicit help request
-//	1  runtime or configuration failure
-//	2  invalid command-line invocation
 package cli
 
 import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
-	"text/tabwriter"
 
 	"github.com/ADPer0705/outpost/internal/version"
 )
 
 // ============================================================================
-// Section: Application
+// 1. Application
 // ============================================================================
 
 // App is a CLI invocation bound to its output streams. Keeping the streams on
@@ -45,7 +25,7 @@ func New(out, err io.Writer) *App {
 }
 
 // ============================================================================
-// Section: Command model
+// 2. Command model
 // ============================================================================
 
 // command describes a top-level CLI command.
@@ -121,7 +101,7 @@ var commands = []command{
 }
 
 // ============================================================================
-// Section: Top-level dispatch
+// 3. Dispatch
 // ============================================================================
 
 // Run executes the CLI and returns a process exit code.
@@ -193,77 +173,4 @@ func lookupCommand(name string) *command {
 		}
 	}
 	return nil
-}
-
-// ============================================================================
-// Section: Subcommand dispatch
-// ============================================================================
-
-// subcommand describes a command nested under a top-level command.
-type subcommand struct {
-	name    string                     // invocation name, e.g. "add"
-	aliases []string                   // additional accepted names, e.g. "ls"
-	summary string                     // one-line description for help
-	usage   string                     // full usage line shown by --help
-	run     func(*App, []string) error // subcommand implementation
-}
-
-// runSubcommands dispatches args to one of subs, or prints the subcommand list.
-func (a *App) runSubcommands(parent string, args []string, subs []subcommand) error {
-	if len(args) == 0 {
-		a.printSubcommands(parent, subs, a.err)
-		return usageErrorf("%s: missing subcommand", parent)
-	}
-	switch args[0] {
-	case "help", "--help", "-h":
-		a.printSubcommands(parent, subs, a.out)
-		return nil
-	}
-	for _, sub := range subs {
-		if sub.name == args[0] || slices.Contains(sub.aliases, args[0]) {
-			return sub.run(a, args[1:])
-		}
-	}
-	return usageErrorf("%s: unknown subcommand %q", parent, args[0])
-}
-
-// printSubcommands writes a table of subcommands to w.
-func (a *App) printSubcommands(parent string, subs []subcommand, w io.Writer) {
-	fmt.Fprintf(w, "Usage: outpost %s <command> [flags]\n\n", parent)
-	tw := newTable(w)
-	fmt.Fprintln(tw, "COMMAND\tDESCRIPTION")
-	for _, sub := range subs {
-		fmt.Fprintf(tw, "%s\t%s\n", sub.name, sub.summary)
-	}
-	_ = tw.Flush()
-}
-
-// ============================================================================
-// Section: Output helpers
-// ============================================================================
-
-// newTable returns the table writer used by human-readable command output.
-func newTable(w io.Writer) *tabwriter.Writer {
-	return tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-}
-
-// ============================================================================
-// Section: Usage rendering
-// ============================================================================
-
-// usage writes the top-level command list to w.
-func (a *App) usage(w io.Writer) {
-	fmt.Fprintln(w, "outpost - an MCP proxy for home labs")
-	fmt.Fprintln(w)
-	tw := newTable(w)
-	fmt.Fprintln(tw, "COMMAND\tDESCRIPTION")
-	for _, cmd := range commands {
-		fmt.Fprintf(tw, "%s\t%s\n", cmd.usage, cmd.summary)
-	}
-	fmt.Fprintln(tw, "outpost version\tprint version information")
-	if err := tw.Flush(); err != nil {
-		return
-	}
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Configuration defaults to $XDG_CONFIG_HOME/outpost/config.yaml (or ~/.config/...).")
 }

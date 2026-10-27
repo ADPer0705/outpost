@@ -1,8 +1,3 @@
-// ============================================================================
-// File: agents.go
-// Purpose: Implement the "outpost agent" command group.
-// ============================================================================
-
 package cli
 
 import (
@@ -14,7 +9,7 @@ import (
 )
 
 // ============================================================================
-// Section: Command group
+// Command group
 // ============================================================================
 
 // agentCommands is the subcommand registry for "outpost agent".
@@ -31,7 +26,7 @@ func (a *App) agent(args []string) error {
 }
 
 // ============================================================================
-// Section: Subcommands
+// Subcommands
 // ============================================================================
 
 // agentAdd creates an agent identity, stores only the token hash, and prints
@@ -70,15 +65,9 @@ func (a *App) agentAdd(args []string) error {
 	if err := cfg.Save(resolved); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(a.out, "added agent %q\ntoken: %s\n", name, token); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(a.out, "store this token securely; it cannot be recovered."); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(a.out, "agent %q has no upstream capabilities until authorization grants them\n", name); err != nil {
-		return err
-	}
+	fmt.Fprintf(a.out, "added agent %q\ntoken: %s\n", name, token)
+	fmt.Fprintln(a.out, "store this token securely; it cannot be recovered.")
+	fmt.Fprintf(a.out, "agent %q has no upstream capabilities until authorization grants them\n", name)
 	return nil
 }
 
@@ -95,13 +84,9 @@ func (a *App) agentList(args []string) error {
 		return err
 	}
 	w := newTable(a.out)
-	if _, err := fmt.Fprintln(w, "NAME\tTOKEN"); err != nil {
-		return err
-	}
+	fmt.Fprintln(w, "NAME\tTOKEN")
 	for _, agent := range cfg.Agents {
-		if _, err := fmt.Fprintf(w, "%s\targon2id\n", agent.Name); err != nil {
-			return err
-		}
+		fmt.Fprintf(w, "%s\targon2id\n", agent.Name)
 	}
 	return w.Flush()
 }
@@ -142,12 +127,8 @@ func (a *App) agentRotate(args []string) error {
 	if err := cfg.Save(resolved); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(a.out, "rotated token for agent %q\ntoken: %s\n", name, token); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(a.out, "store this token securely; it cannot be recovered."); err != nil {
-		return err
-	}
+	fmt.Fprintf(a.out, "rotated token for agent %q\ntoken: %s\n", name, token)
+	fmt.Fprintln(a.out, "store this token securely; it cannot be recovered.")
 	return nil
 }
 

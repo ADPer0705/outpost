@@ -1,8 +1,3 @@
-// ============================================================================
-// File: logs.go
-// Purpose: Print or follow the Outpost audit trail.
-// ============================================================================
-
 package cli
 
 import (
@@ -19,7 +14,7 @@ import (
 )
 
 // ============================================================================
-// Section: Logs command
+// Logs command
 // ============================================================================
 
 // logs prints the audit trail, optionally following new entries or limiting
@@ -61,6 +56,13 @@ func (a *App) logs(args []string) error {
 		return err
 	}
 
+	if *lines <= 0 {
+		if err := telemetry.Tail(context.Background(), path, a.out, false); err != nil {
+			return err
+		}
+		return nil
+	}
+
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -70,17 +72,11 @@ func (a *App) logs(args []string) error {
 	}
 	defer f.Close()
 
-	if *lines <= 0 {
-		if err := telemetry.Tail(context.Background(), path, a.out, false); err != nil {
-			return err
-		}
-		return nil
-	}
 	return printLastLines(a.out, f, *lines)
 }
 
 // ============================================================================
-// Section: Tail rendering
+// Tail rendering
 // ============================================================================
 
 // printLastLines writes the last n lines from f, preserving their original

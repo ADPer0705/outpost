@@ -1,8 +1,3 @@
-// ============================================================================
-// File: credentials.go
-// Purpose: Implement the "outpost credential" command group.
-// ============================================================================
-
 package cli
 
 import (
@@ -15,7 +10,7 @@ import (
 )
 
 // ============================================================================
-// Section: Command group
+// Command group
 // ============================================================================
 
 // credentialCommands is the subcommand registry for "outpost credential".
@@ -48,7 +43,7 @@ func (a *App) credential(args []string) error {
 }
 
 // ============================================================================
-// Section: Subcommands
+// Subcommands
 // ============================================================================
 
 // credentialAdd declares where a secret lives. It never reads or prints the
@@ -127,9 +122,7 @@ func (a *App) credentialList(args []string) error {
 	}
 	expanded := cfg.Expanded()
 	w := newTable(a.out)
-	if _, err := fmt.Fprintln(w, "NAME\tSOURCE\tREFERENCE\tSTATUS"); err != nil {
-		return err
-	}
+	fmt.Fprintln(w, "NAME\tSOURCE\tREFERENCE\tSTATUS")
 	for _, name := range cfg.CredentialNames() {
 		decl := cfg.Credentials[name]
 		if decl == nil {
@@ -162,9 +155,7 @@ func (a *App) credentialList(args []string) error {
 			}
 			reference = path
 		}
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", name, source, reference, status); err != nil {
-			return err
-		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", name, source, reference, status)
 	}
 	return w.Flush()
 }

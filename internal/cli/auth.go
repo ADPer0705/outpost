@@ -1,26 +1,16 @@
-// ============================================================================
-// File: auth.go
-// Purpose: Implement the "outpost auth" OAuth command group.
-// ============================================================================
-
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/oauth"
-	"github.com/ADPer0705/outpost/internal/upstream"
 )
 
 // ============================================================================
-// Section: Command group
+// Command group
 // ============================================================================
 
 // authCommands is the subcommand registry for "outpost auth".
@@ -51,36 +41,8 @@ func (a *App) auth(args []string) error {
 }
 
 // ============================================================================
-// Section: Subcommands
+// Subcommands
 // ============================================================================
-
-// authLogin runs the authorization-code flow for one OAuth server. It never
-// starts the proxy, security detector, or a listening MCP endpoint.
-func (a *App) authLogin(args []string) error {
-	fs := newFlagSet("auth login")
-	var common commonFlags
-	common.register(fs)
-	noBrowser := fs.Bool("no-browser", false, "print the authorization URL instead of opening a browser")
-	timeout := fs.Duration("timeout", 5*time.Minute, "maximum time to wait for the authorization callback")
-	name, err := parseOne(fs, args, "server name", "outpost auth login [--no-browser] [--timeout DURATION] <server>")
-	if err != nil {
-		return err
-	}
-	if *timeout <= 0 {
-		return usageErrorf("auth login: --timeout must be greater than zero")
-	}
-	cfg, resolved, err := common.load(true)
-	if err != nil {
-		return err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return upstream.LoginOAuth(ctx, cfg, resolved, name, upstream.OAuthLoginOptions{
-		Output:      a.out,
-		OpenBrowser: !*noBrowser,
-		Timeout:     *timeout,
-	})
-}
 
 // authStatus prints safe token metadata for one or all OAuth servers.
 func (a *App) authStatus(args []string) error {
@@ -122,9 +84,7 @@ func (a *App) authStatus(args []string) error {
 	}
 
 	w := newTable(a.out)
-	if _, err := fmt.Fprintln(w, "SERVER\tSTATUS\tCLIENT\tEXPIRES\tTOKEN FILE"); err != nil {
-		return err
-	}
+	fmt.Fprintln(w, "SERVER\tSTATUS\tCLIENT\tEXPIRES\tTOKEN FILE")
 	var notes []string
 	for _, name := range names {
 		s := cfg.Servers[name]
@@ -141,9 +101,7 @@ func (a *App) authStatus(args []string) error {
 				state = "error"
 				notes = append(notes, fmt.Sprintf("%s: %v", name, err))
 			}
-			if _, printErr := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", name, state, s.Auth.ClientID, "-", path); printErr != nil {
-				return printErr
-			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", name, state, s.Auth.ClientID, "-", path)
 			continue
 		}
 		state := "logged in"
@@ -161,9 +119,7 @@ func (a *App) authStatus(args []string) error {
 		if !status.ExpiresAt.IsZero() {
 			expires = status.ExpiresAt.Format(time.RFC3339)
 		}
-		if _, printErr := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", name, state, status.ClientID, expires, status.Path); printErr != nil {
-			return printErr
-		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", name, state, status.ClientID, expires, status.Path)
 	}
 	if err := w.Flush(); err != nil {
 		return err

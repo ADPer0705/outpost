@@ -1,14 +1,7 @@
-// ============================================================================
-// File: models.go
-// Purpose: Manage the local prompt-injection model artifacts.
-// ============================================================================
-
 package cli
 
 import (
 	"context"
-	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"os/signal"
@@ -18,20 +11,22 @@ import (
 )
 
 // ============================================================================
-// Section: Models command
+// Command group
 // ============================================================================
+
+var modelCommands = []subcommand{
+	{
+		name:    "pull",
+		summary: "download and verify the pinned model",
+		usage:   "outpost models pull [MODEL] [--variant VARIANT] [--force]",
+		run:     (*App).modelsPull,
+	},
+}
 
 // models manages the local prompt-injection model artifacts. Outpost never
 // downloads models on its own: pulling is an explicit, verifiable action.
 func (a *App) models(args []string) error {
-	return a.runSubcommands("models", args, []subcommand{
-		{
-			name:    "pull",
-			summary: "download and verify the pinned model",
-			usage:   "outpost models pull [MODEL] [--variant VARIANT] [--force]",
-			run:     (*App).modelsPull,
-		},
-	})
+	return a.runSubcommands("models", args, modelCommands)
 }
 
 // modelsPull downloads one model variant into the user's model cache. Every
@@ -40,23 +35,9 @@ func (a *App) modelsPull(args []string) error {
 	fs := newFlagSet("models pull")
 	variant := fs.String("variant", models.DefaultVariant, "artifact variant to install (fp32 or int8)")
 	force := fs.Bool("force", false, "re-download even when cached files verify")
-
-	pos, err := parseInterspersed(fs, args)
+	modelID, err := parseAtMostOne(fs, args, "outpost models pull [MODEL] [--variant VARIANT] [--force]")
 	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return &helpError{
-				usage: "outpost models pull [MODEL] [--variant VARIANT] [--force]",
-				flags: fs,
-			}
-		}
-		return &usageError{message: err.Error()}
-	}
-	if len(pos) > 1 {
-		return usageErrorf("models pull: unexpected argument %q", pos[1])
-	}
-	modelID := ""
-	if len(pos) == 1 {
-		modelID = pos[0]
+		return err
 	}
 
 	model, err := models.Lookup(modelID)
