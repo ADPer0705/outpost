@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "/openwiki/architecture/overview.md": {
+      "pageVersion": "sha256:5b3e621dcc32c5604db0ee4441d5b49da73b5eb5b7ff85fcc1add8097d02ef3e",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/architecture/request-lifecycle.md": {
+      "pageVersion": "sha256:8e96999d7ebca3b8382ae6ad5404a829d467d63b0ac52cecc90800adad00582f",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/architecture/runtime-model.md": {
+      "pageVersion": "sha256:175800219a2e62a4150588145cb52058ec47b2937dfe73150f4105c36590d0c4",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/components/audit-and-telemetry.md": {
+      "pageVersion": "sha256:dfbf2b6c8fbb1f7cadb33b5d180826b3d784214c5278e00f0b15a6772401712e",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/components/authorization.md": {
+      "pageVersion": "sha256:c07f05114ea545e5ca9981f595d768af218af7b5c586ac9902a72e9f2458214f",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/components/config-loader.md": {
+      "pageVersion": "sha256:0e923235a82191f52dc2b91a5ccccb12b31d03847fe6baa98ffc9503087796f0",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/components/control-plane.md": {
+      "pageVersion": "sha256:251222a6c3d6ab7d4f803e886ce53cf6f541e0eb2136698981c1b18ffc8f09b5",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/components/ingress.md": {
+      "pageVersion": "sha256:a880440781491ad47e3af0e2f383e2fcd5f0d312c0e73f990d64c9f1abfb2a84",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/components/multiplexer.md": {
+      "pageVersion": "sha256:ded63279c2d9888c6b498336bc9a8c4649c2bc3aa31c3cbcb21917dbdcbcf460",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/components/secrets-vault.md": {
+      "pageVersion": "sha256:023ca40ffb8c9f7ae43193c5c28b891a5bbb979f64dde38cc9dd72b6e140e7b2",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/components/supervisor.md": {
+      "pageVersion": "sha256:8691e8a83be1a9affcb9817f99d28332bdade250b7d18e9178bf54bf092a6d2d",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/components/transport.md": {
+      "pageVersion": "sha256:703f1e1608d63ecb74c909ce3a430cdb5ba6620fe6aab37d745530e291deaefd",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/guides/configuration.md": {
+      "pageVersion": "sha256:26c3a4dea17264574d422d66db45c2ade4ce688ae7867ecf8637cf93f3427530",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/guides/development.md": {
+      "pageVersion": "sha256:23894f7b67cd9ff79fc41f141e78678b3aa13656981322676fb6a89af967415d",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/guides/operations.md": {
+      "pageVersion": "sha256:25e079f5784b8dd47505e894618e5ece3582cb98272b8b47c2f2d814aebc68b9",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/guides/troubleshooting.md": {
+      "pageVersion": "sha256:fad2b876ff84e1b4352024913845349d966730e31d32d96ca7ab3bfa37eb08b2",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/quickstart.md": {
+      "pageVersion": "sha256:57c7bffa181e299476753e14e8664c6a17b7b0cce158b3a0595e6ae7283de984",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/reference/cli.md": {
+      "pageVersion": "sha256:e6b4a183b98ead281b1a391782d3baf6eafdb594cbcaea07e913623125f6a6c8",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/reference/errors.md": {
+      "pageVersion": "sha256:0d5ba7b9d1ef1cba81266091298e08f4164174771063e8f61373b5399c05086d",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    },
+    "/openwiki/reference/http-api.md": {
+      "pageVersion": "sha256:c9db4201c8140cbefc7b282afd7761efe8b1f4f7a256c8d7638ac8a45861f536",
+      "completedBy": "opencode",
+      "completedRunId": "7f3431db-5056-45e7-943d-692ac6f558a9",
+      "gitHead": "34cb334001f682942df996f53af71bf7c14034fa",
+      "sourceFingerprint": "sha256:9c22e9ac4b9278e4605d39c4c0783046851047f47818a54fdd556362be386b22"
+    }
+  }
+}

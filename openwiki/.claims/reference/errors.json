@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:0d5ba7b9d1ef1cba81266091298e08f4164174771063e8f61373b5399c05086d",
+  "claims": [
+    {
+      "id": "claim_54fecca857f04778954985dcde9e409e",
+      "statement": "Outpost originates the JSON-RPC codes -32700, -32600, -32601, -32602, -32603, -32001, -32002, -32003 and -32004, while upstream error objects are forwarded unchanged apart from the JSON-RPC envelope.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ingress/http.go#L46-L99",
+          "version": "repo-lines-v1:sha256:db8e7af4e529e885a2f94bb09d9a746dd16613b67a18b5f067ff0b987c6ff6dc:eyJzZWxlY3RlZExpbmVDb3VudCI6NTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI1ZjlmZGNlODczYTQ2NTRiNGUyOGNhNjdlMGE3Zjc2NWE0NDg2YjdiNDk0MDc1ZTYyOTk2Yzk3YjQ0YTBhNjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEyMjQ0MGQwOTJkZmJmMmI2NjRkZTZiNmRiYzljZjM1NGM3OWI2YWRmMDdjYWFlODg3M2FlMDJkMWMxYjZkYjgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYwZTVhODZmMDAwNDIwNmQwNTUxMjlkYTVlZDFkMjdjN2Y0MjQyMWM3NjNiMGRjZTk4OGI2YjgzY2RiODMxZjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY0NGY4YWNlMzU3ZDQyZWYzYWQ3ZGMzMmZmMGRjZTRmNTNlMjJkNjIyOGNhYWFhNjEyOGYwM2Q0OWQyZDgzZTkifQ"
+        },
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L175-L243",
+          "version": "repo-lines-v1:sha256:cb1774205566ff50198a126489ce967072203dc14681a1c88302778e63d374ca:eyJzZWxlY3RlZExpbmVDb3VudCI6NjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAzMzlhNDdjNWMzYzBmY2MwNGZkMzM2ZDFkNGYyYzc3MDM1ZDk0ODI1NTk2MWRlM2ZlZTBkOTk5ODRiZTM0ODUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMzZmM2MzM1NmM0MjdjMTZiNGM3OGJkMzBjNGZiMWI2Y2I3ZDkwZWZjMjViZTlhMTU3OGFjMzYwOTUwYjE2YzciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY4MDdmODg5Y2FlNTZkYzA5NDk2ZTQ0NWNmZTJiODI2ZWQ1YjUwNTM1MzAyZGJkZjEwNmEzNzJlZGM3Yjc0MTciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE2ZjU0YzYzYjQ1NjQ1MDkzZmZkNDkxYmQyZmI2MmFlN2FjZDBkYzRhYzg1OWM0NDM4NGI2MGEwYmQzOTA3YzMifQ"
+        },
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L93-L104",
+          "version": "repo-lines-v1:sha256:2cf2a309158f249e43a6bdaf8b1a633a6173bfc507104ea7e99482a55dc3aca4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImExMTVhYTQwNTAyYmE4OThmNzRhNzUwZTk3YWVlZmNiOGNjZGI5NmM1Mjg0MzRiYmI3ODE1OWRlZDNlOTY2OGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVjYThjMDhkMzgzZDRjNjczNzA3MTI1NGFiZmU4ODNlNWZjMmRkNzYwNzYwN2M4ZjBmYjBhNmRjYzMxNGIyZjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIwMGMxMDRkYWNkOGUzZGI4YmRmZGFlOTRkY2IyNTc0NjgwYjM5MTIwMmFiMzMyMzk4YzAwZWM1MzY1ZGVmMWQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_463e4a85b4f644629b4f311709f8ea06",
+      "statement": "DecisionAction defines ALLOW, DENY, SUSPEND and MUTATE, but the pipeline only ever produces ALLOW or DENY and treats any other non-empty action as a stop.",
+      "evidence": [
+        {
+          "resource": "repo://internal/core/types.go#L20-L33",
+          "version": "repo-lines-v1:sha256:eab4dd08725088b8c5e1ff99a04e17d9d9c31edf16e02fcb57e7cda3cb8905f2:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZiM2E1NzgyYjljZTE4ZDU1NzM1MjAyZDRjZTMwZTBkZDAxNTY0ZjYyMmFmMzM3OTU5Mjc4MjA1OWQyYjgxYTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU3MjEwN2M0MGQxNTlhNmVhM2RiODg1OGYzM2QyOTAzZGQ5NGE5ZDg2NmNhZDI0M2YwM2ZkN2M1OTIzNjQwZWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM2Yzc1YzQ4MjdlZjUzZDBjNjA3OWZhNWQ3ZmI3MmZkNjZmN2ViZDU5Y2UzNzNkYjEyOTNjZmQ5NmEyODhhM2IifQ"
+        },
+        {
+          "resource": "repo://internal/interceptor/pipeline.go#L29-L49",
+          "version": "repo-lines-v1:sha256:75874a992b8c1c10aeba9397f8b45ce842b237a0b504128b978e615014d794e6:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ1MDgzY2Y2MGFhZjBjZGE3OGFlOTYwMTVhNDAyNWIxMWJiOTJkZjk5NjZkM2RhODNiOGU4YmU0YThhZDdkNzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBiYjIzZDAyNzQxYWI4MjBhYjg0MTIwMWM2MTFhYjY3MmU1YzVjNDNlZmYwMmI4Mjk0YTZiNzVkOGFiZjI2NjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAzMGUyYjRmM2MzNzJjZjAyN2NkOTBkM2M2MTc3ZDJhMTZiM2EyNjUxYTExZDIwODVhZTZlYzUyZGQyMzBkM2YifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e66356b8a2a444bb9923639047fdf16c",
+      "statement": "Ingress returns HTTP 200 for well-formed JSON-RPC including method and parse errors, 202 for notifications, 400 for body read or header mismatch, 401 for authentication failure and 500 for handler errors.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ingress/http.go#L46-L99",
+          "version": "repo-lines-v1:sha256:db8e7af4e529e885a2f94bb09d9a746dd16613b67a18b5f067ff0b987c6ff6dc:eyJzZWxlY3RlZExpbmVDb3VudCI6NTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI1ZjlmZGNlODczYTQ2NTRiNGUyOGNhNjdlMGE3Zjc2NWE0NDg2YjdiNDk0MDc1ZTYyOTk2Yzk3YjQ0YTBhNjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEyMjQ0MGQwOTJkZmJmMmI2NjRkZTZiNmRiYzljZjM1NGM3OWI2YWRmMDdjYWFlODg3M2FlMDJkMWMxYjZkYjgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYwZTVhODZmMDAwNDIwNmQwNTUxMjlkYTVlZDFkMjdjN2Y0MjQyMWM3NjNiMGRjZTk4OGI2YjgzY2RiODMxZjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY0NGY4YWNlMzU3ZDQyZWYzYWQ3ZGMzMmZmMGRjZTRmNTNlMjJkNjIyOGNhYWFhNjEyOGYwM2Q0OWQyZDgzZTkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d8019e02a945441c9d1f474acace1e29",
+      "statement": "Unknown paths are answered by the Go mux in plain text with 404, and wrong methods yield plain-text 405 responses except GET /mcp, whose handler writes its own message.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ingress/http.go#L31-L44",
+          "version": "repo-lines-v1:sha256:71511190705bf8356141fece97641727820befa8fb3904654093a1155d9616eb:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRhYmM3YWQwOGQ1ZjdiMTJlMDA3NmRkZmMzMjVmYTBiZjFmNDcxYjM3MDBmYWUwMTMyMzgxYjVlZjcwYzEyYWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAyMGQzZWU2ZDA2M2ZhYTIxMTU1OGJiZjNkMTE1OWU2OGZlZTdhMjY4NDgyOTA1ZmU0YzI1MWVjNWRlOTM1ODYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_203149af3d43442fa3fcb9e353cd718e",
+      "statement": "Upstream states are the exact strings STOPPED, CONNECTING, HEALTHY, DEGRADED and FAILED, surfaced verbatim in status and upstream list output.",
+      "evidence": [
+        {
+          "resource": "repo://internal/control/types.go#L19-L28",
+          "version": "repo-lines-v1:sha256:89be9e89068fb79500234e5436e52d76f9a2fb144116c2dea079c55a220288a2:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBjNTY1ODM5NzhiODQ1MjE2MzdjNmYyMGU0MjRiOTQzOTExMjQ2NWMzMGY4YjI3M2UwMGQ3Njg0NDY4YTY5MTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg1OTU5OTIxNjQ5MTllNTZhZGU2YzViZTU4YTUxOTZkNjI5MDBkYjc4NjhkOTFhZjc2N2NjNjc2ZjdmYzk5YTAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjUxMTYxNjczMWVmOTZkODczZWM1YzQ5MzJjNTUwNWFjYjI4YjZjNzMxOWFmMzQ4NzI3ZGZhYWY2NDNiOGE5YzciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUxYTIxOTEyOTMxYjA2YjBhMmY0NmViMGIzYzIzOWEzNDM0MjU0ZmQ5N2FlMGZkMDZjMzc2MDExMTFmYjc5ZWIifQ"
+        },
+        {
+          "resource": "repo://internal/core/types.go#L8-L18",
+          "version": "repo-lines-v1:sha256:66a7d92c7122e670c13a0c9f8a9b97023da3afa83c23553e2e72410df467f79e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc2NTNhNjQxMzhiMGUwNzY2N2VmZjYxZmZlODQyNTNlZGNiNzEzMWYyNWUzYmEyZGM3ZWMwYzI3M2I2M2ZmNzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc5ZWRkNzJiYTZiNDAwODNjZTk1MjY5ZmE1NmZjZjNhYzFiZDk4MjIxYWE2NjIxYTY4M2Y3ZDU2MzJiYjIxZDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdhNTAwYjZlNjc0Nzk4NzYyZTA1ODFlNDQ2YmFhNjc0YWI4ZTQ4YTVhZjEyNWQ0NjdkOGRmNGJlYzQxMGJkYmEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_cf49b532f1094c9cb8ee3b7121938196",
+      "statement": "A FAILED upstream produces an error containing an instruction to run outpost upstream restart <name>, while a non-healthy eager upstream produces an unavailable error that includes the state string.",
+      "evidence": [
+        {
+          "resource": "repo://internal/supervisor/supervisor.go#L311-L345",
+          "version": "repo-lines-v1:sha256:a8e43d027307e495abec944fe2030915420b9fe78001753c07cee07462f7ea18:eyJzZWxlY3RlZExpbmVDb3VudCI6MzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYxMDEwYjQzYjgxZDJkMmRlNzYzZjEyMGViOTE0ODMxM2RkNGUxNjMzZmU3NDMyMTE3NjMzMjM1NGZjYzBhNzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRmZjRhNjBmYmQ0MTQ3NTU5NWJlMGU4NDllZDM3ZGVmMzkxZjgzOGM5ZjExOTFhNWJiMGY5ODJlNTk0N2I4NzcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_b62053b8bef34787998be62930bd9580",
+      "statement": "The CLI exits 0 on success and 1 on any error, never 2, with Cobra usage errors suppressed and JSON mode printing an error object to stdout.",
+      "evidence": [
+        {
+          "resource": "repo://cmd/outpost/main.go#L10-L18",
+          "version": "repo-lines-v1:sha256:0d3f469e5d75cd3b68e5450807c6abf52e763abf957f8e0409b6126f48d20973:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmFmYmEwNTI3YzM5NTNjNGI2ZTBlNWI1NzM5YmE4MzYxMmY4MDUzYmNkYzk0NjY3MzAxOTNjZDFkNTkwYjQwOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2UyY2JiYWI3MTM5MjkzNjg4MzdkZmFkMDFlZTkwZDE3N2E4NzVlMDY0ODM1NjhkNjA1NTIxMmY5OTI5ODc2ZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmY5OGI3NDFjMjgyYzE5OWRhMmI5YjczY2FkM2EyODQ1ZDVmZjQyNjVhOTU0ZTM0MzEwNDFhZDYyMmEzMDU1YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjRlMGQ1MTNhYmMzZjAzMTIyYjE5NmUwOGNkYjAzMTEzMzRhNWMyOGZhODc2MDRmYzdkNTUwYzUyYTA0MmM2YyJ9"
+        },
+        {
+          "resource": "repo://internal/cli/root.go#L38-L42",
+          "version": "repo-lines-v1:sha256:749d9b3b8314f028738248a2888c914257cf11ec0fea5c35a511ed29f8cd12cd:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZGMzMGZkOGI4ODQ3ZWZiZGUwNTkxYzFiYjMzMWM0NGYzOWMyMmQwYTkzMjEyYTIyNTFiZmI4MDg3ODcwM2Q5MCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTQ2ZDZlOWI0NTBhMmRiMWExYzlmZDFhMGQ3YzY2ZTA4YzEyZTYyNDU3ZjY0YzIwYjlkZTBlODI3MzlhOTk5OSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2UxNmY0OGNiNmE1YmU3NjYxOTBhMjA5NThlYjA2YWE3YmVhNGQ5ZWI1ZDNkZmU3Mzg1N2JkYTA5MzdiNjYzNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZDgwOTAzZjZhMjhjYzA0YmUxZTZiMTk5MmQwMWZlMWVkMDY4MjE0NWFiYTM2YTc4YWE3NjFiZTdiM2Y4YWUyMiJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-11-18T17:36:46.955Z"
+  }
+}

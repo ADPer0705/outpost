@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:57c7bffa181e299476753e14e8664c6a17b7b0cce158b3a0595e6ae7283de984",
+  "claims": [
+    {
+      "id": "claim_b5cff853d58d4583b574703f776e4201",
+      "statement": "outpost init creates a config, a 0600 master key and an empty encrypted vault, and prints all three paths.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/init.go#L26-L81",
+          "version": "repo-lines-v1:sha256:e263ebd6fff4f41662d1a9f784a28011bc242e8c7e3b180bf75620146ec2806d:eyJzZWxlY3RlZExpbmVDb3VudCI6NTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFjZTIzODRiOWI0ZDZiMWY2NDNmMTFlZTFhMGMyMzRjOTllMjQ5N2QxMDBiMTZjYjc3OTkzNjg5ZGFkNzEzOTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE0ZTc5ZjdhZGFlN2YxMTcyZmQ1MWYyOTRkMDQyNmM0NTg2ZTg1NzVhYzQ0NzEyOGJkMzc2MzlkYzM4NzMyYjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU1YWY5NGU1NWFkNDVmZjRjNmVjMGE1MDY2NGY0MTA3NTNhZTg2YjY1YWJjMGM0MWQ1OWYzYzA4NzZiZmUzNzYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e40f041d507243d29d7901610ededf08",
+      "statement": "The starter config defines one stdio upstream named example-fs that runs npx @modelcontextprotocol/server-filesystem against /tmp with sandboxing enabled, network allowed and on_demand lifecycle.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/config.go#L144-L171",
+          "version": "repo-lines-v1:sha256:fef5d834af0366cfb76fd77cb2e1374dd52d94e12966e6a10d76f7cdc445e583:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk2ZmZiZjI1MDZjNGM1M2E3NzkxNWZjNzE0ZTMzMDRlNzRiM2E1YTI1Yzk0OTBhNWJjNmFmOTdlN2VlZWViMWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU5MmMxZjcxZjUxZmViNGY5OTJiZmIxY2YyMWEwZTRkM2U2YTVjNjI5MTcxYzY0NTIwNzQzMjc2ZTI5MjE4ZTIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjI1NWNkNDlhN2Y3MmE2YjU0ZTMwZTZhYTJiMThiYmFhZDhjYjJhZWEyODViZjQzYTE1MGE5M2FmYzBkZTIyZGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhjZTMyN2Y1MDliZjUxN2EyMTdmYjVjNTBlZTU0ZDE2OTNlNDkyY2IwZmE2YzMyZGJmNDNkYjk0M2ViM2Y4NDAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_1aaa09633de94aacbf0aed90ba02495c",
+      "statement": "The starter dev-standard policy defaults to deny and allows only example-fs tools matching read_* or list_*.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/config.go#L173-L184",
+          "version": "repo-lines-v1:sha256:3acf545191db2ab0966432e5603f2f57f9931159c62dc40e6db0e1a8f5431a07:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjExNjUzMDhhNzVlMjg4Yzk2ZDhhZmMyOTg4NjE4YjlmY2I0Njk3YmFmMjcyYzk2MDM4MWJiYzlhMGU5MjIxMTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM0MzM4N2Q1Yzk5Y2EyNGRhMDBlZTczYjZiZTg5OWQ0N2UzMmFlMDZiZGI2ZmQ4MTYyY2QzMjFmNzU1MzcwMzgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQzYWFjZWY0NThlMmU5MGM5Y2U4MWVjNGQwMDU4YjFhMmRlZWQwYjkxMGVlZDgyY2Q5ODQ2NzMzMzc5NjhmY2MiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBlM2IwM2I0NTY2MjBkOWNiMzk1ZDBmMjI4OWE0MTdhNWU0YWJjZDdiNjkzOTJjNDFjMjliMmIyNGMzNmUyMjUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8addd149928748b1b28ee8349d62126a",
+      "statement": "outpost client add prints the raw bearer token once, stores only its sha256 hash, and binds it to the dev-standard profile by default.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/client.go#L38-L66",
+          "version": "repo-lines-v1:sha256:46af191d60ea3a7ea89cb7b0837eee968dc7f6280da3117c8ef81e99eab0d318:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUwMGRkZThjMTI2NGNiOGJjOTMxNDEzY2ZhMzgyNzBjOGNjNjdiZjI5ZTNjNTMwMTVmYmMyMGI1NTIyMzU4MzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ0OWQwODc5ZjJhNWUzMDBmNWMzODRlMzJlN2Y3Y2MzNzE5Y2FiN2U0MDFjOTBlM2QwOTAzNjg1NGIxZWI4NDMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIxZjRlODg3YTk5NjE2YTA0YzFiY2Y1MDE1YWQzZjQzY2E3ZGE3NTAxNzI1M2YyNDhlNzM4M2ViZmY1NmIxZjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZmZTJkNzUzYjRlY2M3YmUyNTM0NzhmOGQ1YWMxZmI3NWYyZDJkOGZhMTgzOTEwNzUwYTM1N2I1NDFkMGMyNjQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a57e76e166b7454d9c710e16c696be5e",
+      "statement": "A client must present the bearer token on every POST /mcp request and tools are addressed as upstream__tool, with the first request to an on-demand upstream starting it.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ingress/http.go#L102-L121",
+          "version": "repo-lines-v1:sha256:18943191c2d06eaad7e57d79c869958bf89b6f0bf612fe12f6e73fabd61cb2c4:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI0Mzc0ODg0MThhMjYyNWNmMzA4OWU5M2U4ODc4MzEzMTZlODQwOGFhMDJhMjZhM2VkODg3MTJlYTg2NmU0ZmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjUyZGU0NTk5ZDM0MDM1ZmJkZmFlOGMzMDRlNDZmNDUwZDExNzI1OThmZGFjODg1YzQyMjViZTM4NGZjZGZiNWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJhMWVhNWRkZDZiMDMzN2Y2YWY3MDg2ZTk5N2Q4YTEzYzI1ZTRiNzdiMzAyNGZkNjdiNzVjMmQwYmFmZGFiNWUifQ"
+        },
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L181-L211",
+          "version": "repo-lines-v1:sha256:b1e292489976b6c3d299fc75397b9773237dcef524532ac8519af8c2f0c3a6b3:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxZGY2YzJlODhlNTQ0ZTNmMzFjZjhmMDkwNGNkYTE2YzM5ZjgwMDhlZjNmNDE3ODBiY2Q0ZDJjNzA4ODgxZmEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhkODA3YTcxYmM0YzlmYTUzYWUxMGQ1YjkzZmUwOTRhOGYwZWQ3ZTRhZWM5YTgyOWRjMTBkZGIzYmVjOWI4NjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImRhNjZkMTdkNWRkOTdkMDkyOTAyYzNlZjI0NzhkYWJlNGE2ZjA2YzdhY2Q1NmZhNTc5NWJmNjYwM2M1YjEyZmQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY0MGNhZDYxODAwMzZiZjRkNTUzMTZhZmFhMDYyMTRiY2ZlOWEzYzkzMTRmMzc0NTYxYzliZGFlNWUyYmY3N2QifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_27b13e3390fa4339b09c7434fdf0f212",
+      "statement": "Every tools/call produces exactly one audit record with verdict ALLOW, DENY or ERROR, readable with outpost audit tail.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/audit.go#L26-L50",
+          "version": "repo-lines-v1:sha256:414758e09c4ab74488ef2386fa983f96486c4d7df1b9da1c40607267df49dc22:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgxZmQ2NTc1YjU2NWI0MmRiYjNiYTFiNzdiZTY5Y2ViYmU4MzVhZGE4MGY1NzFmNWQ4MzM4ZGJjZTZmMGYzYjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA5NThjYzQyOGE2NjdjY2E2OTJiZTU4NTMzNDcyMTJkZmJiNjBlYWExMzY5ODFkZDk3ZDY1NGY2ZDUxOTJhYWMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjExZDBjYTIzZGNjODRkYzQ5N2UyMWQwNDAxNThmYTZjYjBkZjMxN2ZiYTUwM2Q3N2U5Yjg1N2YxMzRlMjI0YTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA3YjM2NmJkMjY4YTIwMDUwN2E0NzRiMjgyZTg3NGJkYjNmZWZkYjJkMDM0YzFmNTkzMzkyYTBiZmU0Yjc4Y2QifQ"
+        },
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L246-L261",
+          "version": "repo-lines-v1:sha256:83f692fa02aa8b96c0578596a695fc4a1da5765c0de1f3ae89ce231dfb496259:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNlMTQ3NzI5MmYwMTU5NzE3MTM1Zjk2YWY5NGE0MzM3MTBjNmRjZmY0NTFjZDZmMDRjMjU0MzdjYTZhMjVmYzMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImExMzVjNzA3OGJhNDAwN2M1NDlmNGIyN2MxY2Q1YzNhOGJiYzhlY2FlNDAyNzc2YjA2M2U4ZTk4Y2M5ZTE4NjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIzOTU0OGI3MDUwYjYyNmRhZjViOTJjYzBmMzNlYzA3OTM4MzFjYjJiN2NiNTkxOTkyOTA0ZWYzMjg4OTczMGQifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-11-18T17:36:46.955Z"
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:dfbf2b6c8fbb1f7cadb33b5d180826b3d784214c5278e00f0b15a6772401712e",
+  "claims": [
+    {
+      "id": "claim_c89a81582e4449f299e5cd381f155c7b",
+      "statement": "Only tools/call produces audit events; the multiplexer records DENY for policy or response-interception denials, ERROR for session or upstream failures, and ALLOW for successful results.",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L199-L243",
+          "version": "repo-lines-v1:sha256:5acb3dd29508e23a389ee62823c7b6e5c06e091c1f7e59ff5e2f1081de697465:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAyOGQyNGJhYTFmMThiY2YzM2RlYzgxNGYyZDFlZGQ2OTYwYjY2NDY1MDJkZTlmMjI4MGU5OWMyZTliZWJkMWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMzZmM2MzM1NmM0MjdjMTZiNGM3OGJkMzBjNGZiMWI2Y2I3ZDkwZWZjMjViZTlhMTU3OGFjMzYwOTUwYjE2YzciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQzNDEwZWVjOTRlODdhNDNiNTU5NzM4OWI0MmEyNTU2ZWUzODlkNjA1OTMzYWZkNmI3OGZiYzUzZGEyODMxYjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE2ZjU0YzYzYjQ1NjQ1MDkzZmZkNDkxYmQyZmI2MmFlN2FjZDBkYzRhYzg1OWM0NDM4NGI2MGEwYmQzOTA3YzMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_168e956c28954114937480cd6da7fbb9",
+      "statement": "Audit events are written as newline-delimited JSON with the fields timestamp, trace_id, client_id, method, upstream, tool, verdict, reason (omitted when empty) and duration_ms.",
+      "evidence": [
+        {
+          "resource": "repo://internal/audit/audit.go#L22-L33",
+          "version": "repo-lines-v1:sha256:2707827e704bbd81c27cf93901a3356ded8493bfdfd03bf069608ef72da8ae16:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBmOTM0MGRjZDVkN2ZhZDhkZmZmYTUzZDA4MDNlMzRiNDA0YzIxZDljY2EzNWE2MzI4YjY3MzYzNTM5MjA3Y2UiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhjYTYwOGQ3MWY3YjY4Mzc1NjE2NjU2ZTE5M2U4YWEzOWU5MGZkMzAyYmUzYTE2YmRiZmNkYjdkM2U2YzRlZjIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRiYzFkZjgzYzc0OWExYTY2OTFmMDVlODM0OGM3MDhlMGMxNjBmMDRjOGMzMjlmNWMxMmU5N2M2Y2M3NjUwODMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVmZTFmNTMyMzYxZTRjZjVmODE1NzhjMDJkMGZlMjQ4Y2QzNmU3OTY3ODdmODczYzc5YjBmNjA1MWMxNjkxYTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a477d72807144e24a7eb95eeddf462db",
+      "statement": "At construction the logger scans the entire existing audit file to preload only the last 100 events into an in-memory ring, then opens the file in append mode with 0600 permissions.",
+      "evidence": [
+        {
+          "resource": "repo://internal/audit/audit.go#L14-L17",
+          "version": "repo-lines-v1:sha256:0c7e02fd8ea107742e7050b97009206600a0ab2f8dc057ef8e8a906114934c4e:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMzI4OTZhNDM5ZWIyYzMzYWQ0ZmY3MWYzMzhmYWQ2ODMwMGJiN2Q5NjE3M2I0MTI5ZGJkMWUwNjZiMjIyZGNiZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiN2Y2YjAyZmMxYmFlNTM3ZWM5YjZjZDkwZjY3NmM1NDUwMzFlMTJjZGQxNjllMjkzNjdhOWZkNDNiY2FkMDMyOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTk5Nzc3ZmQ0YTgwY2VjNzFkOTFiYzcyNzgyNTkyZTFkMjFlZjZiMGI3ODg0MzJlNmE1NTYxODEyYWUzZGQyOCJ9"
+        },
+        {
+          "resource": "repo://internal/audit/audit.go#L44-L84",
+          "version": "repo-lines-v1:sha256:ef00d785d5d33a5a2d457b8e96681a78d65f1de6891cc3fbc222ea7a69296256:eyJzZWxlY3RlZExpbmVDb3VudCI6NDEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBhODA3YzBiOGJkNmNlNmZiNGYzMDM2MjQ0NDAwOTc0YzQyOTg5MjkxOTU5ZDFlY2IwN2UwODk5YjMzNmQ5YWIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ5ODA1ZjQwZTA3NWVkZTliNTQ2MWIwMTI2MDc2NmYzNTZkNDRmNTg0MTQ2ZTA4NzlkMjQwNGMxYTZjYWEzYTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFmMDA0ZTBjMzUyZDkwNTc0MDAzMDA0NjMwZmEyYmM3ZGIyY2U5M2I3OTVkOTkwNDZkNTRlNmY0YzFmMTNhOGQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_092ac8f040e643b68f5cced213ceb323",
+      "statement": "Logger.Record never blocks: a full 256-slot queue increments a dropped counter, and subscriber fan-out uses a 64-slot buffer with non-blocking sends.",
+      "evidence": [
+        {
+          "resource": "repo://internal/audit/audit.go#L150-L173",
+          "version": "repo-lines-v1:sha256:491e2f83e01d1411cd540683210909c33a2eaa3bde97731abc1725acda147c1e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZlZDhiMjUxM2E4MjEzN2JkYTA3YjExODAyNDVkNjhmMTk1ODRhY2ExZjlhMjFkY2FkOWY3NTM0OGZhMjkzYWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM2MjczYzdlOGYwMDYyMzVhOGM2OTI3NWUwOWNmMjJlMWY4YTYzOWUyYjFiNjk2ZGI0NzMyNzM2MzAyMjFlMTYifQ"
+        },
+        {
+          "resource": "repo://internal/audit/audit.go#L86-L99",
+          "version": "repo-lines-v1:sha256:762f1df55ab6523d25127fc7788e50891a28f27d4b4c6fdc51683d2f0d0f738c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEzNWFmOTRlNWI5YjNlNmE0YzFjNWM2YzU1YWM0OGFmNGQ0Yzc5MDczMmY5ODBkMmUwNzA2YWI1ZDQyOGMxZDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjljMjNmZTU4MjNmNTBjYzU1ZTU1MjA0YzViODgzNTlhMWFhMzAwZjhhOTkxYzUzNGFlOGYwMTRjY2U0NTYyZDgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_5a3f9426126242e192fcee9b5a17b475",
+      "statement": "The control-plane audit tail streams application/x-ndjson with a default of 20 history lines, accepts follow=true or follow=1, and flushes history before switching to live streaming.",
+      "evidence": [
+        {
+          "resource": "repo://internal/control/server.go#L131-L175",
+          "version": "repo-lines-v1:sha256:24911433d616b6fc2adae41a4e974cb62f4308f7d589cc016f93619c0a6ab527:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZjMzMwMzM0NmRjZDc1ZTFhOTFmMjRiM2JhZDkwYWI0NjQ0MGQyODI1NTA5OGFlNTE2MzQ5NmI5NzM4OThmZTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhhMzdhZDFlNjc0NDQ4MTAwOWM3NDczYTYxZDAzNjExM2Y4NjExNTljYzMwZWY2YzZiYjYzMTQ2NDRhMDc5ZWEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRhODRmMTczMjAwMTkwZjdmYjkxMmIwYzk1N2UxODZjYWQ0NDQ2ZTY5MWFkZDI5M2VjM2UzOTQzMDJiZWUxNGYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_5fd39a1fbd744d968b8b4d864f23154b",
+      "statement": "The OTLP exporter appends /v1/traces to the configured endpoint unless already present, posts one JSON span per audit event with a 1.5 second timeout, and limits concurrency to eight with silent drops beyond that.",
+      "evidence": [
+        {
+          "resource": "repo://internal/audit/otel.go#L15-L45",
+          "version": "repo-lines-v1:sha256:d998b1e79f4442e3dffc9f72eb273696cf30e985d575dfe8f594219cb4f4f919:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZkMmZkMDYyZTMwMmNiZGUxN2VjNjY0M2JmZmZkNWJiYjI0NDc5ZTNiYmI2OGEyOTkzMTBiMTliZGY2NTI1NjciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJmMmYzMGJkNGQ2NTEzNDExYTdjOTk4NDVmYjZmZDJmNzI2NDZmMDZkMmUxNDlkOWMwODRlM2U1NTRhZDJjNjgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjgyM2M5MmQ2MTI4Y2YxYTM5NjYyODliOGVkN2FhNmIxYjBlYmM3MWNmMTZmYTNiMTQ3ODAzNzk4MDJiZjA1MWQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_da2f46d0ae1b4bc79d304189a9ea2464",
+      "statement": "OTLP span attributes include mcp.client_id, mcp.upstream, mcp.tool, mcp.verdict and mcp.reason, with status code 1 for ALLOW and 2 for every other verdict.",
+      "evidence": [
+        {
+          "resource": "repo://internal/audit/otel.go#L47-L104",
+          "version": "repo-lines-v1:sha256:087925f7edb05692ab0f0b23a4f260765da6cab39af6bffae8359737102477a3:eyJzZWxlY3RlZExpbmVDb3VudCI6NTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMxZDFiOWIzZjIzODc1ZWM1NDdiZTY5MmU2YWUyNjA2MjVkNmJiYzYxMTRiM2IyNzZiMzZiMWY3NWNmOThlOGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk3OGJlYTllZGZmZDU3NWUzNmI4Y2ZlZWIxMmRjN2M0ZmEwNGViNWU0YWJkZjVmMjIyYjg5MGNlOWQ0MDJmYmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZhYmRmYTA0NjYwZjM0MTgxZmU3OWIyYjNlOTM0MGFjZGQ1ZTAyNDhlN2I0OTRkNTc1ZDU2ZWQyZGQ0OWM5YzYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e853645b931340ba8d62517661e29a81",
+      "statement": "A trace ID that is neither 16 nor 32 hex characters is replaced with a random 16-byte ID rather than rejected, breaking correlation for that span.",
+      "evidence": [
+        {
+          "resource": "repo://internal/audit/otel.go#L130-L141",
+          "version": "repo-lines-v1:sha256:d7f9fe807b26f833a7fdedbeeb633da25176aed8ba2605c42d9a14f03c74c76e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ5NTMwZTNlNjUzOGUyYjEyZDU1YzE5OWQ2MDExM2Q0NDFhNzJlMTJiNTg4N2E0N2ExNmNlZjRmMTljNTU2MGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZhNjk4NWNkODA2MDRhZTA5NzcwY2M1NDUzNTU3MTg0YzA5YWU0ZDRlYzZjYjBmOTdkY2EzYzc1ZWVjZjFiZGYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjlkNjIyNjdlM2MxNGEzNjgyNDg3OTQyYWEyZDA2OWRkMjNlNWMyYTI0MTRkYjY1ZjYwZWE4MGMxNTUwYjQwNmIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-11-18T17:36:46.955Z"
+  }
+}

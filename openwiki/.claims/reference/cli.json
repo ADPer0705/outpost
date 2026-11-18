@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:e6b4a183b98ead281b1a391782d3baf6eafdb594cbcaea07e913623125f6a6c8",
+  "claims": [
+    {
+      "id": "claim_71f5ed91da9743018a6f4c83c5fe61ad",
+      "statement": "The root command registers exactly version, init, doctor, reload, serve, status, upstream, secret, client, policy and audit, plus Cobra's generated help and completion commands.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/root.go#L51-L62",
+          "version": "repo-lines-v1:sha256:5051cd06d1d35eca2bac137e573279d81299b55a1e70d91f4104cf1436d91614:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI3MmE2ODcyZGNhYTUyMjNhM2E5NDk3YmY4OWUxMjk1MWRlMmYyMGJiOGJmZDQwZWMwOWRjNTZiZTAxMjI1NmEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNmYWMxOGEzYjU0OTg2OTA0YzI3NzhhNDBjZjVkZWM0ZmViYzU2MmNlNWRhOThlNTY3MmMxZWM2NzY5YWI2MTgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY0YzNkNGI1ZTMyOTNkZjgzYTllNjRkZWM3NWRmMTNjMDgyNTEyZDBlN2EzNjk5MjdiN2RmMTZiYTBjODdmMjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ0NTI0NzkzN2Y3ZmMyNjM5YmEzMmUwYWFhMmUxNGU0MjQ2M2QwZDVkMTdiYTRlZTA4ZmU2OGNiNjI2MDAyNmUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a5a8c4612e9d4e7293f415441eb16574",
+      "statement": "Three persistent flags configure every invocation: --config/-c, --socket/-s and --json, with config defaulting under os.UserConfigDir and socket defaulting under XDG_RUNTIME_DIR or the system temp directory.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/root.go#L22-L36",
+          "version": "repo-lines-v1:sha256:087262d7a236f197303339a89a5da2c11ce8524bb2d3490e9fed5e0bad242448:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRhODUwZjUwOTcyZWQ0YWE1ZGM5OWVjYmExZjQ0M2EwYTc5ZWZlMDgxNzhkNTMyZjEwZmYxMDQxODg1NjA1ZDUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZkMDU1Zjg4NGRmNWUzMzFhZTllNDFhOTkzNGNiNzk3NWMzMDVmM2ZkMWU4N2EwZWUyMTgzNTI0MDk0ZjBkYzEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjMyYjBiYzYxYjc1NzZiNzQ2MTRhYWNmOTU0MzJjMzNiZWRmMmFkMDI4ZDU2ZTBlNjZkNjM1ZmVlZmZjNDc2OTEifQ"
+        },
+        {
+          "resource": "repo://internal/cli/root.go#L44-L49",
+          "version": "repo-lines-v1:sha256:837605d9952680e0fb19f4e253a240d5b6046b0d685200ceea710f49e6b5d9e9:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOGEzNGVjZjVhYTRlMTRjNmVmYzliOWQwOWQ5NDYyMDc3OTg0MjI3Zjc2ODk5OGMyNmI3NzUwZmM1ODg1ZDkzYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTZmODI2YjM0MWUxNDZjMWNkMDZjYzE4YTYyY2E4ZTgxYmRiOGI4ZmUyYTRkZDk1MThhMGE1NjM4MzIzNDczYiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_22f135cf8dd640d8836f85ab051e6b6b",
+      "statement": "Any command error exits with status 1, printing either \"error: <message>\" to stderr or a JSON object containing an error field when --json is set; exit code 2 is never produced.",
+      "evidence": [
+        {
+          "resource": "repo://cmd/outpost/main.go#L10-L18",
+          "version": "repo-lines-v1:sha256:0d3f469e5d75cd3b68e5450807c6abf52e763abf957f8e0409b6126f48d20973:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmFmYmEwNTI3YzM5NTNjNGI2ZTBlNWI1NzM5YmE4MzYxMmY4MDUzYmNkYzk0NjY3MzAxOTNjZDFkNTkwYjQwOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2UyY2JiYWI3MTM5MjkzNjg4MzdkZmFkMDFlZTkwZDE3N2E4NzVlMDY0ODM1NjhkNjA1NTIxMmY5OTI5ODc2ZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmY5OGI3NDFjMjgyYzE5OWRhMmI5YjczY2FkM2EyODQ1ZDVmZjQyNjVhOTU0ZTM0MzEwNDFhZDYyMmEzMDU1YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjRlMGQ1MTNhYmMzZjAzMTIyYjE5NmUwOGNkYjAzMTEzMzRhNWMyOGZhODc2MDRmYzdkNTUwYzUyYTA0MmM2YyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_0d911af333764f80a0ce4beeeae554ef",
+      "statement": "client add generates an op_live_ prefixed token from 24 random bytes, stores only its sha256 hash, and defaults the policy profile to dev-standard.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/client.go#L38-L66",
+          "version": "repo-lines-v1:sha256:46af191d60ea3a7ea89cb7b0837eee968dc7f6280da3117c8ef81e99eab0d318:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUwMGRkZThjMTI2NGNiOGJjOTMxNDEzY2ZhMzgyNzBjOGNjNjdiZjI5ZTNjNTMwMTVmYmMyMGI1NTIyMzU4MzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ0OWQwODc5ZjJhNWUzMDBmNWMzODRlMzJlN2Y3Y2MzNzE5Y2FiN2U0MDFjOTBlM2QwOTAzNjg1NGIxZWI4NDMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIxZjRlODg3YTk5NjE2YTA0YzFiY2Y1MDE1YWQzZjQzY2E3ZGE3NTAxNzI1M2YyNDhlNzM4M2ViZmY1NmIxZjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZmZTJkNzUzYjRlY2M3YmUyNTM0NzhmOGQ1YWMxZmI3NWYyZDJkOGZhMTgzOTEwNzUwYTM1N2I1NDFkMGMyNjQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6d34de63e3e84ccfa82a8541ccf9f361",
+      "statement": "secret set accepts one or two positional arguments and reads a single line from stdin when the value is omitted, stripping trailing CR and LF.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/secret.go#L31-L64",
+          "version": "repo-lines-v1:sha256:80c7ce6d45d0f9fe9611b8f0df9e7de00d5fa328506bebaacb2adf1262dfb3c9:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjViYWQ3Y2MyZGZhZmMyMTc1ZmEyZDk3MDRlMDIwMmY5NDA4M2E5ZGE2OWE1ODViMGIxOGM0OGJlYTIzNjI3NWUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFjNGFjY2Y4OGY3ZTExYzg1YWE0ZjMyYzlkYmM0MWQ5OWVjNmRmZDkxNDZiNjE1NDhjZTE1M2YwMjZhMDRjMDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk3MGVkZjI3YmIzZGEyZWFjYWQ1YjdkYmU2NTExNmRhZDk1MGY1OGRjZDYyOWIwZTg5MWQwOGVkMGQ4ZGEyZDEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_2198de3fe28040d38f041cae0b30af11",
+      "statement": "audit tail supports --lines/-n with a default of 20 and --follow/-f, and exits cleanly on SIGINT through a signal-aware context.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/audit.go#L18-L55",
+          "version": "repo-lines-v1:sha256:64e4d4ee287d93a0febdb2430862f629b975ad6fb2e1219c4725fbb817c8ab15:eyJzZWxlY3RlZExpbmVDb3VudCI6MzgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg4OThkM2MyODRlYWU1NjRmZTBmODg3Yzc5MzdmMjNlZDFlZmM1MGEwMTJmOGVmYTE3ZTI3MjQ1MDEyYzU0MzUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_0fa738f21502499991d593e425d30f0c",
+      "statement": "policy check takes exactly three positional arguments (client, upstream, tool) and reads configuration directly rather than contacting the daemon.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/policy.go#L15-L40",
+          "version": "repo-lines-v1:sha256:78da6a70945e42ba334fe93ed953f33d5d6aa78f788ec48b2ade7dee6c77ecab:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmNWJmYTBmZjMyZTQ5NDA3MDZlMGQ2ZjcwNzExMjYyYjdhYzkzNjI0OTM3YTdjMDE1YzVhYWUxMmYwZWExMWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjgxNmI3NTkxOWU1N2RjZmUyMWM1NDczNjIxMWU0NWM0YmJkZTUxYzg5NWFhYWFjYzQxOWVhZGRhNWFmYzFkYTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_10b8ee2e53504327807d2373c143ed99",
+      "statement": "The four upstream subcommands ls, start, stop and restart all go through the control client and therefore require a running daemon.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/upstream.go#L19-L59",
+          "version": "repo-lines-v1:sha256:63296a59bbeeabfeaa3ad0ed54da2f99222049c68869c9c3ceb7b71986b8b4d0:eyJzZWxlY3RlZExpbmVDb3VudCI6NDEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdmZmEyMzg4NmUyOTcyOGFiODMzMTQ2YmYxNTdkNzg1ZDM1NGFkNDk2ODg1MDJhNThjOWJjMGQwZDA1NjMyOTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhmZjM4YjE4N2Q3YjM1MmJiZWYzZTExZDBiOWFjNzlkZDk4MDQ5NTcwZmIxMDUxOGQ0OGNjNzhiYjM4ZDY5MmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRlN2I5YjllYTViYmM1MGNjOWUxMDg2MzE0ODliNzMxY2YzMDE2ODUxNmQyZDBjNWQ0NWNkZjJjYWJjZmRmZDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFlMGY5OGQ2YjMyNDIzYTE4NDdiNzNjMmYxYjlmOTEwNTE5YTI3NmVlNjdjODRhYjVjNGRkYjdmZGEyY2YzOTQifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-11-18T17:36:46.955Z"
+  }
+}

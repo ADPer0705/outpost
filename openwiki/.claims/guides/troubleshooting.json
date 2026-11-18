@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:fad2b876ff84e1b4352024913845349d966730e31d32d96ca7ab3bfa37eb08b2",
+  "claims": [
+    {
+      "id": "claim_d5f993bd66eb48e89354978012990dd2",
+      "statement": "A 401 response always carries the message \"unauthorized: invalid or missing bearer token\", and authentication compares the sha256 hash against the configured token_hash rather than any other hash format.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ingress/http.go#L102-L121",
+          "version": "repo-lines-v1:sha256:18943191c2d06eaad7e57d79c869958bf89b6f0bf612fe12f6e73fabd61cb2c4:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI0Mzc0ODg0MThhMjYyNWNmMzA4OWU5M2U4ODc4MzEzMTZlODQwOGFhMDJhMjZhM2VkODg3MTJlYTg2NmU0ZmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjUyZGU0NTk5ZDM0MDM1ZmJkZmFlOGMzMDRlNDZmNDUwZDExNzI1OThmZGFjODg1YzQyMjViZTM4NGZjZGZiNWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJhMWVhNWRkZDZiMDMzN2Y2YWY3MDg2ZTk5N2Q4YTEzYzI1ZTRiNzdiMzAyNGZkNjdiNzVjMmQwYmFmZGFiNWUifQ"
+        },
+        {
+          "resource": "repo://internal/ingress/http.go#L47-L54",
+          "version": "repo-lines-v1:sha256:143d81428aa3e865855191898f1a75f143f7ef27b6ce84a9d4518443905a244a:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTg3OTkyN2Q5YTM4YzVjOThlOTNiODM4MDg3Y2VhOTQ1ZmRkNGNmODlkZTFmMmUwZTJlMDJhYjRjZWQ3YTk5YSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTdlMWM3ZWEzYzcwNjI0OTllNzIzNDU3ZTNlMDYzMDIyYTMzYzA5YTAwOGVkZTc4ZGEyZTg1MGEwYjA5ZGMyNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmNjMTVkOTQ3OWU2ZmMxMGVmNTI0ZjVjYzg0NWRkNjA5ZmZmOGRhNjk4OTE1ZjAzNGFlZWNlMWMyM2RiNDFmMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOTc4YmVhOWVkZmZkNTc1ZTM2YjhjZmVlYjEyZGM3YzRmYTA0ZWI1ZTRhYmRmNWYyMjJiODkwY2U5ZDQwMmZiYSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_45316d67fa314c03bc8c516f4fac3e13",
+      "statement": "An empty tools list can result from policy filtering because tools/list omits denied tools without any error or marker.",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L158-L170",
+          "version": "repo-lines-v1:sha256:c7c4f1cade11dbb499bb1fc9b3fd973dbb36a2f5f6645ade66e373a3631ce2b4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY2OWY4NzgxMDM2NmI2ZDNlM2NjMjY0NWNhMTNjMTNkMTVmNDMzNzQyM2VkYTdmMTY5NWYwMTJmZjQxOTEwNmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcyOGYwMTA2NWI5ZDNmZTFjNzdmNjg4YjIwYjA2MjI1NTU1YzAxYTNiOTlmNGViMjdhOWQ3NWQyMmYxZDc3MTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhmYmJmZmQ1ZWJiMmYyZTI4MzQ5MmU1NmVmNjExZTMwMGY1ZGJmZGY2MTBhNzI2YjhhMWExMTRmYjA3NDRhMTEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_c9cf7dc3dcad40f3983202dcddc5f441",
+      "statement": "Unqualified tool names fail with \"invalid tool name %q: expected <upstream>__<tool>\", and names are split at the first double underscore.",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L181-L186",
+          "version": "repo-lines-v1:sha256:9c979d0bb95bff49fbba565cda41e4f85f334a4f19f394cdd9e33532cf28820a:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFkZjZjMmU4OGU1NDRlM2YzMWNmOGYwOTA0Y2RhMTZjMzlmODAwOGVmM2Y0MTc4MGJjZDRkMmM3MDg4ODFmYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZGE2NmQxN2Q1ZGQ5N2QwOTI5MDJjM2VmMjQ3OGRhYmU0YTZmMDZjN2FjZDU2ZmE1Nzk1YmY2NjAzYzViMTJmZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiM2RkODY1NGFlMjI2YmZjM2RmMmMyZDM4OTM0MmMzNjMxYzY0NmY5ZjE1OWVlOGYyY2YxMTAwNTBlMDVlMDhhOSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_b20e4c4c554246feafbcde18e00d482e",
+      "statement": "A FAILED upstream blocks calls with an error that instructs the operator to run outpost upstream restart <name>.",
+      "evidence": [
+        {
+          "resource": "repo://internal/supervisor/supervisor.go#L326-L329",
+          "version": "repo-lines-v1:sha256:44a1fd6ae7d3745b74bc1fe8d05da43d408df307d1dff4cd50551813bdd95590:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMmYxYjQzYWI3ZTZhNGI5MDAyOGIzY2FiNWYxMWExYzA5ZGJiOTU0ZmMyNmYwYmRkYTY1MzQyZjk2MzkxOGIzYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjRlZDVlZDZkYTVkN2Y4ZTNjZTg1YWFhNWMxZjIyNTljZTA1NTYzZGQ4OTU3YjEwMDgwMWQ0MTRjZDQ2NmEzYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOWFlOTRmOGE1M2ZiZGFjMzYzNGI2MzE1MDA4YjdiOGVjOTc4YzQxODg0OGM4ZDE0MDA5MmM5YTY1MjNkZWM1OSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZjU3YzVmNzhjZWEzNTlkMjUwYTFkYjcwMmI3MmVmN2ZlZjBlMTI2ODc0MWE3MDBlYjI2NjYzYTI5ZTE0NWNlZiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_9f8c70c111504df9bb71ba9ecaab8851",
+      "statement": "Initialize handshake errors include the last ten stderr lines joined by \" | \", which is the only path that surfaces child stderr.",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L312-L320",
+          "version": "repo-lines-v1:sha256:a10b6c9b1a51ef34027f8a5b8ad5c24b68ed1835096a13435e6e6a9ef1c638b1:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzIwZDNhMDJhNDQzZTQ0M2NlMDFhNzc4MmZjODc2YTA4M2U3MmY3MjkyNjM2Y2M2ZWViNzUwMGQxNGEzOWZmNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2NhOTJjNjQ2MjQwMTc5MDI4NWI3YTA0NDgzNGE1N2ZlYTYyZjUyZDFlNDNkZDNjNDdjMTFkNGJkZjYwMjBmMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMmUxMjg3NDlhZTFkNzc5ZGMwYTAyZDQ4YjlhOGY2YWMyZjI1NjFkMWQ2ZTIwNmI5OGQyMTA4NzQ2MzkxODAyYiJ9"
+        },
+        {
+          "resource": "repo://internal/transport/stdio.go#L196-L200",
+          "version": "repo-lines-v1:sha256:b462a19de1e6fe9d4dec32822f14fa328390a532af5d10e4f7a8d8619d75c6af:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMGM3YWEzZTgzMzAxNGRiMTA4OTMyMWQyNjg3ZTZlMzBjYjU5YzdjNDY5NWMyZTFjMzMyMWY5MzU3ZjMzNjQ3NiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMjVkZWIzZWI1ZGNhMzFhY2FhYmI2ZWFiMjk1NDFhMTdjODk5YzY1MDJlNTBjOWY3OGI2YjVhMWU2MjZkMTZjNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNDk1NjdiYmM0MmFmMWJjNzA5MmUwYjNlYmVkZDJkM2M3NGU0MTQ3NjhhZWM2YTA1MDM2ZDY1ZDY5NTk2MDYyZCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_4434cc299da74fe8bff73b7c2d1a921f",
+      "statement": "When sandboxing is enabled but bwrap is absent, the stdio transport fails closed with \"sandbox enabled but bwrap not found\" rather than running unsandboxed.",
+      "evidence": [
+        {
+          "resource": "repo://internal/transport/stdio.go#L49-L59",
+          "version": "repo-lines-v1:sha256:880d5985da1947384ac6ef408131c5e8833c083ff3408cc7f777c867a3345f98:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM2OWY2ZWVhYTYxMmZiNjg5M2Y3YjY5NTM2ODJmN2EwYmRhMjYyZmYzMGI3MzU4MGJmNjc3MGRhNmRkZGVkMGIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0ZWZjNDk0MThkMjZkY2YxMjliMjJhNmFhMjExMDhjZWVjMzc2NzdhMzJkMDhlOWQ1ZmVlMzVkZGE2NmJiOWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ3ZDQyMTUzZTg5OTc4N2M1ODJiY2FlMDUyMjYzNWY4OWE0NzUyNGI5ODBiYTMwNTc2ZWZmNjRjZWJlMzhjZDkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_c7ddcdb6a6d543158657216b0a7bfa7b",
+      "statement": "Secret references are only recognized when the whole value starts with secret://, so an Authorization header written as \"Bearer secret://token\" is sent literally.",
+      "evidence": [
+        {
+          "resource": "repo://internal/secrets/vault.go#L201-L223",
+          "version": "repo-lines-v1:sha256:89ec24f966a045e50f10e76a48f85c016d6027ddfa00e7ffc873f2d87f3d5e3f:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFlODc2ZjQ0MWM4OGFkNDNkNWQ0OGI3YTJhY2IzYTBkYWIwNGY5OTFiZWI3OTU4ODgxMTI3OTVmODI1NWEzZjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdjNTdhZDdkYTZkOTYwNDI5MTNkMzI0NzdjODYwN2ExN2ZiYWYzYmY1Yzc3Nzc2Yzc4NzA0ZWQxN2RlYzg1NTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_51a93b0c7f2e4787bae2f143ecf469a3",
+      "statement": "HTTP upstream error bodies are truncated to 4096 bytes in the returned error message, and the HTTP client enforces a 60-second total request timeout.",
+      "evidence": [
+        {
+          "resource": "repo://internal/transport/http.go#L35-L45",
+          "version": "repo-lines-v1:sha256:0c203bbededaf3eeb66de6c004b7cd497ad5332caacfc62ef7e8bea604d0e47f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYxYjhkNTMyMGQ0ZTBjZTI0YTI2ZDY4N2U4MDhhNjg1ZDg4OWNkZGMzYmMxNWFlNDc1ZjFiYzBmZGJjZmQ1N2EiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUyNTIxZTI0OWZiMzRlNWYwZWJmMWI4NWIzZTg1MzRmOTJjMjE1N2U0OWNjYmFlOTNjODczZTk5OTdlZmE1ZjEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImJkYTMxYzFmYWU5ZTQ5ZTI0MmU5NzY1MjU4MjlmNzI4OWFjZjI2NGQ4YWRjMjBlZTMzMTg5YTcyODNmYjdiOGYifQ"
+        },
+        {
+          "resource": "repo://internal/transport/http.go#L93-L107",
+          "version": "repo-lines-v1:sha256:70b80644d08710f93884f925dc9bd0056a0e10bd76cddbe39c27e7b2e9531123:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFjZjYwOTlhZTFlODU5NjIxYjk4MzU1NjQ4YjFmYTk0ZjIzZTk4NzExOGZmZWQ1NjEzNGRmNDM4MGFhZTU2NmQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFhMjkzODMyYTEyZGE5ZGE1OTcwOGQ0YTdjYzQxODgyZmM3NTU5OTRhOTAyZGM0YmY2ZmI0ODg2ZjUyYjMyNDEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a78cef3390b341ff858c12e3affa049a",
+      "statement": "The gateway rejects unsupported MCP methods with -32601 \"method not supported by gateway\", so prompts, resources and completion calls cannot be enabled by configuration.",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L93-L104",
+          "version": "repo-lines-v1:sha256:2cf2a309158f249e43a6bdaf8b1a633a6173bfc507104ea7e99482a55dc3aca4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImExMTVhYTQwNTAyYmE4OThmNzRhNzUwZTk3YWVlZmNiOGNjZGI5NmM1Mjg0MzRiYmI3ODE1OWRlZDNlOTY2OGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVjYThjMDhkMzgzZDRjNjczNzA3MTI1NGFiZmU4ODNlNWZjMmRkNzYwNzYwN2M4ZjBmYjBhNmRjYzMxNGIyZjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIwMGMxMDRkYWNkOGUzZGI4YmRmZGFlOTRkY2IyNTc0NjgwYjM5MTIwMmFiMzMyMzk4YzAwZWM1MzY1ZGVmMWQifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-11-18T17:36:46.955Z"
+  }
+}
