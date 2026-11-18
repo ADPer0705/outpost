@@ -354,4 +354,4 @@ operations and reference pages.
 
 ## License
 
-No license file is currently included in this repository.
+Apache License 2.0. See [LICENSE](LICENSE) for the full text.
