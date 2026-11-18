@@ -1,6 +1,6 @@
 # Outpost
 
-**Current version: `0.4.0`**
+**Current version: `1.0.0`**
 
 Outpost is an MCP proxy for home labs. It presents many upstream MCP servers
 as one MCP server, so an agent can discover and use tools, prompts, resources,
@@ -735,7 +735,7 @@ Requires Go `1.26.8` or newer. Building the detector worker additionally
 requires Rust and Cargo.
 
 ```sh
-make build            # bin/outpost, version 0.4.0 by default
+make build            # outpost, version 1.0.0 by default
 make example-server   # bin/echo-server
 make detector         # bin/outpost-detector (Rust; needs cargo)
 make test             # unit + end-to-end tests

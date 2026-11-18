@@ -10,3 +10,6 @@ audit.jsonl
 # Editor/OS noise
 .DS_Store
 *.swp
+
+# misc
+/docs/misc/

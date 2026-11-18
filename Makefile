@@ -1,35 +1,24 @@
 MODULE  := github.com/ADPer0705/outpost
-VERSION ?= 0.4.0
+VERSION ?= 1.0.0
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
-DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
 LDFLAGS := -X $(MODULE)/internal/version.Version=$(VERSION) \
-           -X $(MODULE)/internal/version.Commit=$(COMMIT) \
-           -X $(MODULE)/internal/version.Date=$(DATE)
+           -X $(MODULE)/internal/version.Commit=$(COMMIT)
 
-.PHONY: all build example-server detector test test-short vet fmt tidy clean
+BINARY := outpost
+INSTALL_DIR := $(HOME)/.local/bin
+UNIT_DIR := $(HOME)/.config/systemd/user
 
-all: build example-server detector
+.PHONY: build install test clean service-install vet fmt
 
 build:
-	go build -ldflags "$(LDFLAGS)" -o bin/outpost ./cmd/outpost
+	go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/outpost
 
-example-server:
-	go build -o bin/echo-server ./examples/echo-server
-
-# detector builds the Rust inference worker. Outpost starts bin/outpost-detector
-# next to the outpost binary; the worker is statically linked against ONNX
-# Runtime, so no shared libraries need to ship with it.
-detector:
-	cargo build --release --manifest-path detector/Cargo.toml
-	mkdir -p bin
-	cp detector/target/release/outpost-detector bin/outpost-detector
+install: build
+	install -Dm755 $(BINARY) $(INSTALL_DIR)/$(BINARY)
 
 test:
-	go test ./...
-
-test-short:
-	go test -short ./...
+	go test -race -v ./...
 
 vet:
 	go vet ./...
@@ -37,8 +26,10 @@ vet:
 fmt:
 	gofmt -w .
 
-tidy:
-	go mod tidy
+service-install: install
+	install -Dm644 deploy/systemd/outpost.service $(UNIT_DIR)/outpost.service
+	systemctl --user daemon-reload
+	@echo "Installed unit. Enable with: systemctl --user enable --now outpost.service"
 
 clean:
-	rm -rf bin
+	rm -f $(BINARY)

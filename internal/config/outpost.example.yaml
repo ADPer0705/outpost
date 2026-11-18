@@ -1,0 +1,64 @@
+server:
+  listen: "127.0.0.1:8080"
+  admin_socket: "/run/user/1000/outpost/admin.sock"
+
+secrets:
+  master_key_path: "~/.config/outpost/master.key"
+  vault_path: "~/.config/outpost/secrets.enc"
+
+auth:
+  clients:
+    - id: "opencode-local"
+      token_hash: "sha256:..."
+      policy_profile: "dev-standard"
+
+upstreams:
+  github:
+    transport: "stdio"
+    command: "npx"
+    args: ["-y", "@modelcontextprotocol/server-github"]
+    sandbox:
+      enabled: true
+      ro_binds:
+        ["/usr", "/lib", "/lib64", "/bin", "/etc/ssl", "/etc/resolv.conf"]
+      rw_binds: [] # strictly isolated by default
+      network: true
+    env:
+      GITHUB_PERSONAL_ACCESS_TOKEN: "secret://github_pat"
+    lifecycle:
+      mode: "on_demand" # or "eager"
+      idle_timeout: "10m"
+      max_restarts: 5
+      restart_window: "1m"
+
+  postgres:
+    transport: "stdio"
+    command: "uvx"
+    args: ["mcp-server-postgres", "postgresql://readonly@localhost:5432/lab"]
+    sandbox:
+      enabled: true
+      network: true
+
+  remote-docs:
+    transport: "streamable_http"
+    url: "https://mcp.example.com/mcp"
+    headers:
+      Authorization: "Bearer secret://remote_docs_token"
+
+policies:
+  dev-standard:
+    default: "deny"
+    rules:
+      - upstream: "github"
+        tools: ["search_*", "get_*", "list_*"]
+        action: "allow"
+      - upstream: "postgres"
+        tools: ["query"]
+        action: "allow"
+      - upstream: "remote-docs"
+        tools: ["*"]
+        action: "allow"
+
+observability:
+  audit_log: "~/.local/share/outpost/audit.jsonl"
+  otel_endpoint: "" # optional OTLP gRPC/HTTP endpoint

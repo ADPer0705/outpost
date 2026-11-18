@@ -6,14 +6,13 @@ package version
 //	go build -ldflags "-X github.com/ADPer0705/outpost/internal/version.Version=0.0.2"
 var (
 	// Version is the semantic version of the build.
-	Version = "0.4.0"
+	Version = "1.0.0"
 	// Commit is the git commit the binary was built from, if known.
 	Commit = "unknown"
-	// Date is the build date, if known.
-	Date = "unknown"
 )
 
-// String returns a human-readable version string.
+// String returns Version, suffixed with the commit in parentheses when one is
+// configured.
 func String() string {
 	if Commit == "unknown" || Commit == "" {
 		return Version

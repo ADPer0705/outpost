@@ -1,21 +1,17 @@
 package cli
 
 import (
-	"fmt"
-
 	"github.com/ADPer0705/outpost/internal/version"
+	"github.com/spf13/cobra"
 )
 
-// ============================================================================
-// Version
-// ============================================================================
-
-// version implements "outpost version". It accepts no arguments beyond help.
-func (a *App) version(args []string) error {
-	fs := newFlagSet("version")
-	if err := parseFlags(fs, args, "outpost version"); err != nil {
-		return err
+// newVersionCmd implements "outpost version".
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print build version",
+		Run: func(cmd *cobra.Command, args []string) {
+			cmd.Println(version.String())
+		},
 	}
-	_, err := fmt.Fprintln(a.out, version.String())
-	return err
 }

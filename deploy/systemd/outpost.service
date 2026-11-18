@@ -1,0 +1,14 @@
+[Unit]
+Description=Outpost Sandboxed MCP Proxy & Policy Firewall
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/outpost serve
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=no
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,124 @@
+package control
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/ADPer0705/outpost/internal/audit"
+)
+
+type Client struct {
+	socketPath string
+	httpClient *http.Client
+}
+
+func NewClient(socketPath string) *Client {
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socketPath)
+		},
+	}
+	return &Client{
+		socketPath: socketPath,
+		httpClient: &http.Client{
+			Transport: transport,
+			Timeout:   10 * time.Second,
+		},
+	}
+}
+
+func (c *Client) do(method, path string, out any) error {
+	req, err := http.NewRequest(method, "http://outpost.local"+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("connect to daemon (%s): %w (is `outpost serve` running?)", c.socketPath, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		var errBody map[string]string
+		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		if msg, ok := errBody["error"]; ok {
+			return fmt.Errorf("%s", msg)
+		}
+		return fmt.Errorf("control plane returned HTTP %d", resp.StatusCode)
+	}
+
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
+func (c *Client) Status() (*DaemonStatus, error) {
+	var st DaemonStatus
+	if err := c.do(http.MethodGet, "/v1/status", &st); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+func (c *Client) Upstreams() ([]UpstreamStatus, error) {
+	var list []UpstreamStatus
+	if err := c.do(http.MethodGet, "/v1/upstreams", &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (c *Client) UpstreamAction(name, action string) error {
+	return c.do(http.MethodPost, fmt.Sprintf("/v1/upstreams/%s/%s", name, action), nil)
+}
+
+func (c *Client) Reload() error {
+	return c.do(http.MethodPost, "/v1/reload", nil)
+}
+
+func (c *Client) StreamAudit(ctx context.Context, lines int, follow bool, onEvent func(audit.Event) error) error {
+	url := fmt.Sprintf("http://outpost.local/v1/audit/tail?lines=%d&follow=%t", lines, follow)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+
+	streamClient := &http.Client{
+		Transport: c.httpClient.Transport,
+	}
+	resp, err := streamClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("connect to daemon (%s): %w (is `outpost serve` running?)", c.socketPath, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("control plane returned HTTP %d", resp.StatusCode)
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var ev audit.Event
+		if err := json.Unmarshal(line, &ev); err != nil {
+			continue
+		}
+		if err := onEvent(ev); err != nil {
+			return err
+		}
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return scanner.Err()
+}

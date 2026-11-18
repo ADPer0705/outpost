@@ -1,16 +1,22 @@
-// Command outpost is an MCP proxy for home labs.
+// Outpost is an MCP proxy for home labs.
 package main
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/ADPer0705/outpost/internal/cli"
-	"github.com/ADPer0705/outpost/internal/sandbox"
+	"github.com/ADPer0705/outpost/internal/version"
 )
 
 func main() {
-	if handled, code := sandbox.HelperMain(os.Args[1:]); handled {
-		os.Exit(code)
+	cmd := cli.NewRootCmd(version.Version)
+	if err := cmd.Execute(); err != nil {
+		if cli.GlobalOpts.JSON {
+			_ = cli.PrintJSON(map[string]string{"error": err.Error()})
+		} else {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
+		os.Exit(1)
 	}
-	os.Exit(cli.New(os.Stdout, os.Stderr).Run(os.Args[1:]))
 }
