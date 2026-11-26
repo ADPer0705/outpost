@@ -1,11 +1,11 @@
 ---
-type: guide
+type: quickstart
 title: Quickstart
-description: Get Outpost from a source checkout to a working, policy-gated tools/call in seven steps, then find the page that covers whatever you need next.
-tags: [quickstart, getting-started, tutorial, mcp, setup]
+description: End-to-end setup for Outpost v2.0.0 from building binaries to initializing vault/signing keys, running strict pre-boot audits, issuing MCP requests, handling HITL approvals, and verifying signed audit chains.
+tags: [quickstart, tutorial, setup, cli, security, mcp]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-18T17:36:46.955Z
+    at: 2026-11-25T20:45:46.386Z
 sources:
   - id: openwiki-source-c668ab2b8ba91e0384027acd
     resource: repo://internal/cli/audit.go
@@ -15,255 +15,107 @@ sources:
     resource: repo://internal/cli/init.go
   - id: openwiki-source-a8910515ddd14810ad43f5c1
     resource: repo://internal/config/config.go
+  - id: openwiki-source-f7662b0397f0d36d42e19796
+    resource: repo://internal/hitl/gate.go
   - id: openwiki-source-b9ff622f0944741add023183
     resource: repo://internal/ingress/http.go
   - id: openwiki-source-b055190e9812aca4e5c98ca8
     resource: repo://internal/multiplexer/multiplexer.go
-generated: { by: "opencode", at: "2026-11-18T17:36:46.955Z" }
+  - id: openwiki-source-7156667619b20e53a03289b1
+    resource: repo://internal/supervisor/supervisor.go
+generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
 ---
 
 # Quickstart
 
-Outpost is a single Go binary that sits between MCP clients and MCP servers. It presents one
-endpoint, namespaces every upstream tool as `upstream__tool`, enforces a per-client allow/deny
-policy before a call leaves the process, optionally sandboxes stdio servers with Bubblewrap,
-and writes an audit record for every tool call.
+Get Outpost v2.0.0 running in under five minutes—sandboxing MCP servers, isolating credentials, pinning tool schemas with TOFU, and signing tamper-evident audit trails.
 
-This page gets you to your first successful call. It assumes Linux and a shell. The wiki
-documents the code in this tree; the repository `README.md` describes a broader design that is
-not implemented here, so trust the source and these pages.
-
-## 1. Prerequisites
-
-| Need | Why | Check |
-| --- | --- | --- |
-| Go 1.26 or newer | build | `go version` |
-| A POSIX shell, `curl` | run and test | `curl --version` |
-| Bubblewrap | only for sandboxed stdio upstreams | `bwrap --version` |
-| An MCP server to proxy | the thing being proxied | see step 4 |
-| `npx` (optional) | the default sample upstream | `npx --version` |
-
-Bubblewrap is not required to start; only upstreams with `sandbox.enabled: true` need it.
-
-## 2. Build and install
+## 1. Build binaries (`outpost` & optional `outpost-detector`)
 
 ```bash
-git clone https://github.com/ADPer0705/outpost
-cd outpost
+make build
+make install   # installs ./outpost into ~/.local/bin
+```
+
+To enable Tier-2 ONNX semantic taint and prompt-injection detection:
+
+```bash
+make build-detector
 make install
+outpost models pull --variant int8
 ```
 
-`make install` builds with version metadata and copies the binary to `~/.local/bin/outpost`.
-If that directory is not on `PATH`:
-
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-outpost --version
-```
-
-## 3. Initialize
+## 2. Initialize configuration, vault, and audit signing keys
 
 ```bash
 outpost init
-```
-
-```
-Initialized Outpost:
-  Config:     /home/you/.config/outpost/outpost.yaml
-  Master Key: /home/you/.config/outpost/master.key (0600)
-  Vault:      /home/you/.config/outpost/secrets.enc (0600)
-```
-
-This created an encrypted secret vault and a starter config with one upstream named
-`example-fs`, a deny-by-default policy profile called `dev-standard`, and an audit file at
-`~/.local/share/outpost/audit.jsonl`.
-
-Check the host while you are here:
-
-```bash
 outpost doctor
+outpost audit-config --strict
 ```
 
-Every line should be `[OK]`. A failing `bwrap_sandbox` only matters if you plan to sandbox.
+[`outpost init`](reference/cli.md) creates `~/.config/outpost/outpost.yaml`, a `0600` 256-bit `master.key`, an empty AES-256-GCM `secrets.enc`, and an Ed25519 signing keypair (`audit.key` / `audit.pub`), printing all four paths ([`init.go#L43-L91`](../internal/cli/init.go#L43-L91)). The starter config ships one sandboxed `on_demand` upstream (`example-fs` with `seccomp`, `landlock`, `trust: trusted`, `sensitivity: internal`), a deny-by-default `dev-standard` profile, and enabled TOFU, DLP, Taint, HITL, RateLimit, and AuditSign defaults ([`config.go#L253-L329`](../internal/config/config.go#L253-L329)).
 
-## 4. Create a client
+## 3. Register a client token & optional secrets
 
 ```bash
-outpost client add me
+# Optional: store credentials cleanly inside AES-GCM vault
+printf 'ghp_your_token\n' | outpost secret set github_pat
+
+# Provision an agent client (save the displayed op_live_... token)
+TOKEN=$(outpost client add claude --json | jq -r .token)
 ```
 
-```
-Client "me" registered (profile: dev-standard)
-Bearer Token (save now, shown once): op_live_9f31c0a4…
-```
+Verify access rules offline before boot:
 
-Copy the `op_live_…` value. It is stored only as a hash and cannot be shown again.
-
-The default profile `dev-standard` allows `example-fs` tools matching `read_*` and `list_*`,
-and denies everything else.
-
-## 5. Make sure the sample upstream works
-
-The starter config runs:
-
-```yaml
-command: npx
-args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
-sandbox:
-  enabled: true
-  network: true
+```bash
+outpost policy check claude example-fs read_file
 ```
 
-That needs Node and network access on first run. Two options:
-
-- **Keep it:** confirm `npx -y @modelcontextprotocol/server-filesystem /tmp` works, then
-  continue.
-- **Replace it:** point `command`/`args` at any stdio MCP server you already have. The
-  protocol is the same. Edit `~/.config/outpost/outpost.yaml`.
-
-A minimal replacement looks like:
-
-```yaml
-upstreams:
-  myserver:
-    transport: stdio
-    command: /usr/local/bin/my-mcp-server
-    args: []
-    lifecycle:
-      mode: on_demand
-
-policies:
-  dev-standard:
-    default: "deny"
-    rules:
-      - upstream: "myserver"
-        tools: ["*"]
-        action: "allow"
-```
-
-## 6. Run the proxy
+## 4. Start the firewall & send MCP calls
 
 ```bash
 outpost serve
 ```
 
-```
-Outpost 1.0.0 listening on http://127.0.0.1:8080 (control: /run/user/1000/outpost/admin.sock)
-```
-
-Leave it running. In another terminal:
+In a second terminal, initialize an MCP session and invoke a tool:
 
 ```bash
-outpost status
-```
+INIT_HDRS=$(curl -sSi http://127.0.0.1:8080/mcp \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')
+SESSION_ID=$(printf '%s' "$INIT_HDRS" | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}' | tr -d '\r')
 
-```
-Outpost 1.0.0  (PID 48211, uptime 3s)
-Ingress: http://127.0.0.1:8080
-Socket:  /run/user/1000/outpost/admin.sock
-
-  example-fs         stdio            state=STOPPED      tools=0 restarts=0
-```
-
-`STOPPED` is normal: the sample upstream is on-demand and starts on the first request.
-
-## 7. Make your first call
-
-```bash
-export TOKEN=op_live_9f31c0a4…   # from step 4
-export MCP=http://127.0.0.1:8080/mcp
-
-# handshake
-curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
-
-# list tools (this starts the upstream; the first call can take a few seconds)
-curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" \
+curl -sS http://127.0.0.1:8080/mcp \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Mcp-Session-Id: $SESSION_ID" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-
-# call one
-curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" \
-  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call",
-       "params":{"name":"example-fs__list_directory","arguments":{"path":"/tmp"}}}'
 ```
 
-Expected shape for the list:
+Every `POST /mcp` request carries `Authorization: Bearer <token>`, tools are addressed as `<upstream>__<tool>`, and the first allowed `tools/call` launches `on_demand` upstreams automatically ([`http.go#L77-L86`](../internal/ingress/http.go#L77-L86), [`multiplexer.go#L262-L266`](../internal/multiplexer/multiplexer.go#L262-L266), [`#L359-L366`](../internal/multiplexer/multiplexer.go#L359-L366), [`supervisor.go#L332-L340`](../internal/supervisor/supervisor.go#L332-L340)).
 
-```json
-{"jsonrpc":"2.0","id":2,"result":{"tools":[
-  {"name":"example-fs__read_file","description":"Read a file","inputSchema":{…}},
-  {"name":"example-fs__list_directory","description":"List a directory","inputSchema":{…}}
-]}}
-```
-
-If `tools` is empty, the upstream failed to start (read on) or policy filtered everything
-(see [Troubleshooting](guides/troubleshooting.md#empty-tool-list)).
-
-## 8. Watch it being audited
+## 5. Monitor, approve, and verify logs
 
 ```bash
-outpost audit tail --lines 20
+outpost audit tail -f          # stream ALLOW, DENY, SUSPEND, and ERROR records
+outpost tofu ls                # inspect pinned canonical hashes & rug-pull quarantines
+outpost approvals ls           # review calls paused on "ask" policy or Lethal Trifecta
+outpost audit verify           # cryptographically validate Ed25519 hash-chain integrity
 ```
 
-```
-16:22:41.193  ALLOW  [me]  example-fs__list_directory            (412ms)
-```
+A suspended `tools/call` emits a `SUSPEND` event before blocking on HITL, followed by its terminal `ALLOW`, `DENY`, or `ERROR` record ([`hitl/gate.go#L110-L124`](../internal/hitl/gate.go#L110-L124), [`multiplexer.go#L316-L398`](../internal/multiplexer/multiplexer.go#L316-L398)).
 
-Every `tools/call` produces exactly one record with verdict `ALLOW`, `DENY` or `ERROR`.
+## Task-routing index
 
-## First-run checklist
-
-| Check | Command | Expected |
-| --- | --- | --- |
-| binary installed | `outpost --version` | `1.0.0` or `1.0.0 (hash)` |
-| host ready | `outpost doctor` | all `[OK]` |
-| config parses | `outpost doctor` | `config_file` OK |
-| daemon up | `outpost status` | uptime and upstream list |
-| tools visible | `curl … tools/list` | array with `__` names |
-| policy correct | `outpost policy check me example-fs read_file` | `ALLOW` |
-| call works | `curl … tools/call` | `result` object |
-| audit works | `outpost audit tail` | one line per call |
-
-## Mental model
-
-```
-client ──POST /mcp──► ingress ──► multiplexer ──► policy ──► supervisor ──► transport ──► upstream
-                          │            │             │           │             │
-                          │            └─ audit every tools/call│             └─ stdio (bwrap) or HTTP
-                          └─ bearer token → client ID ──────────┘
-```
-
-- The client never chooses an upstream directly; it spells `upstream__tool`.
-- Policy is checked before the upstream is contacted.
-- An on-demand upstream starts on first use and may be idle-reaped later.
-- The control socket is separate from the MCP port and is used only by the CLI.
-
-## Where to go next
-
-| I want to… | Read |
+| Task | Guide / Component |
 | --- | --- |
-| use it daily, run it under systemd, rotate credentials | [Operations guide](guides/operations.md) |
-| understand every YAML key | [Configuration reference](guides/configuration.md) |
-| get the big picture of the code | [Architecture overview](architecture/overview.md) |
-| understand one request end to end | [Request lifecycle](architecture/request-lifecycle.md) |
-| write policy rules that do what I mean | [Authorization and policy](components/authorization.md) |
-| sandbox a stdio server correctly | [Upstream transports](components/transport.md) |
-| store and reference credentials | [Secrets vault](components/secrets-vault.md) |
-| see why a call failed | [Troubleshooting](guides/troubleshooting.md) |
-| look up an error code | [Error codes](reference/errors.md) |
-| call the HTTP API directly | [HTTP API reference](reference/http-api.md) |
-| use or extend the CLI | [CLI reference](reference/cli.md) |
-| build, test or add an interceptor | [Development guide](guides/development.md) |
-| understand restarts and idle reaping | [Upstream supervisor](components/supervisor.md) |
-| read the audit trail and export traces | [Audit and telemetry](components/audit-and-telemetry.md) |
-| script against the daemon | [Control plane](components/control-plane.md) |
-
-## Stop and clean up
-
-`Ctrl-C` the foreground daemon. To remove everything you created:
-
-```bash
-rm -rf ~/.config/outpost ~/.local/share/outpost
-```
-
-That deletes the master key and vault; any secrets are gone.
+| Overall daemon architecture & request lifecycle | [Overview](architecture/overview.md), [Request lifecycle](architecture/request-lifecycle.md), [Runtime model](architecture/runtime-model.md) |
+| HTTP ingress, Host/Origin checks & sessions | [HTTP ingress](components/ingress.md), [HTTP API reference](reference/http-api.md) |
+| Policy rules, `max_tier` & pipeline order | [Authorization and policy](components/authorization.md) |
+| Unicode sanitization, schema compiler & TOFU | [Discovery sanitization, risk compiler and TOFU](components/discovery-and-tofu.md) |
+| Rate limits, loop breaking, arg checks & DLP | [Argument inspection, rate limits and DLP](components/inspection-and-dlp.md) |
+| Cross-turn taint, session FSM & ONNX worker | [Taint tracking, risk FSM and ONNX detector](components/taint-and-session-risk.md) |
+| Yield-and-resume approvals & TOTP | [HITL approvals and TOTP](components/hitl-approvals.md) |
+| Bubblewrap, seccomp, Landlock & egress proxy | [Kernel sandbox and egress proxy](components/sandbox-and-egress.md) |
+| Vault encryption, OAuth 2.1 broker & dialer | [Secrets vault](components/secrets-vault.md), [Upstream transports and OAuth broker](components/transport.md) |
+| Control socket, audit logs & OTLP traces | [Control plane](components/control-plane.md), [Audit and telemetry](components/audit-and-telemetry.md), [Supervisor](components/supervisor.md) |
+| Config schema, operations, CLI & errors | [Configuration reference](guides/configuration.md), [Operations](guides/operations.md), [CLI reference](reference/cli.md), [Error codes](reference/errors.md) |

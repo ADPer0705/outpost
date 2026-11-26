@@ -1,48 +1,48 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:c07f05114ea545e5ca9981f595d768af218af7b5c586ac9902a72e9f2458214f",
+  "pageVersion": "sha256:4797580e4af33c3b085855af25ff71c9e74791d62eeab1b520a9d052a6d77d16",
   "claims": [
     {
       "id": "claim_abcc823787f44483b198b45441d21fa5",
-      "statement": "Authorization resolves the first client whose ID matches the authenticated client, then that client's policy_profile, then profile rules in declaration order; a missing client or empty profile yields DENY with reason \"unknown client %q\".",
+      "statement": "EvaluatePolicyWithTier resolves the first client whose ID matches the authenticated client and uses its policy_profile; a missing client or empty profile yields Allowed=false, Action=\"deny\" with reason \"unknown client %q\".",
       "evidence": [
         {
-          "resource": "repo://internal/interceptor/policy.go#L13-L26",
-          "version": "repo-lines-v1:sha256:7a3714449ce2709e1d0aee116814172f2f52cd3b6428a854c0f5dc70ccd87b4e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA3Y2RlZThkN2I0OTZmNzRmZGFkODIwMmU3MjZhZDc5YTI0M2Q3ODhjYzgwMzk5MDQwNDYzNWRmYjUwYzhjZGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY4MmM0M2E4MjBiYWQ1NzhlZTE2Y2FmMmJkYzY3ZjVkNGQ4ZDBhMWRiNzBmNzgyZGYyOTIzM2Q4ZTlkNDg3NTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijc5YjVhYjY4ZmEwMjg3MTM2NjMzMDk5MDYyMTI1NDg1N2YzMjY1ODlhMWU1Y2UyNjJiZDZkNzliMmQwNjI1YTYifQ"
+          "resource": "repo://internal/interceptor/policy.go#L20-L33",
+          "version": "repo-lines-v1:sha256:d8bea904c21abcc1c327a5c7a14c0ee01f0e465176b0d8c379d288f6ec4367ba:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAwNGI0YTgwZmE0ZDUzMjNkN2VkOGRiNWNmNTE5OTBkY2MwZTBkMmUwODEwZjA5MzJiZmY0OTU3MTE4YjFlMTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI1NDZhMDlmNjQ3N2JhNjk3Y2ZlOGNlY2FmMzYxMGI4ZGYxN2JkOTYwMjU2YzY2MDNmZDlhNjM1ZmY5ZDlmMTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijc5YjVhYjY4ZmEwMjg3MTM2NjMzMDk5MDYyMTI1NDg1N2YzMjY1ODlhMWU1Y2UyNjJiZDZkNzliMmQwNjI1YTYifQ"
         }
       ]
     },
     {
       "id": "claim_a3b50e36a2c14542855f0e74b73fdbd1",
-      "statement": "A referenced policy profile that is absent from the policies map denies with reason \"policy profile %q not defined\".",
+      "statement": "A referenced policy_profile that is absent from cfg.Policies returns Allowed=false, Action=\"deny\" with reason \"policy profile %q not defined\".",
       "evidence": [
         {
-          "resource": "repo://internal/interceptor/policy.go#L28-L35",
-          "version": "repo-lines-v1:sha256:213d5f67a762266dba348040504e32ebc97336c5d11e0e5e3020da64d9ca6f8a:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMWNkYmQ0YTA1NWJhY2Q0YzBlZDkxNzM0MmM4ZmY4ZTc0N2I4NmE1YTY5MTdmNzUzNmMyYzhiM2IwN2ZhMzIyYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMjJmMmZmNWZlZWM2MGY1ODdjOGZhZTRlODdmODA5YTY2MWNmZmVkNmI0N2FhZTVmNmQ2YTI2NTNhYTg5NTJlZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTcxZTNjNTk0MmY4ODRlYWUyMjEwYWRiNmYwODFkNDYxOTkxNWRlYWI2YmJiYWFjYjRjMDZkYzI3ZGMwMzU0NiJ9"
+          "resource": "repo://internal/interceptor/policy.go#L35-L43",
+          "version": "repo-lines-v1:sha256:263958d452a12abddbfb7bd7a93c665a440737126dbc33eb2d32e0f70b40a9fc:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMWNkYmQ0YTA1NWJhY2Q0YzBlZDkxNzM0MmM4ZmY4ZTc0N2I4NmE1YTY5MTdmNzUzNmMyYzhiM2IwN2ZhMzIyYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMjJmMmZmNWZlZWM2MGY1ODdjOGZhZTRlODdmODA5YTY2MWNmZmVkNmI0N2FhZTVmNmQ2YTI2NTNhYTg5NTJlZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTcxZTNjNTk0MmY4ODRlYWUyMjEwYWRiNmYwODFkNDYxOTkxNWRlYWI2YmJiYWFjYjRjMDZkYzI3ZGMwMzU0NiJ9"
         }
       ]
     },
     {
       "id": "claim_89b60ef91e1d433ea4bd7b1a49668ac7",
-      "statement": "Rule evaluation is first-match-wins: the first rule whose upstream glob matches and whose tool list contains a matching glob decides the result, and rule order is the only precedence mechanism.",
+      "statement": "Rule evaluation is first-match-wins over profile.Rules using glob matching on upstream and tools; matched rules enforce optional max_tier and return \"allow\", \"ask\" (both Allowed=true), or normalized \"deny\".",
       "evidence": [
         {
-          "resource": "repo://internal/interceptor/policy.go#L37-L52",
-          "version": "repo-lines-v1:sha256:a6231227602d5832e8de3162b3957778ab11a6ce3d965bc47568ee07853dc390:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE5YTUzZDk3YTRjNjk5OWI3YTRlYjY2ZTNkYTAwZDcwOWQxMDMyNTUwYTEzM2MyMmYwYjI4OTIyMmIwMDE4NGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyZjJmZjVmZWVjNjBmNTg3YzhmYWU0ZTg3ZjgwOWE2NjFjZmZlZDZiNDdhYWU1ZjZkNmEyNjUzYWE4OTUyZWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFlY2IxNmExZGQ0MDBhN2IyZTQ4NmE1NDJlYTg1ODRjODgzOTUwMDIwNGM0YTM2YTRiZWUwOTBhNzRmYWM0MWMifQ"
+          "resource": "repo://internal/interceptor/policy.go#L45-L87",
+          "version": "repo-lines-v1:sha256:a44aa5f763570fa0406c8f3a43fcdd3ce14c1365de6a23554ea20de801539a48:eyJzZWxlY3RlZExpbmVDb3VudCI6NDMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE5YTUzZDk3YTRjNjk5OWI3YTRlYjY2ZTNkYTAwZDcwOWQxMDMyNTUwYTEzM2MyMmYwYjI4OTIyMmIwMDE4NGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyZjJmZjVmZWVjNjBmNTg3YzhmYWU0ZTg3ZjgwOWE2NjFjZmZlZDZiNDdhYWU1ZjZkNmEyNjUzYWE4OTUyZWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjUwZWRlODUxODFjNGI2YzczYjI2NDhkNmZjOTlmZGRkZWQ4NzQzOTQ0MmRhNWUwY2QzNzUxYTlkNTU0YjM0NjIifQ"
         },
         {
-          "resource": "repo://internal/interceptor/policy_test.go#L26-L31",
-          "version": "repo-lines-v1:sha256:3d1095df4781fa884ea61b625691fe7c46cf96b8b8c7eb1cde2d4ffe417616f3:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMTU2MjIyODVhY2VhYzI5NDU5YWM0NDA3YzcyMmU3MTk5YzA4OTBhNTU1OGEzOTY3NjY4MWJkODdjOWFjZmZkNiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjc4OGMzYzliNjc0MWQ3ZTU2NGI2YzBmMmFkY2RkN2ExZGU5MDM3MDQ5NGVjZjRlMWNlMjFkMDE0MDM3Y2EwZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNzViN2E5Yzc2ZGVjN2RhMjJkM2QyOTRkYjBmNmJkYmM2YzhkZTE2MzAxNTk4OGRjZjFiMTRlMjVlMTU3YzFiYSJ9"
+          "resource": "repo://internal/interceptor/policy_test.go#L38-L84",
+          "version": "repo-lines-v1:sha256:73109f493f6eeab36de0b5a2359d499f873aa453d76c2355c7aae7ca4a7c61db:eyJzZWxlY3RlZExpbmVDb3VudCI6NDcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY4ZmY2NDA0OTI4N2I2ODBkOGI1OThmY2YzYzIyNTlkMTRjZDViNDdhNjg3M2JkODY5MmE1NDE5NmZkZjgyMjIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjMwOWNiYTNiYWRkMGY2NDNkMTdhNDExZGFiNzY0ZjlkZDg1NWM0YmNiMWY0Njc5NDNhMjJhMmQ4ZTVlYjkxZmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk4MjQ1NTgxMzQ2ZTdhYjE5NDkwY2RkMjhiZDkxMmU1ODUyOTVlMmM2NDM3MGEwNDM2Yzc1OGM0NDdlMmE1N2UifQ"
         }
       ]
     },
     {
       "id": "claim_7e30eb0ddff54109b01f33388f1d92d1",
-      "statement": "When no rule matches, the profile default decides, and only the case-insensitive value \"allow\" permits; every other value denies.",
+      "statement": "When no rule matches, profile.Default decides case-insensitively: \"allow\" and \"ask\" permit execution while every other value falls back to \"deny\".",
       "evidence": [
         {
-          "resource": "repo://internal/interceptor/policy.go#L54-L60",
-          "version": "repo-lines-v1:sha256:184d9dc32b7606921f1302f9fc54131b9d2dfbeb24f282406a5541224c539d83:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiN2U4NDIxN2MwY2I3OTJjMGY1NjM2ODU1ZDQ1NTIxYjc2OGExMTMxODQyODAxM2U3N2MwY2UxODExZDRmNDQwNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMjJmMmZmNWZlZWM2MGY1ODdjOGZhZTRlODdmODA5YTY2MWNmZmVkNmI0N2FhZTVmNmQ2YTI2NTNhYTg5NTJlZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYmJkNmY2NmUzN2YzMzAwNWNjODA0NmUxNWE5MWEwNTlmNWQ5NzVkMTEwZTBlZjZhNjVkODg5NDkxNmE4ODY4ZCJ9"
+          "resource": "repo://internal/interceptor/policy.go#L89-L100",
+          "version": "repo-lines-v1:sha256:228543b34472b9a77cb10a9495963b5d1c67db271a5c3fca6c539095b74b6aa1:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0ZmRhOTNiM2Q1Nzc3Mzg5NmI5NDJhZjk5MTMyMzM3NmE4MDRjMWM5YjFhMjBlZGFlYTNkZGI4NDlkY2QwMTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyZjJmZjVmZWVjNjBmNTg3YzhmYWU0ZTg3ZjgwOWE2NjFjZmZlZDZiNDdhYWU1ZjZkNmEyNjUzYWE4OTUyZWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImJiZDZmNjZlMzdmMzMwMDVjYzgwNDZlMTVhOTFhMDU5ZjVkOTc1ZDExMGUwZWY2YTY1ZDg4OTQ5MTZhODg2OGQifQ"
         }
       ]
     },
@@ -51,52 +51,84 @@
       "statement": "Glob matching short-circuits \"*\" and otherwise uses filepath.Match, falling back to exact string equality when the pattern is malformed, so an invalid pattern never matches broadly.",
       "evidence": [
         {
-          "resource": "repo://internal/interceptor/policy.go#L63-L72",
+          "resource": "repo://internal/interceptor/policy.go#L103-L112",
           "version": "repo-lines-v1:sha256:3b08bbf68c6ac4825a268a56edb139ee182f4023624ba94e0abdf597e6e3591b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFmYzBmYzlmODNlMDkxNGZlMjVjZDFiNTliOTZmM2Q5NmQxY2UyODU4ZDIzNzMwNDVkNjM3YjE0YjFjOTQwYTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
     },
     {
       "id": "claim_00aa650093894fdfb5f712c2e82aace5",
-      "statement": "Denied tools are removed from tools/list before namespacing, so an unauthorized tool is indistinguishable from a nonexistent one, while a denied tools/call returns JSON-RPC error -32001 with a policy-derived reason.",
+      "statement": "Disallowed tools are removed from tools/list before upstream__tool namespacing, while disallowed tools/call requests emit JSON-RPC error -32001 (or interceptor-specified code) with a blocked reason.",
       "evidence": [
         {
-          "resource": "repo://internal/interceptor/pipeline.go#L63-L78",
-          "version": "repo-lines-v1:sha256:18c6f770b0d785fd86bb1c3ffe827e8d1456a73c567bd547bb202361c0c405d4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRjMmQ5M2YwMTFiZmFhMjZiYzczNmY4M2M5YWJkMjY3YmFlMTg4ZmE5ZTdiYjU4ODAzMGY3MjM3Y2Y4MzBlZGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY3ZDkwMDQ5YmU4YWYwOTgwMzgzNGQwNWQzYjdjNmU2MGM4YTMzOTk5Y2RiNTU2ZTcxYWE2ZjJhMzBmOGI3NTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI0ZjA3MTQ0NDI4MjdjZTM2MjRmMGI3ZjM4OTk0YzAwZjM5NmJiMzIzNzQxOWUwYWRhY2NjZjI5Njk2MjQ0NzUifQ"
+          "resource": "repo://internal/interceptor/pipeline.go#L115-L137",
+          "version": "repo-lines-v1:sha256:41afaa0301a624f588bc6796f4521d7c72544637eb6fa93efd0cd6f6d5c0dd62:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRjMmQ5M2YwMTFiZmFhMjZiYzczNmY4M2M5YWJkMjY3YmFlMTg4ZmE5ZTdiYjU4ODAzMGY3MjM3Y2Y4MzBlZGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY3ZDkwMDQ5YmU4YWYwOTgwMzgzNGQwNWQzYjdjNmU2MGM4YTMzOTk5Y2RiNTU2ZTcxYWE2ZjJhMzBmOGI3NTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI0ZjA3MTQ0NDI4MjdjZTM2MjRmMGI3ZjM4OTk0YzAwZjM5NmJiMzIzNzQxOWUwYWRhY2NjZjI5Njk2MjQ0NzUifQ"
         },
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L158-L170",
-          "version": "repo-lines-v1:sha256:c7c4f1cade11dbb499bb1fc9b3fd973dbb36a2f5f6645ade66e373a3631ce2b4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY2OWY4NzgxMDM2NmI2ZDNlM2NjMjY0NWNhMTNjMTNkMTVmNDMzNzQyM2VkYTdmMTY5NWYwMTJmZjQxOTEwNmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcyOGYwMTA2NWI5ZDNmZTFjNzdmNjg4YjIwYjA2MjI1NTU1YzAxYTNiOTlmNGViMjdhOWQ3NWQyMmYxZDc3MTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhmYmJmZmQ1ZWJiMmYyZTI4MzQ5MmU1NmVmNjExZTMwMGY1ZGJmZGY2MTBhNzI2YjhhMWExMTRmYjA3NDRhMTEifQ"
+          "resource": "repo://internal/multiplexer/multiplexer.go#L233-L248",
+          "version": "repo-lines-v1:sha256:767b379130f8f0dd0235b39db7fa4b01f0884d8880913386302e03dfb6a7d59f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY2OWY4NzgxMDM2NmI2ZDNlM2NjMjY0NWNhMTNjMTNkMTVmNDMzNzQyM2VkYTdmMTY5NWYwMTJmZjQxOTEwNmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRhOWJmOGY3YjU4ZDVmMWQ3ZDlhZGQyNjY4ZTUyOTA0ZWM0ZDAyMzc3OGYyNjg2YjgzYjAzOTBlZWI5ZThlNDkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIyMTQwNGQ5NjAyYjMyNTY1NzA4NGU3YTQ1MGIyZTZhM2Y0ODI2N2I2MjJhNGZiMzAzYWE4NmU2MTQ2OTQzNzciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ0ZDM2NTgyOGEzYjcxOTZjNjQwMGEyMDhmNWI0MWI0YjkwNTgxOGE0NTQ1MGJmNDNiMzk2MDM4YTg0NzkxNjMifQ"
         },
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L199-L206",
-          "version": "repo-lines-v1:sha256:b96ee689db9dfdaf2e5e8e3798bdd486e1808e7790ae2fe6f18e9070accc97fb:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDI4ZDI0YmFhMWYxOGJjZjMzZGVjODE0ZjJkMWVkZDY5NjBiNjY0NjUwMmRlOWYyMjgwZTk5YzJlOWJlYmQxZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNDM0MTBlZWM5NGU4N2E0M2I1NTk3Mzg5YjQyYTI1NTZlZTM4OWQ2MDU5MzNhZmQ2Yjc4ZmJjNTNkYTI4MzFiNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjU5MDBiYzEyYWQ3NmM2MjViODVjNWY0ODc1NzNkMjhkMGQ1NTI3OTA1YjQ1ZDBjYjY3MjA5MTdiN2MxNjA3MCJ9"
+          "resource": "repo://internal/multiplexer/multiplexer.go#L330-L347",
+          "version": "repo-lines-v1:sha256:a60909ef9389eea99a03026bea14dfaa189b721b59410fc5024a49f4136ffa90:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNiYWU4ODMzNjJkOWVlMDA3Y2ZhOTNiNWY3ZjQ1YjcxZmI5ZWY3Nzk2MTMxNzVjZDhiNTlkMmY2N2YyNmJhYTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyZjJmZjVmZWVjNjBmNTg3YzhmYWU0ZTg3ZjgwOWE2NjFjZmZlZDZiNDdhYWU1ZjZkNmEyNjUzYWE4OTUyZWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcxYjQ1MTA1MzNkYmVmMzlkZmE0ZjM0OTQ1MmE5MDdjMTQ1YzIxYzE3MzdmMWQ4ODg5YjcwMmY4MDFmMzlmYmIifQ"
         }
       ]
     },
     {
       "id": "claim_4b5300dfbcc84383940417ac81c9c480",
-      "statement": "Policy is evaluated before any supervisor call, so a denied tools/call never triggers an on-demand upstream start.",
+      "statement": "Pipeline.RunRequest runs PolicyInterceptor and all pre-execution interceptors before session acquisition, so a denied tools/call never starts an on-demand upstream.",
       "evidence": [
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L187-L211",
-          "version": "repo-lines-v1:sha256:cca6b83ea7ecb0ec623242893e18630847b12ee91ed56f7ec3d0807b9d4a66ab:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcyN2QzZjU4ZjA3ZDc2ZmIwNzkxZWMzNjU0ZjFmMjViNjFkYjZlNmQ4YTgxNTFiYmJmMzU2ZjVlY2UxMGUwMmQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhkODA3YTcxYmM0YzlmYTUzYWUxMGQ1YjkzZmUwOTRhOGYwZWQ3ZTRhZWM5YTgyOWRjMTBkZGIzYmVjOWI4NjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU1ZGRiYTBlMWViNDQyNGQ1YWJjMmFkOGE3N2M0NmIxOWJmNTI4YjUzYjJiOTAyOWIzZWE3ZWRmMTdjYzcxNmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY0MGNhZDYxODAwMzZiZjRkNTUzMTZhZmFhMDYyMTRiY2ZlOWEzYzkzMTRmMzc0NTYxYzliZGFlNWUyYmY3N2QifQ"
+          "resource": "repo://internal/multiplexer/multiplexer.go#L330-L347",
+          "version": "repo-lines-v1:sha256:a60909ef9389eea99a03026bea14dfaa189b721b59410fc5024a49f4136ffa90:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNiYWU4ODMzNjJkOWVlMDA3Y2ZhOTNiNWY3ZjQ1YjcxZmI5ZWY3Nzk2MTMxNzVjZDhiNTlkMmY2N2YyNmJhYTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyZjJmZjVmZWVjNjBmNTg3YzhmYWU0ZTg3ZjgwOWE2NjFjZmZlZDZiNDdhYWU1ZjZkNmEyNjUzYWE4OTUyZWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcxYjQ1MTA1MzNkYmVmMzlkZmE0ZjM0OTQ1MmE5MDdjMTQ1YzIxYzE3MzdmMWQ4ODg5YjcwMmY4MDFmMzlmYmIifQ"
         }
       ]
     },
     {
       "id": "claim_90da3c2654844e628f4785e58cdd78df",
-      "statement": "outpost policy check is an exact dry run because it calls the same EvaluatePolicy function used at request time and reads configuration directly from disk.",
+      "statement": "outpost policy check reads configuration from disk and calls EvaluatePolicy (passing empty compiledTier) to render ALLOW, ASK, or DENY verdicts alongside resolved profile, rule, and reason.",
       "evidence": [
         {
-          "resource": "repo://internal/cli/policy.go#L15-L40",
-          "version": "repo-lines-v1:sha256:78da6a70945e42ba334fe93ed953f33d5d6aa78f788ec48b2ade7dee6c77ecab:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmNWJmYTBmZjMyZTQ5NDA3MDZlMGQ2ZjcwNzExMjYyYjdhYzkzNjI0OTM3YTdjMDE1YzVhYWUxMmYwZWExMWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjgxNmI3NTkxOWU1N2RjZmUyMWM1NDczNjIxMWU0NWM0YmJkZTUxYzg5NWFhYWFjYzQxOWVhZGRhNWFmYzFkYTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+          "resource": "repo://internal/cli/policy.go#L17-L42",
+          "version": "repo-lines-v1:sha256:21c570cb143180fe50ae5b44f5d33f88e07f37d33be810df5883d7ad6dc188cd:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ5MDgyNjliOTU2MmRlZmExNjgxZGM4MmExY2RiYzU4NDA0MTRmYjU0ODYwMDRlMWIwOWNkYjY4NzJkMGRkNGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmNWJmYTBmZjMyZTQ5NDA3MDZlMGQ2ZjcwNzExMjYyYjdhYzkzNjI0OTM3YTdjMDE1YzVhYWUxMmYwZWExMWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQwYmE3ODFiOWQzOGQ1MzQ4MzFjN2VjMzlkMmRjM2FiYmRmOTJhZDUxNTBhN2U5OWE4ZTg5MGJkYzM5YjhiYTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+        },
+        {
+          "resource": "repo://internal/interceptor/policy.go#L14-L16",
+          "version": "repo-lines-v1:sha256:fdc779f6ea1829419ee2eba75034164783e79a1d5c89d70d5a7b2a1847b4bd81:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDdjZGVlOGQ3YjQ5NmY3NGZkYWQ4MjAyZTcyNmFkNzlhMjQzZDc4OGNjODAzOTkwNDA0NjM1ZGZiNTBjOGNkZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZjgyYzQzYTgyMGJhZDU3OGVlMTZjYWYyYmRjNjdmNWQ0ZDhkMGExZGI3MGY3ODJkZjI5MjMzZDhlOWQ0ODc1NCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjU0NmEwOWY2NDc3YmE2OTdjZmU4Y2VjYWYzNjEwYjhkZjE3YmQ5NjAyNTZjNjYwM2ZkOWE2MzVmZjlkOWYxMCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_d14201745cd947fc98564b188a64c825",
+      "statement": "Rules specifying max_tier fail closed when ParseBlastRadius rejects the string and deny whenever compiledTier.Rank() exceeds maxT.Rank().",
+      "evidence": [
+        {
+          "resource": "repo://internal/interceptor/policy.go#L54-L74",
+          "version": "repo-lines-v1:sha256:561d66ec5eb25a1f26e849290b30fd23db03f41493c486876d9be2982ba6bece:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg0MGMzYTJlOTk0MjZhNzI4ZGJiZDk3NzgyZjgyOWI5ODAwMmJkNDgzNmE1ZjIyMTRkYTZhNmUzZjVlYmEyOTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU2ODA2ZjE1NWM1YWMxYWUyNzIyY2EwNmYyYWM5Y2FkY2I4ODFiOTEyM2NiNjI0YTNjMTA0NzViNDQ0OWRjMmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJmM2QwZDUwZGM1ZWNiNzZiZmE2ZTQ1NzJlZTdkZTY1MTkwMjhhYTdjM2NjYTQ0MTJlY2U5OWRjNDE4MmY1YjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNkMTkzZjY5ZGIxZmFjN2JiOGRlYzhhNjA4YWE4MTQyZmNlYjc3MGVlZGY2ZmZhNmVmZTliMTM1YTdlYjkzNTAifQ"
+        },
+        {
+          "resource": "repo://internal/interceptor/policy_test.go#L51-L84",
+          "version": "repo-lines-v1:sha256:c9ce5d7bfb5aca482554d8c8a3d0b3e489a32dd8f02b9706b19475d0de44ba3e:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY2MTE2YmUwNjQ4YjUxOGMxNzZlODAxY2Y1OWRlZWI5NzE0MzI2NjM3ODc3NzQ4ZjU4NzIyYjZlMmRmNzBmMjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJlZTNlZTcyMzRiNWU2MmRkNWYxOThkNjAzZmYwN2QxMjcyMDNiZWYyMzExOWUwMjQ0Y2IzZjFlNDlmYmYwNDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk4MjQ1NTgxMzQ2ZTdhYjE5NDkwY2RkMjhiZDkxMmU1ODUyOTVlMmM2NDM3MGEwNDM2Yzc1OGM0NDdlMmE1N2UifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_2415f9e9ef6e453a8eacb280a7cdd808",
+      "statement": "Pipeline.RunRequest enforces strict precedence Deny > Suspend > Mutate > Allow so downstream validators override ActionSuspend prompts, PolicyInterceptor translates Action=\"ask\" to ActionSuspend with RequiresOTP on Tier3Destructive, and RunResponse evaluates interceptors in reverse order.",
+      "evidence": [
+        {
+          "resource": "repo://internal/interceptor/pipeline.go#L129-L135",
+          "version": "repo-lines-v1:sha256:2dc0c2f2e614701c7d32704521bed333e9ca12663bd05d77200b6a0be01dcb2d:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOWI4ZTYwMzVhZWJkNTBjY2RlZmYwNzJkOGZhNzIwMzFjYjVkZjNjZjBlNjBhYTJiM2Y2MDc2Y2E1ZjQwYWI2MSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNzk0MmIwNjQ3NGU1YjMzNDEwYjk4N2Q5MGRmMGM0YzU0YjUwZjcxZDQyZDk1NzM3ZjgzYjVmZGE0M2M4ODNkMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzA5Y2JhM2JhZGQwZjY0M2QxN2E0MTFkYWI3NjRmOWRkODU1YzRiY2IxZjQ2Nzk0M2EyMmEyZDhlNWViOTFmYyJ9"
+        },
+        {
+          "resource": "repo://internal/interceptor/pipeline.go#L29-L100",
+          "version": "repo-lines-v1:sha256:be9e966de63824a592c8a6e8705cccc37d5455e5475ca4937b6da8da42e16a7a:eyJzZWxlY3RlZExpbmVDb3VudCI6NzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMxZWU2OGFhM2ZlMTkyM2Y3MTM1NWNlZDc5ZDZmMWJjMTBhZDQ3MTI2NTRiODRmZGE2ZGRjNjk2MzczODAyMjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBiYjIzZDAyNzQxYWI4MjBhYjg0MTIwMWM2MTFhYjY3MmU1YzVjNDNlZmYwMmI4Mjk0YTZiNzVkOGFiZjI2NjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU3ZDc4ZjYyOGEzMDc2M2Y0N2Q4M2ZmOTM2OWFhYTlhMjNiYjA3Zjk2NDQ3MWZjMWM2OTE5Y2FlYzNiMWY0YWUifQ"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-18T17:36:46.955Z"
+    "at": "2026-11-25T20:45:46.386Z"
   }
 }

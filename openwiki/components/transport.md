@@ -1,14 +1,18 @@
 ---
 type: component
-title: Upstream transports
-description: The UpstreamTransport contract and its two implementations, stdio with Bubblewrap sandboxing and newline-delimited framing, and Streamable HTTP with session IDs and SSE parsing.
-tags: [transport, stdio, http, sse, bubblewrap, sandbox, framing]
+title: Upstream transports and OAuth broker
+description: UpstreamTransport contract, stdio+bwrap spawning via cmd.Env and SandboxHook, Streamable HTTP + SSE framing, SafeDialer anti-SSRF IP pinning, mTLS, and OAuth 2.1 token brokering.
+tags: [transport, stdio, bwrap, http, sse, ssrf, mtls, oauth]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-18T17:36:46.955Z
+    at: 2026-11-25T20:45:46.386Z
 sources:
+  - id: openwiki-source-38bd236588c2f1109d628493
+    resource: repo://internal/broker/oauth.go
   - id: openwiki-source-b055190e9812aca4e5c98ca8
     resource: repo://internal/multiplexer/multiplexer.go
+  - id: openwiki-source-9693720961e4c362f4126aa3
+    resource: repo://internal/transport/dialer.go
   - id: openwiki-source-d188bfa473f4942a6435c205
     resource: repo://internal/transport/factory.go
   - id: openwiki-source-1dca73cf8a97dfdf27dd85c2
@@ -17,278 +21,46 @@ sources:
     resource: repo://internal/transport/stdio.go
   - id: openwiki-source-df69800cf56b071a474dd33b
     resource: repo://internal/transport/transport.go
-generated: { by: "opencode", at: "2026-11-18T17:36:46.955Z" }
+generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
 ---
 
-# Upstream transports
+# Upstream transports and OAuth broker
 
-A transport moves opaque JSON-RPC frames between Outpost and one upstream. Everything above
-it deals in `core.JSONRPCMessage`; everything below deals in bytes and processes.
+`internal/transport` manages low-level upstream wire connections behind the six-method [`UpstreamTransport`](../../internal/transport/transport.go#L9-L16) interface (`Start`, `Send`, `Receive`, `Done`, `PID`, `Close`), constructed explicitly via [`transport.Build`](../../internal/transport/factory.go#L9-L19) for `"stdio"` or `"streamable_http"`. In v2.0.0, transports also integrate `SandboxHook` kernel confinement, DNS-pinned anti-SSRF outbound dialing, mTLS, and `internal/broker` OAuth 2.1 credential exchange.
 
-## Interface
+## Stdio & Bubblewrap transport (`stdio.go`)
 
-```go
-type UpstreamTransport interface {
-    Start(ctx context.Context) error
-    Send(ctx context.Context, msg json.RawMessage) error
-    Receive() <-chan json.RawMessage
-    Done() <-chan error
-    PID() int
-    Close() error
-}
-```
+[`StdioTransport.Start`](../../internal/transport/stdio.go#L72-L151):
+- Requires non-empty `command` and validates environment variable names via [`validateEnvMap`](../../internal/transport/stdio.go#L63-L70) (rejecting empty keys, leading `-`, `=`, `\x00`, `\r`, and `\n`).
+- When `sandbox.enabled` is true, requires `bwrap` in `PATH` (`"sandbox enabled but bwrap not found"`), invokes optional [`SandboxHook.PrepareCommand`](../../internal/transport/stdio.go#L23-L25) to retrieve seccomp-bpf FDs (`cmd.ExtraFiles`), egress socket mounts, and shim command wrappers, and builds Bubblewrap arguments via [`buildBwrapArgs`](../../internal/transport/stdio.go#L194-L239).
+- **Isolated `cmd.Env` (no `--setenv` leaks):** Passes sanitized baseline variables (`PATH`, `HOME=/tmp`, `LANG=C.UTF-8`), resolved Vault secrets, and sandbox overrides strictly through `cmd.Env` ([`buildSandboxEnv`](../../internal/transport/stdio.go#L168-L192)) instead of `--setenv` CLI arguments, ensuring secrets never appear in `/proc/<pid>/cmdline`.
+- **Sandbox flags & namespace flags:** Mounts `/proc`, `/dev`, `/tmp` (`tmpfs`), `/home` (`tmpfs`), skips nonexistent `ro_binds` while binding `rw_binds` unconditionally, applies `--unshare-pid`, `--unshare-ipc`, `--unshare-uts`, `--die-with-parent`, `--cap-drop ALL`, and adds `--unshare-net` whenever `!sandbox.network || len(sandbox.allowed_domains) > 0`.
+- **Framing & crash reporting:** Reads newline-delimited JSON from stdout (`64 KiB` initial / `10 MiB` `maxJSONRPCFrameSize`), logs non-JSON stdout and stderr lines into a 10-line ring exposed via [`LastStderr`](../../internal/transport/stdio.go#L280-L284), and emits the process exit error on `Done()` (`Close` triggers hook cleanup via `sync.Once`).
 
-| Method | Contract |
-| --- | --- |
-| `Start` | idempotence is not required; called once per launch |
-| `Send` | must be safe for concurrent callers, or internally serialized |
-| `Receive` | returns the same channel for the lifetime of the transport |
-| `Done` | delivers process exit information to the supervisor |
-| `PID` | 0 when there is no OS process |
-| `Close` | releases resources; must not block indefinitely |
+## Streamable HTTP & SSE transport (`http.go`)
 
-`Done()` is the supervisor's only crash signal. A transport that never writes to it can never
-trigger a restart.
+[`StreamableHTTPTransport`](../../internal/transport/http.go#L24-L195) maintains an HTTP/2-capable client (`60s` timeout, `90s` idle pool) backed by `SafeDialer` and optional mTLS:
 
-## Selection
+- **Per-request execution (`Send`, [`http.go#L80-L154`](../../internal/transport/http.go#L80-L154)):** Posts JSON with `Accept: application/json, text/event-stream`, applies static headers plus optional dynamic [`HeaderProvider`](../../internal/transport/http.go#L22) (OAuth broker), attaches any saved `Mcp-Session-Id`, updates session IDs from response headers, clears `sessionID` and returns `ErrSessionExpired` on HTTP `404` when a session was active, treats `202` as bodyless success, reads error bodies up to `4096` bytes on non-2xx status, and dispatches either JSON or SSE (`text/event-stream` via [`consumeSSE`](../../internal/transport/http.go#L156-L175)).
+- HTTP transports report `PID() == 0` and close `Done()` only when `Close()` is called.
 
-```go
-switch cfg.Transport {
-case "stdio":            return NewStdioTransport(...)
-case "streamable_http":  return NewStreamableHTTPTransport(...)
-default:                 return nil, fmt.Errorf("unsupported transport %q for upstream %q", ...)
-}
-```
+## DNS-pinning SafeDialer & mTLS (`dialer.go`)
 
-The strings are exact. `http`, `HTTP`, `sse` and `streamable-http` all fail with
-`unsupported transport "<value>" for upstream "<name>"`. The transport is not inferred from
-the presence of `command` or `url`, despite README examples.
+Every outbound HTTP upstream and sandbox egress proxy dials through [`SafeDialer`](../../internal/transport/dialer.go#L25-L128):
+- [`ValidateHost`](../../internal/transport/dialer.go#L42-L83) rejects empty hosts, `metadata.google.internal`, and `localhost` (unless `AllowLoopback`), resolves DNS once via `LookupNetIP`, verifies **every** returned IP address via `CheckIP`, and rejects the entire lookup if any address fails.
+- [`CheckIP`](../../internal/transport/dialer.go#L87-L108) unmaps IPv4-mapped IPv6 addresses and blocks unspecified, multicast, link-local, `169.254.0.0/16` metadata, RFC 1918/ULA private (`IsPrivate()`), `100.64.0.0/10` CGNAT, and loopback addresses (unless `AllowLoopback`).
+- [`DialContext`](../../internal/transport/dialer.go#L112-L128) dials the validated IP literal directly so DNS cannot rebind between check and TCP connect while keeping TLS SNI anchored to the original hostname.
+- [`BuildTLSConfig`](../../internal/transport/dialer.go#L131-L157) enforces TLS `>= 1.2`, loads custom `ca_file` roots, and attaches mTLS `client_cert`/`client_key` pairs.
 
-## stdio transport
+## OAuth 2.1 Token Brokering (`internal/broker`)
 
-### Startup
-
-1. Empty `command` → `stdio upstream requires non-empty command`.
-2. If `sandbox.enabled`, look up `bwrap` in `PATH`; missing → 
-   `sandbox enabled but bwrap not found: <err>`. There is no automatic fallback.
-3. Build either a bwrap command line or a direct `exec.CommandContext`.
-4. Create stdin, stdout and stderr pipes.
-5. `cmd.Start()`.
-6. Start stdout reader, stderr reader and process waiter goroutines.
-
-Without sandboxing, the child inherits the full daemon environment via `os.Environ()` and
-then receives resolved secrets appended. Duplicate keys are resolved by `exec` in favor of
-the later value.
-
-### Bubblewrap command line
-
-The exact argument order:
-
-```
-bwrap
-  --proc /proc
-  --dev /dev
-  --tmpfs /tmp
-  --tmpfs /home
-  [--ro-bind P P ...]        # each ro_binds entry that exists on the host
-  [--bind P P ...]           # each rw_binds entry, must exist
-  --clearenv
-  --setenv KEY VALUE ...     # sorted; defaults first, resolved env overrides
-  --unshare-pid
-  --unshare-ipc
-  --unshare-uts
-  --die-with-parent
-  --cap-drop ALL
-  [--unshare-net]            # when sandbox.network is false
-  -- COMMAND ARG...
-```
-
-Behavior worth knowing:
-
-- `ro_binds` entries that do not exist are **silently skipped**. A typo in `/usr/lib64` on a
-  system that uses `/lib64` therefore produces a child that cannot load libraries, without a
-  configuration error.
-- `rw_binds` entries are **not** checked. A missing path makes bwrap fail at startup.
-- Paths go through `config.ExpandPath`, so `~/` and `$VAR` work.
-- The environment is wiped. Only `PATH`
-  (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`), `HOME=/tmp`,
-  `LANG=C.UTF-8`, plus configured env survive. `TZ`, `SSL_CERT_FILE` and proxy variables are
-  gone unless re-declared.
-- `/home` is an empty tmpfs and `/tmp` is an empty tmpfs, so a child expecting a writable
-  cache directory must be given an explicit `rw_binds` entry.
-- `--unshare-net` is omitted when `network: true`, which is required for `npx`/`uvx` to
-  download packages.
-- There is no seccomp filter, no Landlock ruleset and no capability allowlist beyond
-  `--cap-drop ALL`. Isolation comes from namespaces and bind mounts.
-- Resolved secrets appear as `--setenv KEY VALUE` arguments, visible in
-  `/proc/<pid>/cmdline`. See [Secrets vault](secrets-vault.md#sandboxed-secrets-are-visible-in-the-process-list).
-
-### Framing
-
-The MCP stdio convention is one JSON object per line.
-
-Reader:
-
-```go
-scanner := bufio.NewScanner(r)
-scanner.Buffer(make([]byte, 64*1024), maxJSONRPCFrameSize)
-for scanner.Scan() {
-    line := strings.TrimSpace(scanner.Text())
-    if line == "" { continue }
-    if !json.Valid(raw) { appendStderr("non-json stdout line: " + line); continue }
-    recvCh <- raw
-}
-```
-
-| Property | Value |
-| --- | --- |
-| Initial buffer | 64 KiB |
-| Maximum frame | 10 MiB |
-| Separator | `\n` |
-| Windows CRLF | tolerated by `TrimSpace` |
-| Pretty-printed multi-line JSON | **not** supported; each line is parsed alone |
-| Non-JSON stdout | dropped, appended to the stderr tail buffer |
-| Channel capacity | 64 frames |
-
-A frame larger than 10 MiB terminates the scanner (`token too long`), which closes
-`recvCh` and is reported as a closed connection.
-
-Writer:
-
-```go
-payload := append(msg, '\n')
-t.writeMu.Lock(); defer t.writeMu.Unlock()
-t.stdin.Write(payload)
-```
-
-Writes are serialized. A write error is returned to the caller; the supervisor is not
-notified directly but the process usually dies soon after, which closes `doneCh`.
-
-### stderr handling
-
-The last 10 stderr lines are retained verbatim and joined with `" | "` by `LastStderr()`.
-That method is **not** part of `UpstreamTransport`; the multiplexer type-asserts:
-
-```go
-if sp, ok := s.tr.(interface{ LastStderr() string }); ok { ... }
-```
-
-The tail appears in initialize-handshake errors and in process-exit errors, which is the
-primary debugging channel for a misconfigured child.
-
-stderr is otherwise not logged and not exposed over the control API.
-
-### Shutdown
-
-`Close` is `sync.Once`-guarded: close stdin, then `Process.Kill()`. There is no SIGTERM, no
-MCP shutdown request and no grace period. `--die-with-parent` handles orphans when the daemon
-dies abnormally.
-
-`waitProcess` calls `cmd.Wait()`, enriches an error with the stderr tail, sends it on
-`doneCh`, and closes the channel. The supervisor's exit watcher consumes exactly one value.
-
-## Streamable HTTP transport
-
-### Startup
-
-`Start` only validates that `url` is non-empty. No connection is opened, no handshake is
-performed and no health check runs. The first `Send` is the first network activity.
-
-The client is `&http.Client{Timeout: 60 * time.Second}`. That timeout applies to the whole
-request including body read, so an upstream that streams slowly for 61 seconds fails.
-
-### Sending
-
-```go
-POST <url>
-Content-Type: application/json
-Accept: application/json, text/event-stream
-<configured headers>              # resolved from config.Headers
-Mcp-Session-Id: <sid>             # once the server has assigned one
-<json-rpc body>
-```
-
-Configured headers are applied **after** the defaults, so a header map containing
-`Content-Type` or `Accept` overrides them. `Authorization: Bearer secret://name` works
-because the supervisor resolved it before the transport was built.
-
-The call blocks until the response body has been fully consumed, so concurrent calls from
-multiple goroutines each occupy their own HTTP request; there is no multiplexing over one
-connection.
-
-### Response handling
-
-| Response | Behavior |
-| --- | --- |
-| any response with `Mcp-Session-Id` | stores the new session ID |
-| 404 **and** a session ID was set | clears the session ID, returns `ErrSessionExpired` |
-| 404 with no session ID | treated as a generic HTTP error |
-| 202 | success with no body (notification acknowledgment) |
-| other non-2xx | `upstream HTTP <code>: <first 4 KiB of body>` |
-| `Content-Type: text/event-stream` | parse SSE frames into `recvCh` |
-| other 2xx with a JSON body | one frame into `recvCh` |
-| 2xx with empty body | nothing delivered |
-
-`ErrSessionExpired` is exported and is the only error the multiplexer retries.
-
-### SSE parsing
-
-```go
-for scanner.Scan() {
-    line := scanner.Text()
-    if !strings.HasPrefix(line, "data:") { continue }
-    payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-    if payload == "" || payload == "[DONE]" { continue }
-    if json.Valid(payload) { recvCh <- payload }
-}
-```
-
-- Only `data:` lines are read. `event:`, `id:` and `retry:` are ignored.
-- Multi-line `data:` fields are treated as independent frames, which is fine for compact
-  JSON-RPC but wrong for SSE payloads split across lines.
-- The stream remains open until the server closes it or the 60-second client timeout fires.
-  A long-lived GET-style SSE endpoint would therefore block `Send`; Outpost never issues GET.
-
-### Liveness gap
-
-`Done()` returns `doneCh`, but nothing ever writes to it. Only `Close()` closes the channel.
-The supervisor's exit watcher blocks forever on `tr.Done()` for HTTP upstreams, so:
-
-- an HTTP upstream that starts returning 500s is never restarted automatically;
-- `restart_count` stays 0 for HTTP failures;
-- the circuit breaker never trips for HTTP;
-- recovery depends on the per-call `ErrSessionExpired` retry or a manual
-  `outpost upstream restart`.
-
-### Close race
-
-`Close` closes `recvCh`. If a `Send` is in flight and later delivers a response, it writes to
-a closed channel and panics. The supervisor generally cancels the context before closing, and
-`Send` uses that context for its HTTP request, so the window is small but real.
-
-## Comparison
-
-| Aspect | stdio | streamable_http |
-| --- | --- | --- |
-| Process | yes, optionally under bwrap | no |
-| Framing | newline-delimited JSON | HTTP body or SSE `data:` |
-| Max frame | 10 MiB | 10 MiB (body) |
-| Concurrency | serialized writes, concurrent reads | one HTTP request per call |
-| Session state | none | `Mcp-Session-Id` |
-| Crash detection | process exit via `Done` | none |
-| Retry on expiry | n/a | one retry via `ErrSessionExpired` |
-| Secrets path | env (visible in argv under bwrap) | headers |
-| PID | child PID | 0 |
-| Startup validation | command, bwrap presence | URL only |
-
-## Tests
-
-There are no unit tests for either transport. The multiplexer test supplies a fake
-implementation of the interface, so framing and HTTP handling are only exercised in manual
-runs.
+[`broker.Manager`](../../internal/broker/oauth.go#L30-L201) guarantees inbound client `Authorization` tokens (already deleted at ingress) are never forwarded upstream. Instead, [`HeaderProvider`](../../internal/broker/oauth.go#L54-L65) injects fresh upstream bearer tokens obtained via [`GetToken`](../../internal/broker/oauth.go#L67-L201):
+- Enforces `https://` `token_url` (permitting `http://` only when `allow_loopback: true`).
+- Resolves `secret://` in `client_secret` and `subject_token` dynamically from `Vault`, supporting both `client_credentials` and RFC 8693 `token_exchange` (`urn:ietf:params:oauth:grant-type:token-exchange`), along with optional RFC 8707 `resource` audience indicators and scopes.
+- Sends token requests through `SafeDialer` and `BuildTLSConfig` (`10s` timeout, `CloseIdleConnections` on completion) and caches tokens keyed by `(upstream, resource, scopes)` capped at `maxCachedTokenTTL = 5m` with a `10s` refresh safety margin.
 
 ## See also
 
-- [Supervisor](supervisor.md) — restart triggers and the liveness gap.
-- [Configuration reference](../guides/configuration.md) — `sandbox` and `headers` fields.
-- [Troubleshooting](../guides/troubleshooting.md) — handshake and bwrap failures.
+- [Kernel sandbox and egress proxy](sandbox-and-egress.md) — `SandboxHook` implementation and netns egress enforcement.
+- [Secrets vault](secrets-vault.md) — `cmd.Env` credential isolation and `secret://` resolution.
+- [Supervisor](supervisor.md) — lifecycle management, retries, and circuit breaker handling.

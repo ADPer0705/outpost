@@ -1,6 +1,7 @@
 server:
   listen: "127.0.0.1:8080"
   admin_socket: "/run/user/1000/outpost/admin.sock"
+  max_body_bytes: 4194304
 
 secrets:
   master_key_path: "~/.config/outpost/master.key"
@@ -17,16 +18,21 @@ upstreams:
     transport: "stdio"
     command: "npx"
     args: ["-y", "@modelcontextprotocol/server-github"]
+    trust: "trusted"
+    sensitivity: "internal"
     sandbox:
       enabled: true
       ro_binds:
-        ["/usr", "/lib", "/lib64", "/bin", "/etc/ssl", "/etc/resolv.conf"]
-      rw_binds: [] # strictly isolated by default
+        ["/usr", "/lib", "/lib64", "/bin", "/etc/ssl", "/etc/pki", "/etc/resolv.conf", "/etc/nsswitch.conf", "/etc/hosts"]
+      rw_binds: []
       network: true
+      allowed_domains: ["api.github.com", "registry.npmjs.org"]
+      seccomp: true
+      landlock: true
     env:
       GITHUB_PERSONAL_ACCESS_TOKEN: "secret://github_pat"
     lifecycle:
-      mode: "on_demand" # or "eager"
+      mode: "on_demand"
       idle_timeout: "10m"
       max_restarts: 5
       restart_window: "1m"
@@ -35,13 +41,20 @@ upstreams:
     transport: "stdio"
     command: "uvx"
     args: ["mcp-server-postgres", "postgresql://readonly@localhost:5432/lab"]
+    trust: "trusted"
+    sensitivity: "confidential"
     sandbox:
       enabled: true
-      network: true
+      ro_binds: ["/usr", "/lib", "/lib64", "/bin", "/etc/ssl", "/etc/resolv.conf"]
+      network: false
+      seccomp: true
+      landlock: true
 
   remote-docs:
     transport: "streamable_http"
     url: "https://mcp.example.com/mcp"
+    trust: "untrusted"
+    sensitivity: "public"
     headers:
       Authorization: "Bearer secret://remote_docs_token"
 
@@ -52,13 +65,46 @@ policies:
       - upstream: "github"
         tools: ["search_*", "get_*", "list_*"]
         action: "allow"
+        max_tier: "TIER_0_READ"
       - upstream: "postgres"
-        tools: ["query"]
+        tools: ["query", "read_query"]
         action: "allow"
+        max_tier: "TIER_0_READ"
       - upstream: "remote-docs"
         tools: ["*"]
         action: "allow"
+        max_tier: "TIER_0_READ"
 
 observability:
   audit_log: "~/.local/share/outpost/audit.jsonl"
-  otel_endpoint: "" # optional OTLP gRPC/HTTP endpoint
+  otel_endpoint: "" # optional OTLP/HTTP trace endpoint
+
+security:
+  strict_audit_boot: true
+  tofu:
+    enabled: true
+    store_path: "~/.local/share/outpost/tofu.json"
+  dlp:
+    enabled: true
+    max_response_bytes: 524288
+    entropy_threshold: 4.5
+  taint:
+    enabled: true
+    semantic_suspend_threshold: 0.80
+    semantic_block_threshold: 0.88
+    post_untrusted_sink_call_budget: 5
+  hitl:
+    timeout: "120s"
+    notify_desktop: false
+    require_totp_for_destructive: true
+  rate_limit:
+    enabled: true
+    requests_per_sec: 20
+    burst: 40
+    loop_threshold: 3
+    loop_window: "10s"
+    idempotency_ttl: "60s"
+  audit_sign:
+    enabled: true
+    private_key_path: "~/.config/outpost/audit.key"
+    public_key_path: "~/.config/outpost/audit.pub"

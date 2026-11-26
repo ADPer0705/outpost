@@ -1,16 +1,18 @@
 ---
 type: guide
 title: Configuration reference
-description: Field-by-field reference for every key the Go configuration structs accept, with defaults, failure modes, sandbox bind guidance, policy patterns and a complete working example.
-tags: [configuration, yaml, reference, sandbox, policy, secrets]
+description: Authoritative field-by-field YAML reference for outpost.yaml covering ingress hardening, encrypted vault paths, sandboxes, OAuth/mTLS, policies with max_tier, and v2 security controls.
+tags: [configuration, yaml, reference, security, sandbox, policy, guide]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-18T17:36:46.955Z
+    at: 2026-11-25T20:45:46.386Z
 sources:
   - id: openwiki-source-f42f58941c9d73aeae96953f
     resource: repo://internal/audit/audit.go
   - id: openwiki-source-a8910515ddd14810ad43f5c1
     resource: repo://internal/config/config.go
+  - id: openwiki-source-7cff84ad53db8835596078dc
+    resource: repo://internal/config/outpost.example.yaml
   - id: openwiki-source-0021a49ce3a7465203149f2d
     resource: repo://internal/interceptor/policy.go
   - id: openwiki-source-b055190e9812aca4e5c98ca8
@@ -21,387 +23,89 @@ sources:
     resource: repo://internal/transport/http.go
   - id: openwiki-source-350759265f86b0737c9660b8
     resource: repo://internal/transport/stdio.go
-generated: { by: "opencode", at: "2026-11-18T17:36:46.955Z" }
+generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
 ---
 
 # Configuration reference
 
-One YAML file, one document, mapped onto `config.Config`. Every key below exists in the
-structs; anything else is silently ignored. Start from `outpost init` output and edit, or
-copy `internal/config/outpost.example.yaml`.
+Outpost reads its entire declaration from `outpost.yaml` (`--config`, default `$XDG_CONFIG_HOME/outpost/outpost.yaml`). The canonical example at [`internal/config/outpost.example.yaml`](../../internal/config/outpost.example.yaml#L1-L110) passes `outpost audit-config --strict` with zero findings.
 
-## Skeleton
+## Top-level structure
 
-```yaml
-server:
-  listen: "127.0.0.1:8080"
-  admin_socket: "/run/user/1000/outpost/admin.sock"
+[`config.Config`](../../internal/config/config.go#L13-L21) consists of seven top-level YAML keys (`server`, `secrets`, `auth`, `upstreams`, `policies`, `observability`, and optional `security`):
 
-secrets:
-  master_key_path: "~/.config/outpost/master.key"
-  vault_path: "~/.config/outpost/secrets.enc"
+## `server` (`ServerConfig`)
 
-auth:
-  clients:
-    - id: "opencode-local"
-      token_hash: "sha256:…"
-      policy_profile: "dev-standard"
+[`ServerConfig`](../../internal/config/config.go#L23-L30) configures the Streamable HTTP listener and Unix control socket:
 
-upstreams:
-  <name>:
-    transport: "stdio" | "streamable_http"
-    # ... transport-specific fields
-
-policies:
-  <profile>:
-    default: "deny"
-    rules:
-      - upstream: "<glob>"
-        tools: ["<glob>", …]
-        action: "allow" | "deny"
-
-observability:
-  audit_log: "~/.local/share/outpost/audit.jsonl"
-  otel_endpoint: ""
-```
-
-## server
-
-| Key | Type | Default from `init` | Meaning |
-| --- | --- | --- | --- |
-| `listen` | string | `127.0.0.1:8080` | TCP address for the MCP ingress |
-
-`admin_socket` exists in the struct but is dead configuration for `outpost serve`; the CLI
-always supplies its own default `--socket`. See
-[Configuration loader](../components/config-loader.md#where-the-cli-looks).
-
-Failure modes:
-
-- Empty `listen` makes Go listen on `:http` (port 80), usually a permission error.
-- Binding a non-loopback address exposes the proxy to the network with bearer-token
-  protection only.
-- Changing `listen` requires a full restart; `SIGHUP` does not rebind.
-
-## secrets
-
-| Key | Type | Meaning |
+| Field | Default (`DefaultConfig`) | Behavior |
 | --- | --- | --- |
-| `master_key_path` | path | 32-byte hex AES key, mode `0600` |
-| `vault_path` | path | encrypted secret envelope |
+| `listen` | `"127.0.0.1:8080"` | TCP address for HTTP ingress; non-loopback without `allowed_hosts` triggers `HIGH` static audit finding |
+| `admin_socket` | `$XDG_RUNTIME_DIR/outpost/admin.sock` | Fallback socket path when daemon receives `""` (CLI `--socket` overrides this) |
+| `allowed_hosts` | `[]` | Extra permitted `Host` headers alongside loopback names (`localhost`, `127.0.0.1`, `::1`) |
+| `allowed_origins` | `[]` | Permitted browser `Origin` headers (absent `Origin` passes; non-empty unlisted `Origin` fails HTTP `403`) |
+| `max_body_bytes` | `4194304` (4 MiB) | Hard request body cap enforced with HTTP `413` (`http.MaxBytesReader`) |
+| `require_session_id` | `false` | Rejects non-`initialize` calls lacking `Mcp-Session-Id` with HTTP `400` when `true` |
 
-Paths run through `ExpandPath`: leading `~/` becomes the home directory, then `os.ExpandEnv`
-runs. Both are required for any command that touches the vault.
+## `secrets` (`SecretsConfig`)
 
-## auth
+[`SecretsConfig`](../../internal/config/config.go#L32-L35): `master_key_path` (`0600` 32-byte hex key) and `vault_path` (AES-256-GCM encrypted `secrets.enc`).
 
-`auth.clients` is a list; order matters only for duplicate IDs.
+## `auth` (`AuthConfig`)
 
-| Key | Type | Meaning |
+[`AuthConfig`](../../internal/config/config.go#L37-L45) lists `clients[]` with `{id, token_hash, policy_profile}` managed cleanly via `outpost client add|ls|rm`.
+
+## `upstreams.<name>` (`UpstreamConfig`)
+
+The YAML map key `<name>` becomes the client-facing namespace prefix (`<name>__<tool>`). Because `tools/call` splits qualified names on the **first** `__` ([`multiplexer.go#L262-L266`](../../internal/multiplexer/multiplexer.go#L262-L266)), upstream names containing `__` cannot be invoked.
+
+| Field | Type / Default | Behavior |
 | --- | --- | --- |
-| `id` | string | identity used in policy and audit |
-| `token_hash` | string | `sha256:<64 hex>` of the full bearer token |
-| `policy_profile` | string | key in `policies` |
+| `transport` | `"stdio"` \| `"streamable_http"` | Required transport driver |
+| `command`, `args` | string, `[]string` | Stdio executable and arguments |
+| `url`, `headers` | string, `map` | Remote endpoint and static headers (applied **after** default `Content-Type` and `Accept`, [`http.go#L89-L102`](../../internal/transport/http.go#L89-L102)); supports inline `secret://` |
+| `env` | `map[string]string` | Stdio environment variables (passed via `cmd.Env`); supports `secret://` |
+| `trust` | `"trusted"` \| `"semi_trusted"` \| `"untrusted"` | IFC integrity label; defaults to `untrusted` for `streamable_http`, `!sandbox.enabled`, or `sandbox.network: true` ([`multiplexer.go#L401-L412`](../../internal/multiplexer/multiplexer.go#L401-L412)) |
+| `sensitivity` | `"public"` \| `"internal"` \| `"confidential"` \| `"secret"` | Minimum confidentiality tier tracked by session FSM and taint store (default `internal`) |
+| `allow_loopback` | `false` | Permits loopback dials (`127.0.0.1`/`localhost`) in `SafeDialer` and `http://` OAuth token URLs |
+| `tls` | `ca_file`, `client_cert`, `client_key` | Optional mTLS client certificates and custom trust roots |
+| `oauth` | `OAuthConfig` | Client credentials or RFC 8693 token exchange (`grant_type`, `token_url`, `client_id`, `client_secret`, `subject_token`, `resource`, `scopes`) |
+| `lifecycle` | `mode`, `idle_timeout`, `max_restarts`, `restart_window` | `eager` vs `on_demand` startup and crash circuit breaker |
 
-Generate entries with `outpost client add NAME --profile PROFILE` rather than by hand; the
-command prints the raw token once.
+### `sandbox` (`SandboxConfig`)
 
-```yaml
-auth:
-  clients:
-    - id: "opencode-local"
-      token_hash: "sha256:0f4c…"
-      policy_profile: "dev-standard"
-    - id: "ci-runner"
-      token_hash: "sha256:9ab1…"
-      policy_profile: "readonly"
-```
+Omitted `sandbox.enabled` defaults to `false`, running `stdio` directly with the parent environment and zero isolation ([`config.go#L79-L89`](../../internal/config/config.go#L79-L89), [`stdio.go#L82-L116`](../../internal/transport/stdio.go#L82-L116)). When `enabled: true`:
+- `ro_binds`: read-only binds (missing host paths skipped).
+- `rw_binds`: writable directories (checked inside host path traversal / `staticaudit`).
+- `network` (default `false`) and `allowed_domains`: `--unshare-net` is passed whenever `!network || len(allowed_domains) > 0` ([`stdio.go#L224-L226`](../../internal/transport/stdio.go#L224-L226)); non-empty `allowed_domains` launches the `SandboxHook` UDS egress proxy.
+- `seccomp` (`*bool`, default `true`) and `landlock` (`*bool`, default `true`): kernel enforcement toggles.
+- `memory_max_mb` and `max_open_files`: applied via `RLIMIT_AS` / `RLIMIT_NOFILE` in `__sandbox-exec`.
 
-A client with an empty or misspelled `policy_profile` authenticates but is denied every tool.
+## `policies.<profile>` (`PolicyProfile`)
 
-## upstreams
+- `default`: `"allow"`, `"ask"`, or `"deny"` (anything other than `"allow"`/`"ask"` defaults fail-closed to `"deny"`).
+- `rules[]` ([`config.go#L103-L108`](../../internal/config/config.go#L103-L108), [`policy.go#L45-L112`](../../internal/interceptor/policy.go#L45-L112)): Evaluated first-match-wins with `filepath.Match` globs (`"*"` fast path) on `upstream` and `tools[]`:
+  - `action`: `"allow"`, `"ask"` (suspends for HITL approval), or `"deny"`.
+  - `max_tier`: optional cap (`TIER_0_READ` … `TIER_3_DESTRUCTIVE`); invalid strings fail closed and tools whose compiler-assigned `BlastRadius` exceeds `max_tier` are denied.
 
-`upstreams` is a map. The key becomes the namespace prefix, the supervisor name and the
-control-plane identifier.
+## `observability` (`ObservabilityConfig`)
 
-**Name rules (enforced only by behavior):**
+Accepts only `audit_log` (JSONL path; empty disables file output) and `otel_endpoint` (OTLP/HTTP trace collector URL; empty disables trace export) ([`config.go#L110-L113`](../../internal/config/config.go#L110-L113), [`audit.go#L59-L89`](../../internal/audit/audit.go#L59-L89)).
 
-- Must not contain `__`; `tools/call` splits the qualified name on the first `__`, so
-  `my__server` would resolve to upstream `my`.
-- Should not contain `/`, which breaks control-plane URLs.
-- Case-sensitive; `GitHub` and `github` are different upstreams.
+## `security` (`SecurityConfig`)
 
-### Common fields
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `transport` | string | `""` (error) | exactly `stdio` or `streamable_http` |
-| `command` | string | `""` | stdio executable |
-| `args` | list of string | `[]` | stdio arguments |
-| `url` | string | `""` | HTTP endpoint |
-| `headers` | map string→string | `{}` | HTTP headers, resolved through the vault |
-| `env` | map string→string | `{}` | stdio environment, resolved through the vault |
-| `sandbox` | object | disabled | stdio Bubblewrap settings |
-| `lifecycle` | object | see below | start mode and restart policy |
-
-There is no `timeout`, `restart`, `bearer_credential` or `oauth` key. The per-call timeout is
-a constant, restart policy lives under `lifecycle`, and HTTP auth is just a header.
-
-### sandbox
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `enabled` | bool | `false` | wrap the command in `bwrap` |
-| `ro_binds` | list of path | `[]` | read-only host mounts |
-| `rw_binds` | list of path | `[]` | read-write host mounts |
-| `network` | bool | `false` | keep host network instead of `--unshare-net` |
-
-Omission is not "safe default" in the way it looks: `enabled: false` runs the child with the
-full host environment, filesystem and network. `network: false` on a package-manager command
-(`npx`, `uvx`) means the child cannot download anything and must rely on a preinstalled
-package.
-
-Minimal read-only set that lets a dynamically linked Node or Python process start:
-
-```yaml
-sandbox:
-  enabled: true
-  ro_binds:
-    - /usr
-    - /lib
-    - /lib64
-    - /bin
-    - /etc/ssl
-    - /etc/pki
-    - /etc/resolv.conf
-    - /etc/nsswitch.conf
-    - /etc/hosts
-    - /etc/host.conf
-  rw_binds: []
-  network: true
-```
-
-Add a workspace for tools that must read data:
-
-```yaml
-  rw_binds:
-    - /srv/data            # writable
-```
-
-A read-only data directory uses `ro_binds` instead. Nonexistent `ro_binds` entries are
-skipped silently; nonexistent `rw_binds` entries make bwrap fail. `~/` and `$VAR` expand.
-
-### lifecycle
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `mode` | string | `""` = on-demand | `eager` starts with the daemon; anything else is lazy |
-| `idle_timeout` | duration | `""` = never | stop an idle on-demand upstream after this |
-| `max_restarts` | int | `5` when ≤ 0 | failures within the window before `FAILED` |
-| `restart_window` | duration | `1m` when invalid | window for counting failures |
-
-Durations use Go syntax: `500ms`, `10s`, `1m30s`, `2h`. An unparseable `idle_timeout`
-disables reaping; an unparseable `restart_window` falls back to one minute.
-
-```yaml
-lifecycle:
-  mode: on_demand
-  idle_timeout: 10m
-  max_restarts: 3
-  restart_window: 2m
-```
-
-### stdio example
-
-```yaml
-upstreams:
-  filesystem:
-    transport: stdio
-    command: npx
-    args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
-    env:
-      LOG_LEVEL: info
-    sandbox:
-      enabled: true
-      ro_binds: [/usr, /lib, /lib64, /bin, /etc/ssl, /etc/resolv.conf,
-                 /etc/nsswitch.conf, /etc/hosts]
-      rw_binds: [/srv/data]
-      network: true
-    lifecycle:
-      mode: on_demand
-      idle_timeout: 10m
-```
-
-### HTTP example
-
-```yaml
-upstreams:
-  remote-docs:
-    transport: streamable_http
-    url: "https://mcp.example.com/mcp"
-    headers:
-      Authorization: "Bearer secret://remote_docs_token"
-      X-Tenant: "homelab"
-    lifecycle:
-      mode: eager
-      max_restarts: 2
-      restart_window: 5m
-```
-
-Header values are sent verbatim after resolution. The transport adds
-`Content-Type: application/json` and `Accept: application/json, text/event-stream` **before**
-your headers, so your map can override them.
-
-## policies
-
-| Key | Type | Meaning |
+| Section | Key fields & defaults (`DefaultConfig` / `BoolVal`) | Component page |
 | --- | --- | --- |
-| `default` | string | `allow` permits unmatched calls; anything else denies |
-| `rules` | list | ordered; first match wins |
-
-Each rule:
-
-| Key | Type | Meaning |
-| --- | --- | --- |
-| `upstream` | glob | matched against the upstream map key |
-| `tools` | list of glob | matched against the unprefixed tool name |
-| `action` | string | `allow` or anything else for deny |
-
-```yaml
-policies:
-  dev-standard:
-    default: "deny"
-    rules:
-      - upstream: "filesystem"
-        tools: ["read_*", "list_*"]
-        action: "allow"
-      - upstream: "github"
-        tools: ["delete_*", "merge_*"]
-        action: "deny"
-      - upstream: "github"
-        tools: ["*"]
-        action: "allow"
-```
-
-Patterns use `filepath.Match` syntax; `*` does not cross `/`, but tool names rarely contain
-slashes. Put deny rules before broad allow rules. Full semantics:
-[Authorization](../components/authorization.md).
-
-A profile referenced by a client but missing from this map denies everything with
-`policy profile "<name>" not defined`.
-
-## observability
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `audit_log` | path | `""` = no file | JSONL audit trail |
-| `otel_endpoint` | URL | `""` = disabled | OTLP/HTTP traces base URL |
-
-```yaml
-observability:
-  audit_log: "~/.local/share/outpost/audit.jsonl"
-  otel_endpoint: "http://127.0.0.1:4318"
-```
-
-`/v1/traces` is appended unless already present. There is no metrics or logging section; log
-output is plain `fmt` to stdout/stderr.
-
-## Complete example
-
-```yaml
-server:
-  listen: "127.0.0.1:8080"
-
-secrets:
-  master_key_path: "~/.config/outpost/master.key"
-  vault_path: "~/.config/outpost/secrets.enc"
-
-auth:
-  clients:
-    - id: "opencode-local"
-      token_hash: "sha256:0f4c…"
-      policy_profile: "dev-standard"
-
-upstreams:
-  filesystem:
-    transport: stdio
-    command: npx
-    args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
-    sandbox:
-      enabled: true
-      ro_binds: [/usr, /lib, /lib64, /bin, /etc/ssl, /etc/resolv.conf,
-                 /etc/nsswitch.conf, /etc/hosts]
-      rw_binds: [/srv/data]
-      network: true
-    lifecycle:
-      mode: on_demand
-      idle_timeout: 15m
-
-  github:
-    transport: streamable_http
-    url: "https://mcp.example.com/mcp"
-    headers:
-      Authorization: "Bearer secret://github_token"
-    lifecycle:
-      mode: eager
-      max_restarts: 5
-      restart_window: 1m
-
-policies:
-  dev-standard:
-    default: "deny"
-    rules:
-      - upstream: "filesystem"
-        tools: ["read_*", "list_*"]
-        action: "allow"
-      - upstream: "github"
-        tools: ["*"]
-        action: "allow"
-
-observability:
-  audit_log: "~/.local/share/outpost/audit.jsonl"
-  otel_endpoint: ""
-```
-
-With this file, an agent sees `filesystem__read_file`, `filesystem__list_directory` and every
-`github__*` tool, and nothing else.
-
-## Silently ignored input
-
-These appear in older documentation and do nothing here:
-
-| Key | Effect |
-| --- | --- |
-| `namespace_separator` | ignored; separator is `__` |
-| `logging.*` | ignored; no logging section exists |
-| `metrics.*` | ignored; no metrics endpoint |
-| `security.*` | ignored; no inspection pipeline |
-| `upstreams.<n>.restart` | ignored; use `lifecycle` |
-| `upstreams.<n>.timeout` | ignored; timeout is a constant |
-| `upstreams.<n>.auth` | ignored; use `headers` + vault |
-| `authorization.*` | ignored; use `policies` |
-| `agents` | ignored; use `auth.clients` |
-| `credentials` | ignored; use `secrets` + vault |
-
-Because unknown keys are not rejected, a misspelled key produces no warning at any log level.
-After editing, run `outpost doctor` and `outpost policy check` to confirm the intended
-behavior.
-
-## Validation checklist
-
-```bash
-# config parses, key perms are 0600, vault decrypts, bwrap works
-outpost doctor
-
-# effective decision for one client and tool
-outpost policy check opencode-local filesystem read_file
-
-# diff the running daemon against the file
-outpost status
-```
+| `strict_audit_boot` | `false` (`true` in example): fail daemon startup on `CRITICAL` static audit findings | [Config loader](../components/config-loader.md) |
+| `tofu` | `enabled` (`true`), `store_path` (`<data>/tofu.json`), `pin_new_as_quarantined` (`false`) | [Discovery and TOFU](../components/discovery-and-tofu.md) |
+| `dlp` | `enabled` (`true`), `max_response_bytes` (`524288`), `entropy_threshold` (`4.5`) | [Inspection and DLP](../components/inspection-and-dlp.md) |
+| `taint` | `enabled` (`true`), `semantic_suspend_threshold` (`0.80`), `semantic_block_threshold` (`0.88`), `post_untrusted_sink_call_budget` (`5`) | [Taint and session risk](../components/taint-and-session-risk.md) |
+| `detector` | `enabled` (`false`), `binary_path`, `model`, `variant`, `model_dir`, `embed_model_dir`, `fail_mode` (`"escalate"`/`"closed"`/`"open"`) | [Taint and session risk](../components/taint-and-session-risk.md) |
+| `hitl` | `timeout` (`"120s"`), `notify_desktop` (`false`), `require_totp_for_destructive` (`false`, `true` in example) | [HITL approvals](../components/hitl-approvals.md) |
+| `rate_limit` | `enabled` (`true`), `requests_per_sec` (`20`), `burst` (`40`), `loop_threshold` (`3`), `loop_window` (`"10s"`), `idempotency_ttl` (`"60s"`) | [Inspection and DLP](../components/inspection-and-dlp.md) |
+| `audit_sign` | `enabled` (`true`), `private_key_path` (`audit.key`), `public_key_path` (`audit.pub`) | [Audit and telemetry](../components/audit-and-telemetry.md) |
 
 ## See also
 
-- [Configuration loader](../components/config-loader.md) — parse and save semantics.
-- [Authorization](../components/authorization.md) — rule evaluation.
-- [Transport](../components/transport.md) — sandbox flags in detail.
-- [Troubleshooting](troubleshooting.md) — when a setting appears to do nothing.
+- [Configuration loader](../components/config-loader.md) — `DefaultConfig`, `ExpandPath`, and static auditing.
+- [Operations guide](operations.md) — secret seeding, TOTP provisioning, and config reloads.

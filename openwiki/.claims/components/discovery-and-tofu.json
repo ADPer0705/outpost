@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:7065e89674f33fe357c0c22e85552e079ebea2418d818b74910f557e17982e41",
+  "claims": [
+    {
+      "id": "claim_81688c6cb5304245b3de1c0f39ecf96e",
+      "statement": "SanitizeText and SanitizeJSON strip Unicode Tags, Variation Selectors, Bidi overrides, zero-width characters, unsafe C0/C1/DEL controls, and ANSI CSI/OSC/DCS escape sequences recursively from tool descriptions, schemas, annotations, and JSON responses.",
+      "evidence": [
+        {
+          "resource": "repo://internal/sanitizer/unicode_ansi.go#L19-L212",
+          "version": "repo-lines-v1:sha256:56716c52cfe65b7f54af97dbabfcc9db942874414def86d94b79d6f0aa663692:eyJzZWxlY3RlZExpbmVDb3VudCI6MTk0LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIwM2FmOTBjODE2ZDliOTkxNDFkZWQwYTEzMTYwYzRkNjdlYWNlZGZlNjc2YmFkYWE1NGYzNTE5YzVkMzdkMGVkIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIzNzcyM2Y2NzJkNDEwYjQwNWJkNmM3NGUxOWE5YThkZjkyN2MxOGMyNjU4ODcxMzI1OTk1YjViM2E3MTU2ZDJlIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlODE5M2JhMDM4OGVjNDg5ZWM0ZDEyZGYyNTgzMDQ1ZWQ2NDU2YTI3ODk2YjQ1ZDNiMWIxMzA3NmM4OGRiYWUwIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_df20cc2ea9ed45fb94216b4c57bda617",
+      "statement": "compiler.CompileTool inspects tool names, descriptions, and inputSchema properties up to depth 12 to assign a verified BlastRadius (TIER_0_READ through TIER_3_DESTRUCTIVE), orthogonal ExfilSink flag, and LyingHint detection when annotations contradict compiled risk.",
+      "evidence": [
+        {
+          "resource": "repo://internal/compiler/manifest.go#L64-L178",
+          "version": "repo-lines-v1:sha256:4f1868b0b1d2bf4e816e370f167e08e1601789b6cbef8cb3d5730f18204b3a59:eyJzZWxlY3RlZExpbmVDb3VudCI6MTE1LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI5MTNmYzg3MTQ2OTM4M2Y2ZTYxNGMxOGY0ZGU4ODY3NGRhZjM4M2VlYjk1MDgwNjFmYmEwZjNjOTY4NWQxMGI1IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJjOTJhNDQ0ODc5MDNlNjRhZDdiYjRjN2UyYjgzNzc1NjdkYmM4NmIzYjUwYmYwODk3NGI4NzJkNTJjZWMzM2U2IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIwMDRmNzU2OWQ3NzZlN2VhNDAyODAxY2U3NDg5ZTVhMGZmZjgzNjEyMDc2ZjgzZTg3ZDljY2QzYWY1YTdiYmUxIn0"
+        },
+        {
+          "resource": "repo://internal/core/types.go#L51-L88",
+          "version": "repo-lines-v1:sha256:dfafb5070f246be209adb4c9ea1ec3208e432150881bca71348fe5a6bbf2d028:eyJzZWxlY3RlZExpbmVDb3VudCI6MzgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk4N2YyNzVjNzBhMzFmMTA3NjQwZjI1Yjg1YmRkNWM2NzRiYWQyZTk4OGQxODFmMWU0Yjk4NmFjYmU1MDZmMzQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJmNDk2YmE1ODU1OWRmNDM0OWRiOTA1MmRlOTgxMWFmMjBkYWE3ODQ1Zjk4NjA3NWY0ZDE0ZGRkNGE3Njc3M2QiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjczMWU3MTczYzE3NjQyMzE4MmRjZTkyN2U1NDg3NzkxNTYxMDkwMzBkNWFmZmQ0YjhjMGRjYTE2MDhlMTIwZGYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_abf78f76d51f4c5aa9e8ba95df662753",
+      "statement": "tofu.Store derives its 32-byte HMAC key via HKDF (\"outpost-tofu-hmac-v2\"), canonicalizes each tool envelope via RFC 8785 CanonicalizeJSON, authenticates the on-disk store with StoreHMAC (quarantining all entries if tampered), and quarantines mutated tools with ErrRugPull.",
+      "evidence": [
+        {
+          "resource": "repo://internal/core/canonical.go#L17-L120",
+          "version": "repo-lines-v1:sha256:b9ff3bfcf7f96ea575509c9ee1c3287d44a23ef38f9223e128470b62a0006a15:eyJzZWxlY3RlZExpbmVDb3VudCI6MTA0LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI5OGRkYTUyZDM3M2U5ODNkYjhkNmVlZDZjZWViNzc2MWQ4ZGU5YWJmNWE0MmY2NmJmNDA2YTRmYzZiOWNiMDRjIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI4ZmNiYThkNWYxOThkZWU4YTVmYjA0MDI2ZWE0ZTMzN2VkZGFmMTAwMzhjY2FkMjllOWIxOTg0OTk2MjVjZTU4IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIyZDQyYWI3NjNjMzdmMmYzNWYyYWU3ZWM1ODhlMWQ2MWY4ZTA4ZWVlMjI5MDE4MzgwNWU3ZDM5ZjBmOGVkYWViIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIxYjM0NmU1ZTBlMGYzOGU0ZWE0NDU5NDkzYzg1YzFmNDM3MjU5NWIwYzYyZjBlNDVmNmZmNjE1MmQwYzQ4YmJiIn0"
+        },
+        {
+          "resource": "repo://internal/daemon/daemon.go#L113-L128",
+          "version": "repo-lines-v1:sha256:965a93680b904b65c5eccbfe56795f6f5ccfedfa941b1fbd1d19581cd80b306e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBlZThjMGM1MTA1YmI0ZTE0MjliZjZmMDJkYzJjZjcxMGY1Yzk0ZTllMDMxYjlmZjVkMWI3Zjk1Njk5MTA2MjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyZTM0M2RiNDY2NGMxMDdiODkzNjYxNDM1NzBiMmY1N2NhYWQ2ZDU3OGQ4MDdhZDg3Yjg0NTgwYzEzNDExOWMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhmZTBjNTUxNDE1NjQ3OTg1ODAxM2EwNDdlZGY3Mjc1ZjVkN2EyZDdmNGE2NWZiYmY0NDUxZDY1MmU3NWE2YjkifQ"
+        },
+        {
+          "resource": "repo://internal/tofu/store.go#L67-L287",
+          "version": "repo-lines-v1:sha256:fc930d4a2298946964ac9a665f012448f396ffe6ca49d8c0ff0ef8973ceb10fd:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIxLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJkZWMzZTE2ZGY2NDQ1MjE3ZDc4ODZhYmQ3Yzc4NjUwY2QxYTJlYWFlNTNiNTFmZjViMWQyNWRiYzZmZjVjYzM5IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI0ZDE5N2ViMjNkOWIzNmQ2ZDJlNjFhNmVlNGY5ODcyYzI4OTQ4YjU0OTI5YjY3NmIzZTM4YzE0MDk4NzU0ZDY4IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlNjQ4YzRhZTc3ODljMTdhODAwZjk2NWU0NTQ5ZTc1MTA0ZmNjYmQ0OWRiODZjODIyZDFiNDM2ODZiYThhNDliIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_481e27f8f73240c895664c835570bb20",
+      "statement": "discovery.Guard sanitizes, compiles, and verifies tools on discovery while providing O(1) Store.Get quarantine lookups on tools/call; quarantined tools are hidden from tools/list and rejected with JSON-RPC -32010 until approved via Store.Approve.",
+      "evidence": [
+        {
+          "resource": "repo://internal/discovery/guard.go#L28-L96",
+          "version": "repo-lines-v1:sha256:66613d7f1cf50386b0e4dfe86decbb47daa8675858c61a78d5efb4e25b13d326:eyJzZWxlY3RlZExpbmVDb3VudCI6NjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk2YmE1NmRlYzJhZTY0ZTBmYmMwMjgyZjQwODVjM2FhYmI4NzlmNzQ2NGY5Mjk0YmIyMGY0Y2I1NDU4ZWUxZDAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L192-L208",
+          "version": "repo-lines-v1:sha256:370717ac7815457c917ab8c6e369cbb7087b0ecfe8acbc0946d2c5b900ef9400:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJjYWUxNzg5YThjMjgxMTk0NTM1NjkwY2RiMTNlNjcyZGZjNjQ4ZWY2NmVjNzU4ODUyZjZlNjVkNmEwYTRmNzgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY0OTBjZDUyMTFkMTk4N2M4ZTc1ZTVhZGFmZjFiMjA1NWYxYmQyMTE2NmU0ODQxNjRiNGVlMmFiOWExMDdkOTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU5ZTZjY2Y1MWI0ODVjOTJlN2E5ZjI0MDA5NDI4MDQ1YWFhMDJlYjkxODc1OTgxZjcwZjlmMmI4YmZjNDU3MWIifQ"
+        },
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L301-L328",
+          "version": "repo-lines-v1:sha256:ab0f4e179a3bdffe03bb91108667f456d34e9b222c5a13879b40c58b21567219:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA0MTEwNzRmNjNjOGJmMWI5YmU0OTM1MDJlMGU4NjM3NGQzY2I1YTc3ODI0Yzc1YzJkNjU3NTlmNTQyMTA1Y2UiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE5YmQyZTc3ZDhiMjVmMzhhNWI1OGE1ZDc5NWJkYzBjNTliNDI4YTQ2M2RmMmZlMGJjZTczMTZlMGNmMWMyZjkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI5OTI0YjIwZWVjNmE3ZWE1Nzg4ODM4NzVjOGQyNjlmYTZmODIzOWM3ZGM0ZGFmYWUyZDg2YmI3ZTVmMjZkZDMifQ"
+        },
+        {
+          "resource": "repo://internal/tofu/store.go#L290-L351",
+          "version": "repo-lines-v1:sha256:c059627d8b7dfd66adcfdcef45405b8d3ae7d6d17a9944ac945a17e491c59bda:eyJzZWxlY3RlZExpbmVDb3VudCI6NjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4MTY1Y2QxOGYxYjVjZWI1ZWJmOWUzNzE1NWU0Y2NhYzg0MGE2NWQxNTBjZTBhYTMzOGY4OTA1M2Q4YTRlYWMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjgzNDBmMTE0ZjU2NGVmODExMDUzMDc3YzE2MTQ5MDAyYjUzYjIxY2JhZjNlYjhhYzAzMzVmM2U1YTRiZWJlNmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNjN2UzYzU1ZjZkOTVjZmI4YjcwN2ZlMjI5MjI1NmU4YjFjODEyZGY1ZDQ4NmE0NTgxMDFmZDNiMjg0ZmUzNTAifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-11-25T20:45:46.386Z"
+  }
+}

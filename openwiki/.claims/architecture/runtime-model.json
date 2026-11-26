@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:175800219a2e62a4150588145cb52058ec47b2937dfe73150f4105c36590d0c4",
+  "pageVersion": "sha256:b174d32120418eb37c6e92589ca1e8d837278ca214edaf1ba3b189c977311cd9",
   "claims": [
     {
       "id": "claim_88ee2765410945bdb175fda280d5aecf",
       "statement": "SIGINT and SIGTERM cancel the root context while SIGHUP is handled on a separate channel by a goroutine that calls Daemon.Reload and logs either success to stdout or \"SIGHUP reload failed: <err>\" to stderr.",
       "evidence": [
         {
-          "resource": "repo://internal/daemon/daemon.go#L111-L137",
+          "resource": "repo://internal/daemon/daemon.go#L237-L263",
           "version": "repo-lines-v1:sha256:68cc34f39e4bdbf5d7b29af74cd305dbd4e5ac8495b8d220aed7f2bf90c0e1b2:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEyMGViZDdmN2E2NjhiMjRiNTA4ZmQ2YWQ3Y2YyOWE1ODg0YmYzODQ3ZDc5ODJlYjNkNWJjNmM5YjQ5YzM3NDciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE4NDZmOGM3ZTA4MjM2MmNlMTA5NGMxMGM2YzA4Nzk1MWQ0Zjg5N2E0MzFlZTQ0ZGExNDVkMzQyOTA3MzRjZDMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ0MjdiM2Q5NTNiZjU4OWEyNTJkMWE4ZGRjZjNlMWE3MzRjZGY0MGZiOGI5YzlkNjE4ZGNjMGRlNjVkOTdhM2UifQ"
         }
       ]
     },
     {
       "id": "claim_3724875198bf4ff2a88f1285fd2fe723",
-      "statement": "Daemon.Reload swaps the config pointer under the daemon write lock and calls Supervisor.Reload, but does not rebind the HTTP listener, restart running upstreams, or reopen the audit log.",
+      "statement": "Daemon.Reload reloads YAML, reopens the vault, updates DLP/HITL/broker vault state, swaps d.cfg under write lock, and calls Supervisor.Reload, but does not rebind server.listen, restart running upstreams, or reopen audit logs.",
       "evidence": [
         {
-          "resource": "repo://internal/daemon/daemon.go#L200-L218",
-          "version": "repo-lines-v1:sha256:a2c5156a7bcc5b31372b59862ceeb82f9575ebb482170c6549b41c2909d08458:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU4M2U5NzFkZWI3ZjNkZDU3YWUyM2M3NWU5MDNjYmI4ZTViNDg0ZmYwY2Q3YzExYzRmZjkwNGRhM2NkYzkwMjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFkYTFkNzkxNDgwOWUzNDk5ZDQ1NzNlOGJmZTU4MjZhZTA4MmVhMmUyYTE0ZGI3Y2MxNDE3MjU3N2M2YTczNWEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcwYmU1MjAxM2JhYjczZTliOTYxNjYzNDhjZjA3MzhlNGI5MTYwOTUxMjlhYWJhM2Q4MGJjZGM1YzNmZjkzNzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+          "resource": "repo://internal/daemon/daemon.go#L417-L448",
+          "version": "repo-lines-v1:sha256:873980a660e3268aeee34feb8f17d7c7a3650d32a4aa0a785f499ea2e829080b:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU4M2U5NzFkZWI3ZjNkZDU3YWUyM2M3NWU5MDNjYmI4ZTViNDg0ZmYwY2Q3YzExYzRmZjkwNGRhM2NkYzkwMjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         },
         {
           "resource": "repo://internal/supervisor/supervisor.go#L279-L309",
@@ -28,57 +28,57 @@
     },
     {
       "id": "claim_b9ef548809b14e08b3e1122e28856865",
-      "statement": "Shutdown runs supervisor.StopAll, then HTTP server shutdown, then audit.Logger.Close, then control server shutdown, with both Shutdown calls sharing a single 5-second context.",
+      "statement": "Daemon shutdown calls supervisor.StopAll, detectorSvc.Close, mcpServer.Shutdown, auditLog.Close, and ctrlServer.Shutdown using a shared 5-second context.",
       "evidence": [
         {
-          "resource": "repo://internal/daemon/daemon.go#L145-L163",
-          "version": "repo-lines-v1:sha256:30896e194e012cdc9f688809ee527be759b4e720eb00f837c359942daaab1ad1:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZlOTI5YTM1MGQ5MTAxNGQwNTZhMjBmYTFiMWViOGJlN2U4YWY1OTNhZjM1OGMzOTA5ZDg0NzQ2YTU2YjJjN2UiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE4ZjRhYzYzNjk1M2IzN2EzZTAzMGRiZjU0Mjc2Y2YxNzk4OTQ4MDI1OTQ0YjI5NDBjYWU3NjQ3YjY0N2I1ZTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQzNTI2ZjQwNWY2Y2Q2MGVlMTUxYTUyZDVkMzg3YWU5MTMxMDk0ZDc0MjM1YzA4MThiYTA3MWYzNmNkMGRkZTQifQ"
+          "resource": "repo://internal/daemon/daemon.go#L282-L292",
+          "version": "repo-lines-v1:sha256:b7491c598ef30448a92bc626a7d8777464aff4044ea6f16ac6b41f06425da650:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImIxMWFjMjYzNzliM2E2MGE4YmU4NmQ2NGFiNDAzMzljNDI2NWVhYzViZTA2MzA1OTBlMTg0NmI2ZDg3MGE3MWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE4NmM1OTlkYzI0MzFkY2UyNGY3MDZjYTVjYmExZjI4MWY1OTU5NTcxYWZhMDRjMjFiNmY1NWU5MmM1MjBkODIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQzNTI2ZjQwNWY2Y2Q2MGVlMTUxYTUyZDVkMzg3YWU5MTMxMDk0ZDc0MjM1YzA4MThiYTA3MWYzNmNkMGRkZTQifQ"
         }
       ]
     },
     {
       "id": "claim_01ab099b151b425b906b3089e0e984df",
-      "statement": "audit.Logger.Record is lossy under load: when the 256-slot channel is full it increments a dropped counter instead of blocking, and the audit subscriber fan-out drops frames for slow consumers with a 64-slot buffer.",
+      "statement": "audit.Logger.Record drops events without blocking when the 256-slot channel is full, and subscriber fan-out drops frames for slow consumers beyond 64 queued items.",
       "evidence": [
         {
+          "resource": "repo://internal/audit/audit.go#L116-L129",
+          "version": "repo-lines-v1:sha256:bf03b89fa3df882420e022031ed1f9fe5f22f5b6790ade927d044328c35537c1:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEzNWFmOTRlNWI5YjNlNmE0YzFjNWM2YzU1YWM0OGFmNGQ0Yzc5MDczMmY5ODBkMmUwNzA2YWI1ZDQyOGMxZDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjljMjNmZTU4MjNmNTBjYzU1ZTU1MjA0YzViODgzNTlhMWFhMzAwZjhhOTkxYzUzNGFlOGYwMTRjY2U0NTYyZDgifQ"
+        },
+        {
           "resource": "repo://internal/audit/audit.go#L14-L17",
-          "version": "repo-lines-v1:sha256:0c7e02fd8ea107742e7050b97009206600a0ab2f8dc057ef8e8a906114934c4e:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMzI4OTZhNDM5ZWIyYzMzYWQ0ZmY3MWYzMzhmYWQ2ODMwMGJiN2Q5NjE3M2I0MTI5ZGJkMWUwNjZiMjIyZGNiZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiN2Y2YjAyZmMxYmFlNTM3ZWM5YjZjZDkwZjY3NmM1NDUwMzFlMTJjZGQxNjllMjkzNjdhOWZkNDNiY2FkMDMyOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTk5Nzc3ZmQ0YTgwY2VjNzFkOTFiYzcyNzgyNTkyZTFkMjFlZjZiMGI3ODg0MzJlNmE1NTYxODEyYWUzZGQyOCJ9"
+          "version": "repo-lines-v1:sha256:0c7e02fd8ea107742e7050b97009206600a0ab2f8dc057ef8e8a906114934c4e:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMzI4OTZhNDM5ZWIyYzMzYWQ0ZmY3MWYzMzhmYWQ2ODMwMGJiN2Q5NjE3M2I0MTI5ZGJkMWUwNjZiMjIyZGNiZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiN2Y2YjAyZmMxYmFlNTM3ZWM5YjZjZDkwZjY3NmM1NDUwMzFlMTJjZGQxNjllMjkzNjdhOWZkNDNiY2FkMDMyOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYmNiNWIwOTlhMGQxMTUwNjliZWYzOTA3ZTM5MTFkMTM2YWZkMWE0YzIxNjQzYWI1ODIwMDE2YWMzNTZmMGNjMyJ9"
         },
         {
-          "resource": "repo://internal/audit/audit.go#L150-L173",
-          "version": "repo-lines-v1:sha256:491e2f83e01d1411cd540683210909c33a2eaa3bde97731abc1725acda147c1e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZlZDhiMjUxM2E4MjEzN2JkYTA3YjExODAyNDVkNjhmMTk1ODRhY2ExZjlhMjFkY2FkOWY3NTM0OGZhMjkzYWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM2MjczYzdlOGYwMDYyMzVhOGM2OTI3NWUwOWNmMjJlMWY4YTYzOWUyYjFiNjk2ZGI0NzMyNzM2MzAyMjFlMTYifQ"
-        },
-        {
-          "resource": "repo://internal/audit/audit.go#L86-L99",
-          "version": "repo-lines-v1:sha256:762f1df55ab6523d25127fc7788e50891a28f27d4b4c6fdc51683d2f0d0f738c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEzNWFmOTRlNWI5YjNlNmE0YzFjNWM2YzU1YWM0OGFmNGQ0Yzc5MDczMmY5ODBkMmUwNzA2YWI1ZDQyOGMxZDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjljMjNmZTU4MjNmNTBjYzU1ZTU1MjA0YzViODgzNTlhMWFhMzAwZjhhOTkxYzUzNGFlOGYwMTRjY2U0NTYyZDgifQ"
+          "resource": "repo://internal/audit/audit.go#L208-L217",
+          "version": "repo-lines-v1:sha256:76e611f2721291d2775d794dbaa0022f8fec8717f80cb56fd7fbfa44e0f3f60c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg3Yjk5MDhjNjc0ODhmNTI1NTIxN2RhODIzMzcxNjRhOGM1YWUyNGQzYTBlODE0NzM5ZDM3OWNiYThjYmZlYWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU4MmVjZjE0ZjQ5ODE1OTVlNTYwMjcyYjRhYWQ4YmM2YTEwZTYzMDcyNWUxYmVhODgxYTQzOWY0MmI4M2E0NWUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA2ODg3NmYxZDY1ZmE1MGY3MGEwZjY0MDYyM2IzZGYzYWI4ZTExNWUxMGMxYWI0ZDdjZDJiZmE2Zjc4YzYyMWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAifQ"
         }
       ]
     },
     {
       "id": "claim_8f827cfdce284a4abcf5c5edad68e55e",
-      "statement": "roundTrip registers its pending response channel before calling Send, so a fast upstream response cannot be missed, and the read loop closes all pending channels when the transport closes to unblock callers.",
+      "statement": "roundTrip registers its pending response channel before calling Send so fast responses cannot be lost, and readLoop closes all pending channels when the transport closes to unblock callers.",
       "evidence": [
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L334-L367",
-          "version": "repo-lines-v1:sha256:7307caff22c3079f371883df029f69378130a92b81a20533ca101c8deda50ba1:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkzYmI1NDgwMDg5OGE3Njc1YWM4OTgyYTAxOTBlMjFlYjFmODE0MTJhYzQ3MjExNzE1OThiZWU4OTY4NmI1ZGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM4NzU3N2ZjYzlhN2U2NTYwYjQzZTZlMTYyY2NkZDNiYWNmZGE5MTNmM2I0M2FjZDc0MmRhMmU4Njk0MzY2YWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZmNWZkNjk0ZWVjMTlkNDNhNTVlNTQyZDM4MzNlNThiMzlhYzRmOWI0Yjc2NDZhNjE3NzAyMTA5YzdiYmE5YWQifQ"
+          "resource": "repo://internal/multiplexer/multiplexer.go#L548-L596",
+          "version": "repo-lines-v1:sha256:a70781aab372eb6e2110912caa07aa1c5424072e9962a193359e3000e06e564b:eyJzZWxlY3RlZExpbmVDb3VudCI6NDksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkzYmI1NDgwMDg5OGE3Njc1YWM4OTgyYTAxOTBlMjFlYjFmODE0MTJhYzQ3MjExNzE1OThiZWU4OTY4NmI1ZGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZkY2FhZGMxNDMzYTczZjYwNmU5NTg4NDk1ZjQzMDNmZjA0Mzg4NTVlNzdiZjE5NGNjODY1NGI1NDI1M2M1MDQifQ"
         },
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L388-L432",
-          "version": "repo-lines-v1:sha256:154bcfe2f82636902e71e92f6bee44bddeb9b67e8ad63b02b8bf19f5a93c3484:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJiMTRmMmUxYTA4Y2Q2YmVhNGE5YWE3ODBiNDdlNGY1ZWI3ODU2NjUzYjk4NDFlY2YzNDNlYWNkODAzZGQxNTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE4NmI1YjAxOTE0YWYxNDQ2MGQxNjg0OTBkY2JjZjNhMTE5NWFmM2Y1ZDA5ZDUzYWUxZjI2NGYxMWE2Y2YzZjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVhYmRiYThiZWJjN2ZmNTBkMDJmOTQyYjYyYWMzYmMzY2IxNzlmODFiMmUwMjZjYjBhN2I4Nzk1MjYwZDJiNzUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg2MmNkODg1MzUxMzdhMGM0ZjFmODU1ZDhhNDdlZWU1YjY4NzQ0ODEyZTIxOTQ1MDAzZDUxYjJhNDk1NzRiNDAifQ"
+          "resource": "repo://internal/multiplexer/multiplexer.go#L616-L658",
+          "version": "repo-lines-v1:sha256:c1e7c1192239b794eaf595aa95f151f13f213f718ff30ad7c98012b4bf180213:eyJzZWxlY3RlZExpbmVDb3VudCI6NDMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJiMTRmMmUxYTA4Y2Q2YmVhNGE5YWE3ODBiNDdlNGY1ZWI3ODU2NjUzYjk4NDFlY2YzNDNlYWNkODAzZGQxNTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVhYmRiYThiZWJjN2ZmNTBkMDJmOTQyYjYyYWMzYmMzY2IxNzlmODFiMmUwMjZjYjBhN2I4Nzk1MjYwZDJiNzUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk4NDk5NDYwZDMyYWYyZDg5ODVlOTdlZTYxMmE4MTMzNmE4ZTM2OWM0NDEyMDIyOTkyZjExZmNiOTllOGI2ZWEifQ"
         }
       ]
     },
     {
       "id": "claim_2905a984aad94e70959a44d562bfb423",
-      "statement": "The streamable HTTP transport starts no goroutine and never writes to its Done channel (only Close closes it), so HTTP upstream liveness is not monitored by the supervisor exit watcher.",
+      "statement": "StreamableHTTPTransport starts no background goroutine and only closes its Done channel in Close, so HTTP upstream liveness is not monitored asynchronously by the supervisor.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/http.go#L155-L159",
-          "version": "repo-lines-v1:sha256:48becadf26b63917e766fef5932fd2c8aace4592f2c763708596c19f0581679a:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMWY3NzkxM2U1NWY3MjIyZmJiMDY2MjliN2YwNWY4MGQ5ZTcyOGRiMWUzZjA0ZTU4NmQzZTk1MTYxMmViYjZmNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMDczYjEyNGMxN2MyMDEwYmRkNWQxOWJjNTEzMDg1NTQ5NzM0NGI4M2UxOTJmZDE5M2Q2OGE0MmYyODVhYzZlNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+          "resource": "repo://internal/transport/http.go#L189-L195",
+          "version": "repo-lines-v1:sha256:d81a8e10bc7ea3d620f9a1379bb75ba0f1877f256b1ee01fac268edb1f264cf0:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTVjY2VhYzg0ZWFiZjA3Yzc3ZGQ1ZmVjYTlkZmUwMDk1ZGIyOWY0YjhlZWNkMzIyNjMxOTIyNDRlNzdhNmM1NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODcwMjg3ZjZiYjJkNjdhOGFkYzZmYTcyZTM0NjUxNTdhNDQyMGMzMTk5YTQwOTViMjMzODViYzY0ZjhkMmRkYiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
         },
         {
-          "resource": "repo://internal/transport/http.go#L24-L44",
-          "version": "repo-lines-v1:sha256:35c0434d00499de3c94aae097063508572cf3df0e3a4f53e98d1d4bff590ec16:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYzZTVjMmYxYzg5YzU3YjJjYWYwNzYxNmQ4OTg5YmJiOTAxNzBmM2UzZDBlZjVkN2YyMDY1Yjk2YzU0YTg0MGIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg4YzYxYWUwMzMwY2VjMjU2ZTYyOThhYjM0MWM1YjRhZTA0N2RmMWQ5NWExN2MwYjk4NTgyM2RmNzFlZmM1ZjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE0MGZkZmNlNmNmNGU3ZWQwOWFkMDBlYWQ3YzliYzYyMmRiMjcyNzZlMDc4MWRhZGMwN2RiZWU0ZTVmYTg1ZDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAifQ"
+          "resource": "repo://internal/transport/http.go#L24-L45",
+          "version": "repo-lines-v1:sha256:921eced47fed8ea45127dcefe653b17b289e813a12ae0808479dfc18273017d5:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI3ZTc3NzcwYzc4ZGU4OTc3MGMxNGQwNmE3MTJkNjJiNGIyZjc1NGQ0Zjg5MWZkNmI1ZjU5MzE0OWQ1MTNhNDYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZmYzBhYzBlNjRkNzJhMjAwMmNhOGUxYjNmY2U1YzQ3MDZkM2FhNGVkNDQ0YWJkYTRlN2Q4ZGM4MzU4ODFiZTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFjNjIyMjgzZGEwZTljOThmYmYxMjc4ZDY3OGI5YmQyY2QzNDAyNDFhYzIzMzcyM2MzNDM0YTM1NDY1ODRiMjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg2YjdiYzE2NzQ5ZmEwZTA1MmJkNDIwNDA4MzIxM2M3Y2QzZGU1MDFiZmQzOWNiNTY5MTk0ZTlhNzM1OTU5YzgifQ"
         }
       ]
     },
@@ -93,22 +93,36 @@
       ]
     },
     {
-      "id": "claim_2963873f6b3c465aa50578e13da28800",
-      "statement": "Logger.Close closes the event channel while an in-flight request may still call Record, creating a send-on-closed-channel panic window because shutdown order closes the audit logger before HTTP handlers finish draining.",
+      "id": "claim_e0fbc32b4b5f4324869d030e17056ddc",
+      "statement": "Logger.Record and Logger.Close synchronize via sendMu sync.RWMutex and closeOnce, and Daemon.Run drains mcpServer.Shutdown before calling auditLog.Close, preventing send-on-closed-channel panics on shutdown.",
       "evidence": [
         {
-          "resource": "repo://internal/audit/audit.go#L132-L148",
-          "version": "repo-lines-v1:sha256:d6cb91a81ab61fb5f73a69cfff0dd3ea2c58e81f69a4c5dec7a0c38e55f1e599:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcwZWFkMGY2YjYwNTlmMzkxYzQ5NTcyMjNkYjgyMTFmZWY5Y2U0NjRjYTgyMGI0ZDYzOWQzMjBlNzQ2MzFiM2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY1MDc5MzU0MTBmYjI3YTE2YTJmYWQ5MzlmM2FjM2M3MDU4OGFkZTZjZDZmYmM0MWVkZWUyOWIxZTBiYzY4NGQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI3ZjM3NzlhMjQ4ODcxM2RlNmUxNTUxNzFlNzJiMzQ1MDVmNTBmYTEzMDlkNWU5Yjc3YjMxNjNmNmQ2NDY5YTMifQ"
+          "resource": "repo://internal/audit/audit.go#L116-L129",
+          "version": "repo-lines-v1:sha256:bf03b89fa3df882420e022031ed1f9fe5f22f5b6790ade927d044328c35537c1:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEzNWFmOTRlNWI5YjNlNmE0YzFjNWM2YzU1YWM0OGFmNGQ0Yzc5MDczMmY5ODBkMmUwNzA2YWI1ZDQyOGMxZDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjljMjNmZTU4MjNmNTBjYzU1ZTU1MjA0YzViODgzNTlhMWFhMzAwZjhhOTkxYzUzNGFlOGYwMTRjY2U0NTYyZDgifQ"
         },
         {
-          "resource": "repo://internal/daemon/daemon.go#L156-L162",
-          "version": "repo-lines-v1:sha256:51c96c3ec0e961fa0d7a748c616cc95b3d975305f15210f1add88821b6fefaa8:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjExYWMyNjM3OWIzYTYwYThiZTg2ZDY0YWI0MDMzOWM0MjY1ZWFjNWJlMDYzMDU5MGUxODQ2YjZkODcwYTcxYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYjJlNWMzMTZjMDE5OWE2MTYyZmZkYmIwNmJjMGZiMGNkM2M4NDA3MzQzNDg3YzY4ZDRiMzkwZjFkZTYwNjZmZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMTg2YzU5OWRjMjQzMWRjZTI0ZjcwNmNhNWNiYTFmMjgxZjU5NTk1NzFhZmEwNGMyMWI2ZjU1ZTkyYzUyMGQ4MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTMwMzMxZWVlYTlmNDliYTE0ZWMwMGIxNmI2MWRhZjIzM2JmNWY2ZTJlYmM5MTRiOTFkNDljZWU1YTQzZWU5NyJ9"
+          "resource": "repo://internal/audit/audit.go#L166-L187",
+          "version": "repo-lines-v1:sha256:81402401617470df189536525b6f0ba868bcce19b8236e0fe8176c3f2712f866:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcwZWFkMGY2YjYwNTlmMzkxYzQ5NTcyMjNkYjgyMTFmZWY5Y2U0NjRjYTgyMGI0ZDYzOWQzMjBlNzQ2MzFiM2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY1MDc5MzU0MTBmYjI3YTE2YTJmYWQ5MzlmM2FjM2M3MDU4OGFkZTZjZDZmYmM0MWVkZWUyOWIxZTBiYzY4NGQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI3ZjM3NzlhMjQ4ODcxM2RlNmUxNTUxNzFlNzJiMzQ1MDVmNTBmYTEzMDlkNWU5Yjc3YjMxNjNmNmQ2NDY5YTMifQ"
+        },
+        {
+          "resource": "repo://internal/daemon/daemon.go#L285-L292",
+          "version": "repo-lines-v1:sha256:44f1356e9b071fd09457ccc18ff01dd7fa2885f9d8faba10a08b237d31eb6da2:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZGQwM2M4MzAxYTE0MDc1ZDA5ZjNjNjJlMTA4MjBkM2FjODFjNzJmOGRiZjdkNjMyZWM3MDFjM2NmZTU0YzUwMCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmYyMzQyY2NmOGMyOWQxNjcxY2ZkZDcyNmY1ZDBmOGIyZWZiMmYwYmRmMjVkYTI0OGM4NDEzNzgwM2ViNjU1MyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZDM1MjZmNDA1ZjZjZDYwZWUxNTFhNTJkNWQzODdhZTkxMzEwOTRkNzQyMzVjMDgxOGJhMDcxZjM2Y2QwZGRlNCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_9865d1f5d555450bb54a76ffa519d3f0",
+      "statement": "detector.Service separates stdio frame serialization (ioMu) from worker state (mu) and kills the child process group on context timeout so Healthy and Close never deadlock on hung workers.",
+      "evidence": [
+        {
+          "resource": "repo://internal/detector/detector.go#L278-L374",
+          "version": "repo-lines-v1:sha256:872a654ad4ebb972bea305966d83288bb5f6205e1921dbfc687a8c7270838355:eyJzZWxlY3RlZExpbmVDb3VudCI6OTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNlYjQ5OTAyYzMzY2NkYmFjYTM2Njc3NTIxNGE5NjEyYzlkYTc1OTI5ZmE2NjhhYTY5YmFhN2UyZjlhZGRmNzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImRhYzZkNDM1ZjU5ZDU5ZDM4ZWQ4YWZlZTBmOWY0NzM5NGQwOWUyM2E4NjAyNzhhOTBlYTdiNjgwYzYwNWM3ZTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-18T17:36:46.955Z"
+    "at": "2026-11-25T20:45:46.386Z"
   }
 }

@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:3ced85352bed8bf418ad60f7dc0a7d25381e984b7941233a91a9c50bd4f8380d",
+  "claims": [
+    {
+      "id": "claim_7d7042c99e504e8f92555472a4bb7951",
+      "statement": "hitl.Gate.WaitApproval suspends ActionSuspend tool calls in g.pending with DLP-scrubbed 1024-byte previews, emits a SUSPEND audit event, optionally runs notify-send, and fails closed with ActionDeny (-32013) on denial, timeout (default 120s), or caller disconnect.",
+      "evidence": [
+        {
+          "resource": "repo://internal/hitl/gate.go#L63-L156",
+          "version": "repo-lines-v1:sha256:e8fc2ee4d927f52fa7423382de02778d3f08d3ab09ad998f77d661bae82871e8:eyJzZWxlY3RlZExpbmVDb3VudCI6OTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYzNWIzYzY0NDJlNzY5YzAyMzU2MzY5YWVkZjcxMDAxZTI3NjdhNWQ2NjgyNzQ1YjBiNDc2MDgwMTdhYWRlNGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVlNDllNGEyMzU4MmNmYTUzNWM4NTZlYmQ0NDNiM2UyNDgyOTQzN2M3Y2NiOTY1ZWU0NmEyNTc0YmQxNzYxZjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImMwZTdkMWZhZTFmZTA4MTRmYmEzZTA3N2ZjNTIzODNmNDBmMWYxYTRjZTFlYTE2YmNjN2M5OTU1ZDk2MzEzZTYifQ"
+        },
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L330-L347",
+          "version": "repo-lines-v1:sha256:a60909ef9389eea99a03026bea14dfaa189b721b59410fc5024a49f4136ffa90:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNiYWU4ODMzNjJkOWVlMDA3Y2ZhOTNiNWY3ZjQ1YjcxZmI5ZWY3Nzk2MTMxNzVjZDhiNTlkMmY2N2YyNmJhYTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyZjJmZjVmZWVjNjBmNTg3YzhmYWU0ZTg3ZjgwOWE2NjFjZmZlZDZiNDdhYWU1ZjZkNmEyNjUzYWE4OTUyZWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcxYjQ1MTA1MzNkYmVmMzlkZmE0ZjM0OTQ1MmE5MDdjMTQ1YzIxYzE3MzdmMWQ4ODg5YjcwMmY4MDFmMzlmYmIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_762570a1e37e483987b65445b0f421d9",
+      "statement": "Operators inspect pending requests via Gate.List (outpost approvals ls) and resolve them via Gate.Decide (outpost approve / outpost deny); failed TOTP checks keep the call pending without consuming its response channel.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/approvals.go#L11-L91",
+          "version": "repo-lines-v1:sha256:7ff17323a07a5605aaad606aa776ff5ac97c2202360b7aa60bbef756dc3ff330:eyJzZWxlY3RlZExpbmVDb3VudCI6ODEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU4NWQyYzk1ZWNjNGJkNGQwYWU4NTBkMDI2YmUzOTBmNTc1Nzc4Yzc2ZmIzMjQ2YTlhZWM2YTVmYjVhNGEzMWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk0NDg0ZGIwNzE2OTc4OGNlM2UwNzVjMGVhOGM5ZDVmMDI0OTdlMzQxN2Y0OWFmMWI0NmU1MjNkYWE3MzA1MDQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU2NGM3OTI0Y2YzZDExN2FlNzA2N2E0YjU2MjJlNTM2YzA0YzA3ZDhjMTk0Mjk3MTk3OGQ0YTdmZDdmMTA4MDcifQ"
+        },
+        {
+          "resource": "repo://internal/hitl/gate.go#L158-L199",
+          "version": "repo-lines-v1:sha256:ddb4ebb5f627650cc5206e1e9aaa96ecab78562a85ce355b64fee6f8b309fa11:eyJzZWxlY3RlZExpbmVDb3VudCI6NDIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5ZTg3MTY3ZDYyZGVmYTEyZjRjZGQwZTc4OGE4NThiOTA2ZjE5M2UxOGU3YzIzOWYxNTdjMjdkMTgxMGY5ZDciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjUyNGRmMzJhY2U4YmFjMTM3M2ZkMDUyMzk5MzBlYTVkZDBhMjYyNWI2MzVlY2RjYWRmNmM1YTMwYzE0OTQ2ZjEifQ"
+        },
+        {
+          "resource": "repo://internal/hitl/hitl_test.go#L55-L86",
+          "version": "repo-lines-v1:sha256:3da7c591983b0a97b89ee96debc7ef2a957148682198b69e20b485e78d79abad:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU0ODk0NWU5N2YzZjY1MDFmMDNhM2JmYThkYmYzMTgyYWM0MDY4YTFkZGMyMTc1MWE4ZWM3ZTEzN2U1Y2M1NjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkxYTMxYWNhOTYxOGMyZTY1MTY3NzQ1OTdmYWE4ODYzYTUxNTI2OWRiOGM3MGJjNjM1N2MyZDFiZDk3OTYxNTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjljMTkxZWFlYzJjNmJiMmFhZGE5MjA2YmQwMDM3M2Y5MWFiZWQyZjJmODA2ODFjMWFmMDE1NTI2ODgxMzVlNDEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a33a6a915c5c4927b0930e269429b154",
+      "statement": "outpost totp init stores a 160-bit Base32 secret in the vault under __outpost_totp_secret, and ReplayProtectedVerifier validates 6-digit RFC 6238 codes across +-1 steps using subtle.ConstantTimeCompare while rejecting replayed step:code pairs.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/approvals.go#L93-L126",
+          "version": "repo-lines-v1:sha256:6ea129f059d453e917beaccece96faf41cc9fbcfc31239f7ba9f4d570934b196:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJhM2MyZWI5YWRkMTE2OTFjNzY5NGM1MmZmNDY4ZTYyZmY1Yjc1MjEyZmUwZGI0Yjg1MGFjNjFjMGNmMzk4NDgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmNWJmYTBmZjMyZTQ5NDA3MDZlMGQ2ZjcwNzExMjYyYjdhYzkzNjI0OTM3YTdjMDE1YzVhYWUxMmYwZWExMWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJhYTE4YmNiNDE3ZTJkZTVmMTFmOTEzNGY5NGNiZjExZmQyNzI2MDYzOWQ0ZTg4NTZiZDc1NTY1OTg4NTZjYWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+        },
+        {
+          "resource": "repo://internal/hitl/hitl_test.go#L88-L91",
+          "version": "repo-lines-v1:sha256:8d0279e6782badfcf8aa11f9bb50c4b4c5bbd508f84b038949b3c8c2a3724ab4:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDFjNTIzMzJjODVjYzMxYmI4NGUxNzFiZDAwNmIyZWM2MTNlYTFmMzRkYmVkNjU2ZGNhODVjMmE0ZWRmMjQyNiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMDRhNjgxMGY5N2VjM2JkMDUwYWUyOTY0NGRkNDlkYmYyMzFhZTEzMzZkYTJiOWRjZTQ3NWFlZTVmNzcyZDliZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjEsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSJ9"
+        },
+        {
+          "resource": "repo://internal/hitl/totp.go#L17-L115",
+          "version": "repo-lines-v1:sha256:57f59980b85a0a98037d6db15bdc38ef2b7d21ca5917e93a51942f6bc793791c:eyJzZWxlY3RlZExpbmVDb3VudCI6OTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQwZDk4NmIwZGY3ZTljNDdhYTc4MmIwNjYwOTQ2OWJjOGVlY2E0NzYxMmI4MzhjZjgyOWRkYTRiY2RkZDMzMjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc5ZWRkNzJiYTZiNDAwODNjZTk1MjY5ZmE1NmZjZjNhYzFiZDk4MjIxYWE2NjIxYTY4M2Y3ZDU2MzJiYjIxZDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-11-25T20:45:46.386Z"
+  }
+}

@@ -1,11 +1,11 @@
 ---
 type: architecture
 title: Architecture overview
-description: How Outpost is assembled from a single Go binary into ingress, multiplexer, supervisor, interceptor, vault, audit and control-plane packages, and which boundaries the code actually enforces.
-tags: [architecture, packages, layering, daemon, mcp-proxy]
+description: How Outpost v2.0.0 is assembled into a zero-trust MCP security gateway across core, firewall pipeline, sandbox/transport, ONNX detector sidecar, and daemon composition root.
+tags: [architecture, packages, layering, daemon, mcp-proxy, security]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-18T17:36:46.955Z
+    at: 2026-11-25T20:45:46.386Z
 sources:
   - id: openwiki-source-26b8d16bf1495252d8124854
     resource: repo://internal/core/doc.go
@@ -19,171 +19,136 @@ sources:
     resource: repo://internal/multiplexer/multiplexer.go
   - id: openwiki-source-d188bfa473f4942a6435c205
     resource: repo://internal/transport/factory.go
-generated: { by: "opencode", at: "2026-11-18T17:36:46.955Z" }
+generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
 ---
 
 # Architecture overview
 
-Outpost is one Go binary (`outpost`) that runs as a long-lived daemon. It accepts MCP
-JSON-RPC over HTTP, translates each request into a call against one configured upstream
-MCP server, applies an authorization rule before the call leaves the process, and records
-the outcome to an audit log.
+Outpost is a single Go binary (`outpost`) paired with an optional Rust ONNX sidecar (`outpost-detector`) that runs as a long-lived MCP security firewall. It accepts MCP JSON-RPC 2.0 over hardened Streamable HTTP, authenticates clients and binds sessions, enforces pre-execution security and policy controls, proxies tool discovery and tool execution across local (`stdio`) and remote (`streamable_http`) upstreams, isolates child servers at the kernel level, and records tamper-evident audit logs.
 
-It is a *tool* proxy. The gateway advertises exactly one MCP capability, `tools`
-([`multiplexer.go`](../../internal/multiplexer/multiplexer.go) `handleInitialize`), and
-dispatches exactly four methods. Everything else — prompts, resources, sampling,
-completions, OAuth, prompt-injection scanning, capability pinning — is absent from this
-tree. `README.md` documents a larger design that was removed; treat the source as the only
-authority.
+It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiplexer/multiplexer.go#L152-L166) advertises only `capabilities.tools` (`listChanged: false`), [`HandleMessage`](../../internal/multiplexer/multiplexer.go#L121-L150) dispatches only `initialize`, `ping`, `tools/list`, and `tools/call` (returning `-32601` for any other method), and unsolicited server-initiated RPC requests are isolated and rejected with `-32015`.
 
-## Scope of this implementation
+## Scope of Outpost v2.0.0
 
 | Capability | State in this tree |
 | --- | --- |
-| MCP ingress over stateless HTTP POST | implemented |
-| MCP ingress over stdio | not implemented |
-| Gateways `tools/list` and `tools/call` | implemented |
-| Namespacing as `upstream__tool` | implemented, separator hardcoded |
-| Per-client policy profiles | implemented |
-| Bubblewrap sandbox for stdio upstreams | implemented, opt-in per upstream |
-| AES-256-GCM secret vault with `secret://` refs | implemented |
-| JSONL audit trail + OTLP trace export | implemented |
-| Unix-socket control plane | implemented |
-| Prompts, resources, completions | not implemented |
-| OAuth / dynamic client registration | not implemented |
-| Prompt-injection or content inspection | not implemented |
-| Metrics endpoint, `/events` SSE bus | not implemented |
-| Capability baselines / quarantine | not implemented |
+| Hardened Streamable HTTP ingress (`POST /mcp`, Host/Origin checks, 413 limits) | implemented |
+| `GET /mcp` SSE stream / downstream stdio ingress | not implemented (`GET /mcp` returns `405`) |
+| `tools/list` & `tools/call` multiplexing with `<upstream>__<tool>` namespacing | implemented, separator `__` constant |
+| Pre-boot static config & `mcp.json` security auditing | implemented (`internal/staticaudit`) |
+| Discovery Unicode/ANSI sanitization, schema risk compiler & HMAC TOFU pinning | implemented (`sanitizer`, `compiler`, `tofu`, `discovery`) |
+| Token buckets, canonical loop breaker & `TIER_1+` retry idempotency cache | implemented (`internal/ratelimit`) |
+| Recursive multi-encoding argument inspection (path, SSRF, SQL, shell) | implemented (`internal/inspector`) |
+| Cross-turn Tier-1 taint + Tier-2 ONNX MaxSim + monotonic IFC risk FSM | implemented (`taint`, `session`, `detector`) |
+| HITL yield/resume approvals + replay-protected TOTP for destructive ops | implemented (`internal/hitl`) |
+| Outbound DLP (Vault Aho-Corasick, regexes, entropy, size limits) | implemented (`internal/dlp`) |
+| Linux `bwrap` + seccomp-bpf + Landlock + UDS netns egress proxy + `!linux` stubs | implemented (`internal/sandbox`) |
+| Outbound `SafeDialer` DNS pinning, mTLS & RFC 8707 OAuth 2.1 broker | implemented (`transport`, `broker`) |
+| Ed25519 hash-chained audit trail & W3C `traceparent` OTLP spans | implemented (`internal/audit`) |
+| Prompts, resources, completions, downstream OAuth, WASM, Prometheus `/metrics` | not implemented |
 
 ## Process topology
 
 ```
-                        TCP 127.0.0.1:8080
-   MCP client ────────────────► ┌──────────────────────────────────────────┐
-   (Bearer token)               │ cmd/outpost → internal/cli → daemon.Run  │
-                                │                                          │
-                                │  internal/ingress   POST /mcp            │
-                                │        │                                 │
-                                │        ▼                                 │
-                                │  internal/multiplexer                    │
-                                │   initialize · ping · tools/list · call  │
-                                │        │              ▲                  │
-                                │        │ RunRequest   │ RunResponse      │
-                                │        ▼              │                  │
-                                │  internal/interceptor (policy pipeline)  │
-                                │        │                                 │
-                                │        ▼                                 │
-                                │  internal/supervisor  (one per upstream) │
-                                │        │                                 │
-                                │        ▼                                 │
-                                │  internal/transport  stdio | http        │
-                                └────────┬───────────────────┬─────────────┘
-                                         │                   │
-                                   bwrap child          remote MCP
-                                   (stdio MCP)          (Streamable HTTP)
+                          TCP 127.0.0.1:8080 (Host/Origin checked)
+   MCP Agent ───────────────────► ┌──────────────────────────────────────────────┐
+   (Bearer + Mcp-Session-Id)      │ cmd/outpost ─► internal/cli ─► daemon.Run   │
+                                  │                                              │
+                                  │  internal/ingress  (POST /mcp, strict RPC)   │
+                                  │         │                                    │
+                                  │         ▼                                    │
+                                  │  internal/multiplexer  (+ discovery & TOFU)  │
+                                  │   │                                    ▲     │
+                                  │   ├─► Forward Pipeline (OnRequest):    │     │
+                                  │   │     ratelimit ─► policy ─► inspector│    │
+                                  │   │     ─► taint ─► session            │     │
+                                  │   │       └─(ActionSuspend)─► hitl.Gate│     │
+                                  │   ├─► Reverse Pipeline (OnResponse): ──┘     │
+                                  │   │     sanitizer ─► dlp ─► session ─► taint │
+                                  │   │     ─► ratelimit                         │
+                                  │   ▼                                          │
+                                  │  internal/supervisor ──► internal/transport  │
+                                  └───────────┬─────────────────────┬────────────┘
+                                              │                     │
+                                    bwrap+seccomp+Landlock    SafeDialer+mTLS
+                                      + UDS egress proxy        + OAuth 2.1
+                                              ▼                     ▼
+                                      stdio MCP server       remote HTTP MCP
 
-   side channels: internal/audit (JSONL + OTLP), internal/secrets (vault),
-                  internal/control (unix socket /v1/*)
+   Side channels: internal/audit (Ed25519 JSONL + OTLP), internal/secrets (AES-GCM vault),
+                  internal/detector -> outpost-detector (ONNX stdio worker),
+                  internal/control (0600 unix socket /v1/*)
 ```
 
 ## Package map
 
-| Package | Responsibility | Key types | Internal imports |
-| --- | --- | --- | --- |
-| `internal/core` | Dependency-free domain vocabulary shared by every layer. | `JSONRPCMessage`, `JSONRPCError`, `CallContext`, `Decision`, `UpstreamState` | none |
-| `internal/config` | YAML schema, load/save, path expansion, defaults. | `Config`, `UpstreamConfig`, `PolicyProfile` | none |
-| `internal/secrets` | Encrypted secret store and `secret://` resolution. | `Vault` | none |
-| `internal/version` | Build metadata injected by `-ldflags`. | `Version`, `Commit`, `String()` | none |
-| `internal/transport` | Byte-level MCP framing over a child process or HTTP. | `UpstreamTransport`, `StdioTransport`, `StreamableHTTPTransport` | config |
-| `internal/supervisor` | Upstream process lifecycle, restart policy, idle reaping. | `Supervisor`, `managedUpstream` | config, control, core, secrets, transport |
-| `internal/interceptor` | Pre/post call policy pipeline. | `Interceptor`, `Pipeline`, `PolicyInterceptor` | config, core, control |
-| `internal/multiplexer` | MCP gateway: method dispatch, namespacing, ID remapping, audit calls. | `Multiplexer`, `upstreamSession` | audit, core, interceptor, supervisor, transport |
-| `internal/audit` | Asynchronous audit writer, ring buffer, subscriber fan-out, OTLP export. | `Event`, `Logger`, `otlpExporter` | none |
-| `internal/ingress` | HTTP routes and bearer authentication. | `HTTPHandler` | core, interceptor, multiplexer |
-| `internal/control` | Unix-socket HTTP API and its client. | `Controller`, `Server`, `Client`, `DaemonStatus` | audit, core |
-| `internal/daemon` | Composition root: wires every subsystem and owns process lifetime. | `Daemon` | audit, config, control, ingress, interceptor, multiplexer, secrets, supervisor, transport |
-| `internal/cli` | Cobra command tree and output formatting. | `Options` | config, control, daemon, interceptor, secrets, version |
+### Foundation (zero internal dependencies)
 
-Two rules are visible in the import graph and worth preserving:
+| Package | Responsibility | Key types |
+| --- | --- | --- |
+| `internal/core` | Domain vocabulary, JSON-RPC frames, IFC/risk types, security error codes, RFC 8785 JCS canonicalization | `JSONRPCMessage`, `CallContext`, `Decision`, `BlastRadius`, `Sensitivity`, `TrustLevel`, `CanonicalizeJSON` |
+| `internal/config` | YAML configuration schema, path expansion, defaults, atomic save | `Config`, `UpstreamConfig`, `SandboxConfig`, `PolicyProfile`, `SecurityConfig` |
+| `internal/secrets` | AES-256-GCM credential vault, inline/exact `secret://` resolution, HKDF subkeys | `Vault` |
+| `internal/version` | Build-time semantic version and commit metadata (`-ldflags`) | `Version`, `Commit`, `String()` |
 
-- `core`, `config`, `secrets`, `version` and `audit` import nothing else from the module.
-  `core/doc.go` states the intent: "Everything imports core, core imports nothing internal."
-- Only `daemon` imports the full set. Nothing imports `daemon` except `cli` and
-  `cmd/outpost`, so the composition root stays a leaf.
+### Security engines, transports & infrastructure
 
-`internal/daemon` is therefore the only place where wiring decisions live. If you need to
-know what Outpost runs, read `daemon.New`.
+| Package | Responsibility | Internal imports |
+| --- | --- | --- |
+| `internal/staticaudit` | Static pre-boot security scanner for `outpost.yaml` and external `mcp.json` | `config`, `secrets` |
+| `internal/audit` | Async JSONL logger, Ed25519 hash-chain signing/verification, ring buffer, OTLP exporter | `core` |
+| `internal/sanitizer` | Linear-pass Unicode smuggling & ANSI escape stripper | `core` |
+| `internal/compiler` | Adversarial schema-to-`BlastRadius` tier & `ExfilSink` compiler | `config`, `core` |
+| `internal/tofu` | HMAC-SHA256 authenticated TOFU pin persistence and rug-pull quarantine | `core` |
+| `internal/transport` | `stdio` (`bwrap`), `streamable_http`, `SafeDialer` SSRF IP pinning, mTLS | `config` |
+| `internal/broker` | RFC 8707 audience-bound OAuth 2.1 `client_credentials` & token exchange | `config`, `secrets`, `transport` |
+| `internal/sandbox` | Linux seccomp-bpf, Landlock VFS, resource rlimits, UDS egress proxy, `!linux` stubs | `audit`, `config`, `transport` |
+| `internal/detector` | Heuristic injection scorer, `outpost-detector` ONNX stdio IPC, pinned model download | `config` |
+| `internal/inspector` | Recursive multi-encoding unwrapper, path/URL/SQL/shell inspection | `config`, `core` |
+| `internal/dlp` | Response size bounds, Vault Aho-Corasick matcher, regex & entropy credential redactor | `config`, `core`, `secrets` |
+| `internal/ratelimit` | Token buckets, canonical-arg loop breaker, `TIER_1+` idempotency cache | `config`, `core` |
+| `internal/taint` | Cross-turn entity/Base64/Salami/Winnowing shingle tracking & Tier-2 clause MaxSim | `config`, `core`, `inspector` |
+| `internal/session` | Lethal Trifecta IFC lattice & monotonic saturating risk FSM | `config`, `core`, `taint` |
+| `internal/control` | `0600` Unix socket HTTP API server, client, status/TOFU/approval/session DTOs | `audit`, `core` |
+| `internal/hitl` | Approval yield/resume gate, desktop notifications, replay-protected TOTP verifier | `audit`, `config`, `control`, `core`, `secrets` |
+| `internal/interceptor` | `Pipeline` orchestrator & `PolicyInterceptor` with fail-closed `max_tier` checks | `config`, `control`, `core` |
+| `internal/supervisor` | Upstream process lifecycle, backoff, circuit breaker, idle reaping, reload | `config`, `control`, `core`, `secrets`, `transport` |
+| `internal/multiplexer` | MCP dispatch, `ToolGuard`/`ApprovalWaiter` integration, server-RPC blocking | `audit`, `config`, `core`, `interceptor`, `supervisor`, `transport` |
+| `internal/discovery` | Combines `sanitizer`, `compiler`, and `tofu` into `multiplexer.ToolGuard` | `compiler`, `config`, `multiplexer`, `sanitizer`, `tofu` |
+| `internal/ingress` | Host/Origin hardening, strict scalar JSON-RPC validation, bearer auth, sessions | `core`, `interceptor`, `multiplexer` |
+| `internal/daemon` | Composition root wiring every security engine, transport hook, server, and signal | all subsystem packages |
+| `internal/cli` | Cobra CLI tree (`audit-config`, `tofu`, `approvals`, `totp`, `session`, `models`, etc.) | `audit`, `config`, `control`, `daemon`, `hitl`, `interceptor`, `sandbox`, `secrets`, `staticaudit`, `tofu`, `version` |
+| `detector/` (Rust) | Standalone `outpost-detector` binary serving ONNX injection & embedding inference | `ort`, `tokenizers`, `serde_json` |
+
+### Acyclic dependency invariants
+
+- `internal/core` imports nothing inside the module (`go.mod` only uses standard library + `cobra`, `yaml.v3`, `x/sys`, `x/time`).
+- Only `internal/daemon` acts as the composition root linking independent packages across interfaces (`transport.SandboxHook`, `transport.HeaderProvider`, `multiplexer.ToolGuard`, `multiplexer.ApprovalWaiter`, `taint.SemanticEmbedder`, `session.InjectionClassifier`, and `control.Controller`).
 
 ## Boot sequence
 
-`daemon.New` performs all construction before any listener opens
-([`daemon.go`](../../internal/daemon/daemon.go)):
+[`daemon.New`](../../internal/daemon/daemon.go#L63-L235) performs all construction and validation before opening any listening socket:
 
-1. `config.Load(configPath)` parses YAML into `*config.Config`.
-2. `secrets.OpenVault` reads the hex master key and returns a `Vault`. It does not
-   decrypt anything yet; each `ResolveMap` call reloads and decrypts the vault file.
-3. `audit.NewLogger` opens the JSONL file in append mode, preloads the last 100 events
-   into the ring, and starts the writer goroutine.
-4. The control socket path falls back to `cfg.Server.AdminSocket` when the CLI passed
-   an empty `--socket`.
-5. A default `transport.TransportFactory` closure is installed unless one is injected.
-   It closes over the daemon's config mutex so `Reload` can swap upstream definitions.
-6. `supervisor.New` creates one `managedUpstream` per configured upstream, all in
-   `STOPPED`, and starts the idle-reaper goroutine.
-7. A pipeline containing only `PolicyInterceptor` is built. The pipeline is the
-   extension seam for future interceptors.
-8. `multiplexer.New` receives the supervisor, pipeline, config getter and audit logger.
-9. `ingress.NewHTTPHandler` and `control.NewServer` are constructed; the control server
-   binds nothing until `Run`.
-10. The `http.Server` is created with a 10-second `ReadHeaderTimeout`.
+1. Loads `outpost.yaml` via `config.Load`; if `security.strict_audit_boot` is enabled, runs `staticaudit.AuditConfig` and aborts boot if any `CRITICAL` finding exists.
+2. Opens the AES-256-GCM vault (`secrets.OpenVault`).
+3. Loads or generates the Ed25519 signing keypair when `security.audit_sign.enabled` is true (`audit.LoadOrCreateSigner`), falling back to `<dir(master_key_path)>/audit.{key,pub}`, and starts `audit.NewSignedLogger`.
+4. Derives a 32-byte domain subkey via `vault.DeriveSubkey("outpost-tofu-hmac-v2", 32)` and opens `tofu.Store` when TOFU is enabled.
+5. Starts `detector.NewService` (launching `outpost-detector` if `security.detector.enabled` is true, honoring `fail_mode: closed | escalate | open`).
+6. Instantiates `broker.Manager`, `sandbox.NewManager`, and the `supervisor.Supervisor` with a transport factory closure reading `d.cfg` under `d.mu.RLock` and attaching `SandboxHook` and OAuth `HeaderProvider`.
+7. Constructs `dlp.Redactor`, `taint.Store` (wired to `detSvc`), `session.Manager` (wired to `detSvc` with `taintStore.ResetSession` callback on session expiry/reset), and `hitl.Gate`.
+8. Builds the 7-stage `interceptor.Pipeline`: `ratelimit`, `policy`, `argInspector`, `taint`, `session`, `dlp`, `sanitizer`.
+9. Attaches `discovery.Guard`, `hitl.Gate`, and `dlpRedactor.RedactText` to `multiplexer.Multiplexer`, then constructs `ingress.HTTPHandler`, the MCP `http.Server`, and `control.Server`.
 
-`daemon.Run` then installs signal handling, starts the control socket, calls
-`StartEager` for upstreams whose `lifecycle.mode` is `eager`, and blocks on the HTTP
-listener. See [Runtime model](runtime-model.md) for shutdown ordering.
+`daemon.Run` then starts `control.Server`, triggers `supervisor.StartEager`, and listens on HTTP until `SIGINT`/`SIGTERM`.
 
-## Layering consequences
+## Request and response interception model
 
-Because `multiplexer` depends on `supervisor`, `interceptor` and `audit`, it cannot be
-unit-tested without fakes for all three. The test file constructs exactly that: a
-`fakeMCPServer` implementing `transport.UpstreamTransport`, a real `Supervisor` over it,
-and a real `Pipeline`
-([`multiplexer_test.go`](../../internal/multiplexer/multiplexer_test.go)).
-
-Because `ingress` depends on `multiplexer` but `multiplexer` never imports `ingress`,
-the transport can be replaced (for example by an in-process stdio ingress) without
-touching the protocol core. There is no such transport in this tree yet.
-
-Because `control` depends only on `audit` and `core`, the daemon satisfies
-`control.Controller` structurally. `control.Server` never imports `daemon`, so the
-dependency points one way at the interface boundary.
-
-## Extension seams
-
-| Seam | Interface | Where to plug in |
-| --- | --- | --- |
-| New request/response policy | `interceptor.Interceptor` (`Name`, `OnRequest`, `OnResponse`) | append to `interceptor.NewPipeline` in `daemon.New` |
-| New upstream transport kind | `transport.UpstreamTransport` (`Start`, `Send`, `Receive`, `Done`, `PID`, `Close`) | extend `transport.Build` switch |
-| New control operation | `control.Controller` | add a `mux.HandleFunc` in `control.NewServer` |
-| New CLI command | Cobra command constructor returning `*cobra.Command` | add to `root.AddCommand` in `cli.NewRootCmd` |
-
-`Pipeline.RunResponse` iterates interceptors in reverse order, so a response passes
-through the same stack as an onion. `Pipeline.RunRequest` stops at the first decision
-whose action is neither empty nor `ALLOW`.
-
-## Deliberate limitations to keep in mind
-
-- The MCP protocol version is a constant (`2024-11-05`); Outpost does not negotiate.
-- The namespace separator is a constant `__`; there is no configuration key for it,
-  despite README examples.
-- `tools/list` fans out to every configured upstream, including disabled-by-state ones,
-  and silently drops upstreams that fail to answer within 30 seconds.
-- Only `tools/call` is audited. `tools/list` updates tool counts but writes no audit
-  event.
-- The HTTP ingress has no `/metrics` and no `/events`; the only observability surfaces
-  are the audit file, the OTLP exporter and the control socket.
+- **Forward (`Pipeline.RunRequest`):** Evaluates `ratelimit -> policy -> arg_inspector -> taint -> session_fsm` (`dlp` and `sanitizer` return `ALLOW`). `ActionDeny` short-circuits immediately; `ActionMutate` records mutations and continues; `ActionSuspend` latches across remaining deterministic validators so a later `ActionDeny` always overrides an interactive HITL prompt (`internal/interceptor/pipeline.go#L33-L74`).
+- **Reverse (`Pipeline.RunResponse`):** Traverses the same slice in reverse (`sanitizer -> dlp -> session_fsm -> taint -> ratelimit`), composing `ActionMutate` across stages (stripping hidden Unicode/ANSI before DLP redaction and updating risk/taint state with scrubbed text) (`internal/interceptor/pipeline.go#L76-L100`).
 
 ## See also
 
-- [Request lifecycle](request-lifecycle.md) — the same architecture seen as one request.
-- [Runtime model](runtime-model.md) — goroutines, locks and shutdown.
-- [Quickstart](../quickstart.md) — running the assembled system.
+- [Request lifecycle](request-lifecycle.md) — end-to-end `POST /mcp` sequence and failure matrix.
+- [Runtime model](runtime-model.md) — goroutines, lock domains, worker recovery, and shutdown ordering.
+- [Discovery sanitization, risk compiler and TOFU](../components/discovery-and-tofu.md) — `tools/list` firewall details.
+- [Quickstart](../quickstart.md) — running Outpost v2.0.0 from a fresh checkout.

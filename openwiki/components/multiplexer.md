@@ -1,296 +1,58 @@
 ---
 type: component
 title: MCP multiplexer
-description: The protocol core that implements the MCP handshake, namespaces upstream tools, demultiplexes concurrent upstream responses by ID, retries expired HTTP sessions and audits every tool call.
-tags: [mcp, protocol, namespacing, sessions, concurrency, jsonrpc]
+description: JSON-RPC gateway router, upstream__tool namespacing, discovery/TOFU and HITL security hooks, concurrent session ID remapping, unsolicited server-RPC isolation, and audit emission.
+tags: [multiplexer, jsonrpc, routing, namespacing, sessions, security-hooks]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-18T17:36:46.955Z
+    at: 2026-11-25T20:45:46.386Z
 sources:
   - id: openwiki-source-66a646f8ebad359251bd701d
     resource: repo://internal/multiplexer/multiplexer_test.go
   - id: openwiki-source-b055190e9812aca4e5c98ca8
     resource: repo://internal/multiplexer/multiplexer.go
-generated: { by: "opencode", at: "2026-11-18T17:36:46.955Z" }
+generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
 ---
 
 # MCP multiplexer
 
-`multiplexer.Multiplexer` is the only component that understands MCP. It owns the gateway
-handshake, the `upstream__tool` namespace, and the request/response correlation with each
-upstream. It does not own process lifecycle (the [supervisor](supervisor.md)) or bytes on the
-wire (the [transport](transport.md)).
-
-## Constants
-
-```go
-const (
-    mcpProtocolVersion = "2024-11-05"
-    toolNamespaceSep   = "__"
-    defaultCallTimeout = 45 * time.Second
-)
-```
-
-None of these are configurable. There is no protocol negotiation: Outpost claims
-`2024-11-05` to clients and requests the same version from upstreams regardless of what the
-upstream supports. An upstream that rejects the version fails the handshake.
-
-`tools/list` uses its own inline `30 * time.Second` per upstream, not
-`defaultCallTimeout`.
-
-## State
-
-```go
-type Multiplexer struct {
-    version    string
-    supervisor *supervisor.Supervisor
-    pipeline   *interceptor.Pipeline
-    getConfig  interceptor.ConfigProvider
-    audit      *audit.Logger
-
-    sessionsMu sync.Mutex
-    sessions   map[transport.UpstreamTransport]*upstreamSession
-}
-```
-
-The session map is keyed by the **transport interface value**, not by upstream name. That is
-what makes restarts clean: a restarted upstream gets a new transport pointer, so a new
-session is created and the old entry is pruned once its `Done()` channel closes.
-
-Pruning happens only inside `acquireSession`, so a daemon that stops making calls retains
-closed-session entries until the next call.
-
-```go
-type upstreamSession struct {
-    name      string
-    tr        transport.UpstreamTransport
-    nextID    atomic.Int64
-    pendingMu sync.Mutex
-    pending   map[int64]chan core.JSONRPCMessage
-    initMu    sync.Mutex
-    initialized bool
-}
-```
-
-Upstream request IDs start at 1 and increase monotonically per session. They are independent
-of client IDs, which are restored on the way back.
+`internal/multiplexer` sits between authenticated HTTP ingress and managed upstream transports. It handles protocol lifecycle methods locally, multiplexes `tools/list` and `tools/call` across heterogenous upstreams with `<upstream>__<tool>` namespacing, enforces pre/post-execution interceptors and discovery/HITL hooks, isolates unsolicited upstream requests, and feeds the audit stream.
 
 ## Method dispatch
 
-```go
-switch msg.Method {
-case "initialize": return m.handleInitialize(msg.ID), nil
-case "ping":       return okResponse(msg.ID, map[string]any{}), nil
-case "tools/list": return m.handleToolsList(ctx, clientID, msg.ID), nil
-case "tools/call": return m.handleToolsCall(ctx, clientID, msg, raw)
-default:           return errResponse(msg.ID, -32601, "method not supported by gateway: "+msg.Method), nil
-}
-```
+[`HandleMessage`](../../internal/multiplexer/multiplexer.go#L121-L150) accepts raw JSON-RPC 2.0 payloads:
+- Rejects non-`"2.0"` messages with `-32600`.
+- Forwards non-initialization notifications via `supervisor.BroadcastNotification` and returns `nil, nil` (signaling HTTP `202 Accepted` at ingress).
+- Responds locally to `initialize` (`protocolVersion: "2024-11-05"`, `capabilities.tools.listChanged: false`, `serverInfo.version: m.version`) and `ping` (`{}`).
+- Routes `tools/list` and `tools/call` concurrently to upstream servers; returns `-32601` (`Method not supported by gateway`) for unsupported methods.
 
-Anything else — `prompts/list`, `resources/read`, `completion/complete`, `logging/setLevel`,
-`sampling/createMessage` — is rejected. There is no partial support and no capability
-advertisement that would invite those calls.
+## `tools/list` discovery, compilation, and filtering
 
-## initialize
+[`syncUpstreamTools`](../../internal/multiplexer/multiplexer.go#L168-L211) queries each upstream (`30s` timeout), updates supervisor tool counts, and passes discovered tools through [`ToolGuard.InspectDiscoveredTools`](../../internal/multiplexer/multiplexer.go#L47-L52). [`MCPTool`](../../internal/multiplexer/multiplexer.go#L31-L36) preserves `name`, `description`, `inputSchema`, and `annotations` (scrubbed of hidden Unicode/ANSI characters), omitting unsupported extra fields such as `outputSchema`. Any tool flagged quarantined by TOFU emits a `DENY` audit record under `ClientID: "gateway"`.
 
-```json
-{
-  "protocolVersion": "2024-11-05",
-  "capabilities": {"tools": {"listChanged": false}},
-  "serverInfo": {"name": "outpost", "version": "<daemon version>"}
-}
-```
+[`handleToolsList`](../../internal/multiplexer/multiplexer.go#L213-L254) drops quarantined entries, checks [`interceptor.EvaluatePolicyWithTier`](../components/authorization.md) against the compiler's `meta.Tier`, namespaces surviving tools as `<upstream>__<tool>`, and silently skips unhealthy upstreams.
 
-`listChanged: false` is accurate: Outpost never emits
-`notifications/tools/list_changed`. The client must call `tools/list` again to observe
-changes.
+## `tools/call` execution & hook orchestration
 
-The handler ignores the client's requested protocol version and capabilities. A client that
-demands a different version will not be negotiated down; it either accepts the answer or
-disconnects.
+[`handleToolsCall`](../../internal/multiplexer/multiplexer.go#L256-L399) enforces a strict order on every tool invocation:
 
-## tools/list
+1. **Tool name & lattice metadata ([`multiplexer.go#L257-L299`](../../internal/multiplexer/multiplexer.go#L257-L299)):** Requires `<upstream>__<tool>` (`-32602` otherwise), extracts `RequestMeta` (`TraceID`, `SpanID`, `TraceParent`, `SessionID`, `IdempotencyKey`), and resolves upstream integrity/confidentiality labels via [`resolveUpstreamLattice`](../../internal/multiplexer/multiplexer.go#L401-L412) (unconfigured `Trust` defaults to `UNTRUSTED` for `streamable_http`, `!sandbox.enabled`, or `sandbox.network: true`, and `TRUSTED` for isolated stdio).
+2. **Cold-start TOFU & tier lookup ([`multiplexer.go#L301-L328`](../../internal/multiplexer/multiplexer.go#L301-L328)):** Calls `toolGuard.LookupTool`, serializing an initial `syncUpstreamTools` under `m.syncMu` if a direct `tools/call` arrives before `tools/list`. Quarantined tools fail immediately with `-32010` (`core.ErrCodeTOFURugPull`) and a `DENY` audit event.
+3. **Pre-execution pipeline & HITL yield/resume ([`multiplexer.go#L330-L347`](../../internal/multiplexer/multiplexer.go#L330-L347)):** Runs `m.pipeline.RunRequest`. Any resulting `ActionSuspend` waits synchronously on [`ApprovalWaiter.WaitApproval`](../../internal/multiplexer/multiplexer.go#L54-L57). Denials (or missing approval gate) audit `DENY` and return `blocked (<qualified>): <reason>` with the interceptor's JSON-RPC code before any supervisor call starts an upstream.
+4. **Idempotency cache short-circuit ([`multiplexer.go#L348-L356`](../../internal/multiplexer/multiplexer.go#L348-L356)):** When `ratelimit.Limiter` attaches `idempotency_cached_result`, replays the cached response with an `ALLOW` (`idempotency-cache-hit`) audit log without contacting the upstream.
+5. **Upstream forwarding & response onion pipeline ([`multiplexer.go#L359-L398`](../../internal/multiplexer/multiplexer.go#L359-L398)):** Acquires a session (`45s` timeout, `-32002` on failure), forwards with unprefixed tool name (`-32003` on transport error), rewrites `jsonrpc: "2.0"` and the caller's original `msg.ID`, runs `m.pipeline.RunResponse` (`-32004` / interceptor code on `ActionDeny`), and emits the final `ERROR` or `ALLOW` audit event via [`recordAudit`](../../internal/multiplexer/multiplexer.go#L414-L438) (applying `m.reasonScrubber`).
 
-```
-names := supervisor.UpstreamNames()          // sorted
-for each name (goroutine):
-    ctx, cancel := 30s
-    sess := acquireSession(name)             // may start on_demand upstream
-    resp := sess.roundTripWithRetry("tools/list", {})
-    if error → skip upstream silently
-    supervisor.SetToolCount(name, len(tools))
-    for each tool:
-        if policy denies (client, name, tool) → skip
-        tool.Name = name + "__" + tool.Name
-        append
-```
+## Concurrent sessions & server-initiated RPC isolation
 
-### Namespacing
+[`acquireSession`](../../internal/multiplexer/multiplexer.go#L440-L477) keys sessions in `m.sessions` by `transport.UpstreamTransport` interface pointer rather than upstream name, lazily deleting entries whose `Done()` channel has closed so restarts cleanly yield fresh handshakes ([`ensureInitialized`](../../internal/multiplexer/multiplexer.go#L510-L546)).
 
-The separator is inserted at the first level only. `filesystem` + `read_file` becomes
-`filesystem__read_file`. A tool already named `a__b` on upstream `x` becomes `x__a__b`, and
-`tools/call` splits it back into upstream `x`, tool `a__b`.
-
-### Field loss
-
-The intermediate type is:
-
-```go
-type mcpTool struct {
-    Name        string          `json:"name"`
-    Description string          `json:"description,omitempty"`
-    InputSchema json.RawMessage `json:"inputSchema,omitempty"`
-}
-```
-
-Only these three fields survive the round trip. If an upstream advertises `title`,
-`annotations`, `outputSchema`, `icons` or `_meta`, those fields are discarded before the
-client sees the list. `inputSchema` is passed through as raw JSON, so schema contents are
-preserved exactly.
-
-### Partial results
-
-Per-upstream failures are swallowed. A `tools/list` returns 200 even if every upstream is
-down, with `{"tools":[]}`. There is no `isError`, no warning field and no log line.
-
-The final array order depends on goroutine completion order; it is not sorted and not
-stable between calls.
-
-## tools/call
-
-### Validation
-
-`params.name` must be a non-empty string containing `__`. The first `__` splits upstream from
-tool. Missing params or an empty name yields `-32602`
-`invalid params: expected tool name`; a name without a separator yields `-32602`
-`invalid tool name "<name>": expected <upstream>__<tool>`.
-
-No check is made that the upstream exists at parse time; that happens in `acquireSession`.
-
-### Policy
-
-`pipeline.RunRequest` runs before session acquisition. A deny returns
-`policy denied (<qualified>): <reason>` with code `-32001` (or the interceptor's code when
-non-zero).
-
-### Forwarding
-
-```go
-upstreamParams := toolCallParams{
-    Name:      toolName,       // unprefixed
-    Arguments: params.Arguments,
-}
-```
-
-`toolCallParams` has only `name` and `arguments`, so `_meta`, `inputResponses`,
-`requestState`, `task` and any future parameter are dropped. The `arguments` payload is
-forwarded as an opaque `json.RawMessage`, so tool-specific fields are untouched, including
-their key order.
-
-The 45-second context covers acquisition, handshake and the call. If an on-demand upstream
-takes 40 seconds to start, the call has 5 seconds left.
-
-### Response
-
-The upstream `result` is forwarded byte-for-byte as JSON but re-wrapped: `jsonrpc` is forced
-to `2.0` and `id` is replaced with the client's original ID. An upstream error object is
-forwarded unchanged apart from the ID.
-
-### Retry
-
-`roundTripWithRetry` retries exactly once when the transport returns
-`transport.ErrSessionExpired`. It resets `initialized`, performs a new handshake, and repeats
-the request. This exists for Streamable HTTP servers that drop sessions on restart or
-timeout.
-
-## Response demultiplexing
-
-Each transport has one `readLoop` goroutine:
-
-```go
-for raw := range s.tr.Receive() {
-    unmarshal
-    if notification { continue }
-    var upID int64
-    if err := json.Unmarshal(msg.ID, &upID); err != nil { continue }
-    ch := pending[upID]; delete
-    if ch != nil { ch <- msg }
-}
-// transport closed
-for id, ch := range pending { delete; close(ch) }
-```
-
-Consequences:
-
-- Upstream **notifications are discarded**, not forwarded to clients. Progress, logging and
-  list-changed notifications from upstreams never reach an agent.
-- A response with a string ID, `null` ID or non-numeric ID is discarded, and the caller waits
-  until timeout.
-- An unknown numeric ID (already timed out) is ignored.
-- Closing the channel unblocks every waiter with
-  `upstream "<name>" closed connection mid-request`.
-
-`roundTrip` removes its own pending entry on context cancellation or send failure, so a slow
-upstream response arriving later finds no channel and is dropped.
-
-## Audit integration
-
-`recordAudit` is nil-safe. It fills an `audit.Event` from the call context:
-
-| Event field | Source |
-| --- | --- |
-| `timestamp` | `CallContext.StartTime` |
-| `trace_id` | random 8-byte hex generated per call |
-| `client_id` | authenticated client |
-| `method` | `tools/call` |
-| `upstream` | unprefixed upstream name |
-| `tool` | unprefixed tool name |
-| `verdict` | `ALLOW`, `DENY` or `ERROR` |
-| `reason` | denial or error text |
-| `duration_ms` | `time.Since(start)` |
-
-`tools/list` is not audited at all.
-
-## Error codes emitted here
-
-| Code | Constant use | Message |
-| --- | --- | --- |
-| `-32700` | parse | `parse error: invalid JSON-RPC payload` |
-| `-32601` | dispatch | `method not supported by gateway: <m>` |
-| `-32602` | params | `invalid params…` / `invalid tool name…` |
-| `-32001` | policy | `policy denied (<name>): <reason>` |
-| `-32002` | acquire | `upstream "<u>" unavailable: <err>` |
-| `-32003` | forward | `upstream execution error: <err>` |
-| `-32004` | response pipeline | `response blocked: <reason>` |
-
-`errResponse` substitutes `null` when the request had no ID, so error responses are always
-valid JSON-RPC.
-
-## Tests
-
-`internal/multiplexer/multiplexer_test.go` builds a `fakeMCPServer` transport that answers
-`initialize`, `tools/list` (two tools: `echo`, `secret_wipe`) and `tools/call` (echoes the
-name and arguments). It then asserts:
-
-1. A `tools/list` for a client whose profile allows only `alpha/echo` returns exactly one
-   tool named `alpha__echo`.
-2. Twenty concurrent `tools/call` requests with IDs 10–29 each receive a response carrying
-   their own ID, proving the pending-map demultiplexing under load.
-
-The test passes a nil audit logger, exercising the nil guard.
-
-## Known gaps
-
-- No batch requests; a top-level array fails to parse.
-- No request cancellation propagation: a client disconnect cancels only the local wait.
-- No upstream notifications forwarded, so downstream clients never learn about upstream tool
-  list changes.
-- No per-call concurrency limit; 1000 concurrent calls mean 1000 pending entries.
-- No capability schema validation; whatever the upstream advertises reaches the client
-  (minus dropped fields).
+[`upstreamSession.readLoop`](../../internal/multiplexer/multiplexer.go#L548-L596) remaps sequential atomic `int64` IDs (`nextID`) across concurrent callers and handles three incoming message classes:
+- **Notifications (`msg.IsNotification()`):** If `notifications/tools/list_changed`, invalidates cached compiler manifests via `toolGuard.InvalidateUpstream(s.name)`; all other upstream notifications are ignored.
+- **Unsolicited server requests (`msg.IsRequest()`):** Routed out-of-band to [`dispatchUpstreamRequest`](../../internal/multiplexer/multiplexer.go#L479-L508) instead of pending response channels, preventing rogue upstreams from hijacking an in-flight call's ID (tested in [`multiplexer_test.go#L168-L200`](../../internal/multiplexer/multiplexer_test.go#L168-L200)). `dispatchUpstreamRequest` logs a `DENY` audit record (`ClientID: "upstream:" + upstreamName`) and replies `-32015` (`core.ErrCodeBidirectional`).
+- **Responses (`msg.IsResponse()`):** Unmarshals integer `id` into `int64` and delivers to the awaiting caller channel (dropping malformed/non-int64 IDs).
 
 ## See also
 
-- [Request lifecycle](../architecture/request-lifecycle.md) — ordering with ingress and audit.
-- [Supervisor](supervisor.md) — how `acquireSession` starts upstreams.
-- [Transport](transport.md) — framing and session expiry.
+- [Request lifecycle](../architecture/request-lifecycle.md) — end-to-end flow and interceptor order.
+- [Discovery sanitization, risk compiler and TOFU](discovery-and-tofu.md) — `ToolGuard` implementation.
+- [HITL approvals and TOTP](hitl-approvals.md) — `ApprovalWaiter` implementation.

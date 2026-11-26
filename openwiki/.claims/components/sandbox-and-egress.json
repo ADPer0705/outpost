@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:59ff68494da879143089919843ea1754153921db0e7b99a437a06ccde836d3f4",
+  "claims": [
+    {
+      "id": "claim_6e6aab39171148dabcf6ec1fc4075a4b",
+      "statement": "sandbox.Manager.PrepareCommand attaches seccomp-bpf via FD 3 (--seccomp 3), binds a local EgressProxy Unix socket at /.outpost-egress.sock, and mounts the outpost binary at /.outpost-exec __sandbox-exec to enforce rlimits (RLIMIT_CORE=0, RLIMIT_NOFILE, RLIMIT_AS), Landlock, and loopback HTTP_PROXY bridging inside bwrap.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/sandbox_shim.go#L11-L24",
+          "version": "repo-lines-v1:sha256:e73ae7df67c7df12276e260e211fa5688cdc4cfbb2730980bc0ad8f4686038d6:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjMyNTA2NGFhZTJmN2JhZDk0YWZjZDAxNGM5NGRhOTA0YjEyOWU5N2QwNTcwOGJmMDU1MTU0ZjczZWY5M2M5MjQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk0NDg0ZGIwNzE2OTc4OGNlM2UwNzVjMGVhOGM5ZDVmMDI0OTdlMzQxN2Y0OWFmMWI0NmU1MjNkYWE3MzA1MDQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://internal/sandbox/manager.go#L48-L260",
+          "version": "repo-lines-v1:sha256:b71439a940c3b2b5f98890ebfaacb0834c940591432a731609c74d1451e46fdf:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEzLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIxNWMxODYwMzc2ZWFlNjA4ZWRkNGY1NzEzMzJhYTg1ZDIzMDhmMGVhMmQ3MGE1Njk1OWI0NmE3MTRiZmIwZjkyIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJiYzI0ZjgzZTc5ZjMwZTNlZjlhMTUwOWU4Njg2NGQxMGIxNDgwNWFhOWE4ZDBjZTM2ZGQ1NzNjNWVhM2YwNjFhIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIwY2MxZDkxZmQ2NTZhNzk0NmU3MDZiYTM4NThhNGNjMzFjMzcwY2ZmYTk4ODUzYjY3NTIyYzI3NjY2ZGRkZDk5IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJjMDgyYzRiMDA5YzYxOTU0NWYxZTEzMDBiNzkwOGEzZWI4MGU0MjA2YTE1MmY4MTFjODkxNGIxNmY5ZjQxZjNkIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_701002b53e0f4f31ae19ee96cf6b759e",
+      "statement": "BuildSeccompBPF generates a classic BPF filter matching x86_64 or aarch64 audit architectures and rejecting ptrace, mount, umount2, pivot_root, bpf, userfaultfd, kexec_load, perf_event_open, keyctl, add_key, request_key, init_module, finit_module, io_uring_setup, and AF_PACKET sockets with EPERM.",
+      "evidence": [
+        {
+          "resource": "repo://internal/sandbox/seccomp_linux.go#L43-L145",
+          "version": "repo-lines-v1:sha256:8af95f16ed9053bd07a6aad9e6429e4724e40cac61366b6ce1ba992d084b675d:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAzLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJkMGI3NDExMDMzODlhZmNkNmU1NzA2ZWMzN2M3YjU0ODE4ZWJlYjQ2YjMzN2U4NTk5Nzk0ZDIwNDdmNDZkZGQwIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJmMjk2NDA3OWMzYzVjODE1MjBlZjMzYTJiOWQyZTE1YTFiODRkNzI4MGRiODU5MGRjZDY1NzQ3ZTNlMDEyYTQwIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        }
+      ]
+    },
+    {
+      "id": "claim_75f49e0db2564da792b6445e9104b84c",
+      "statement": "ApplyLandlock probes Landlock ABI support (enabling TRUNCATE at ABI >= 3) and applies PR_SET_NO_NEW_PRIVS + LANDLOCK_RESTRICT_SELF across OS threads so write/create/truncate operations are confined strictly to rw_binds, /tmp, and /dev/null.",
+      "evidence": [
+        {
+          "resource": "repo://internal/sandbox/landlock_linux.go#L21-L150",
+          "version": "repo-lines-v1:sha256:89b601b28930f183bb18f09a2c8ef9933119fcb33ed883349db7b4a7849151df:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMwLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJiNTQwNDkyN2JmNjAyOTI0MzNhMjgyYjQxODM4NzMwMDIwNjU0M2YzYzBhY2I5Njc1YjZhMWJiNGU0NWNlMjQ5IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJmMjhiYTBlYzQ5YWQ0NGRkYTAxYTNlMGM1YjE0OGFlZGU3ZTllOTAxNzBkZTBlYjRlM2EyNTQxYjNiMTY5MjQ3IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        },
+        {
+          "resource": "repo://internal/sandbox/sandbox_linux_test.go#L34-L150",
+          "version": "repo-lines-v1:sha256:d89a0d87d838385cf32f61376906e4a9829444e95494ef8cea2a954e9ba0edb9:eyJzZWxlY3RlZExpbmVDb3VudCI6MTE3LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJiZmE4N2RmZjk0Mzk3YzI0MzQ5ZWIxMTdmNmY2ZGZkM2UzOTQ1MmY0ZTFlMGI2NmI0YTU2ODZkNWMyNDhjYWUxIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJmMzc4M2I0Zjk5MTMxOWMxNjAyMTA3YjI1OTE2YWMyZmExZGJmOTExMzVkNjQzNzdkMWM0MWMwNzQyYWU3NmUwIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJjNzIzNjRiZWFkMDEyYjg4MjMzZWY4Y2QyOGIzMDE3ZTBkYzNlMzk2NmI5NWIwNzkxOGY3ZWU5ODU0NzE4MjdhIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIzZmVmNTAyYzJlYmM1YTk1NGE3MmQ3MTdhNGJhMmViZjgwYWIxZWJjZWYyOGNkMzY5Njc4ZjY4NmUyODE1NjgwIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_cced842147d249cfb03bc687f00cec32",
+      "statement": "EgressProxy serves CONNECT and HTTP requests over a 0600 Unix domain socket, enforcing exact and wildcard suffix domain matching against sandbox.allowed_domains, dialing outbound targets through transport.SafeDialer, propagating half-closes, and logging egress/connect DENY audit events on HTTP 403 rejections.",
+      "evidence": [
+        {
+          "resource": "repo://internal/sandbox/egress_proxy.go#L22-L253",
+          "version": "repo-lines-v1:sha256:ac2cb96d90f314789136510afe1c654cb06698a2fd11fbbc852eb087ec3b1e4e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJmNTFmMDVhMDdkYTYwYzlkZTgzZTI4ZTEwNTAyMTkyNjMxMjNhZTA3NzJmNTNmYmNkZjVmOTk0MTQ1OGY0M2Q0IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI2MjcyM2FiMTdiNDBiMDgzMTg4OWI5ZTk2OTExYjgzMGZmM2QzYWU1ZmVkOGY5OTM0MTFkNmVlNzM5MzI0OTE3IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        }
+      ]
+    },
+    {
+      "id": "claim_3eda97f75ecd43849c8b0a2a4257b09d",
+      "statement": "sandbox_other.go (!linux build tag) preserves cross-platform compilation by stubbing LandlockABIVersion to 0 and returning unsupported-OS errors from Manager.PrepareCommand and RunShim.",
+      "evidence": [
+        {
+          "resource": "repo://internal/sandbox/sandbox_other.go#L1-L46",
+          "version": "repo-lines-v1:sha256:3f3eee689b0060f6928dca4554086e4fd513c3b40c4b4bb5cd293f38a4fecc77:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdkY2E2MjIxZTg2N2E4NzFiOTU4MTQ5YTA0NTYwODY1NjdlMmM5ZTMxN2UwOTY0ZGE4MjhkMmJjNDZhZjhkNTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-11-25T20:45:46.386Z"
+  }
+}

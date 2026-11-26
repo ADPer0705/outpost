@@ -1,12 +1,16 @@
 ---
 type: component
 title: Secrets vault
-description: The AES-256-GCM encrypted secret store, its master key and envelope formats, secret:// reference resolution for upstream env and headers, and the security properties it does and does not provide.
-tags: [secrets, encryption, aes-gcm, vault, credentials]
+description: AES-256-GCM encrypted key-value store, exact and inline secret:// expansion, full-vault snapshots for DLP, HKDF-SHA256 domain subkeys, and cmd.Env secret injection.
+tags: [secrets, vault, aes-gcm, hkdf, security, credentials]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-18T17:36:46.955Z
+    at: 2026-11-25T20:45:46.386Z
 sources:
+  - id: openwiki-source-a72c94796bf1dc5b5c9dba20
+    resource: repo://internal/daemon/daemon.go
+  - id: openwiki-source-71c60c97bd8ddbabffb64179
+    resource: repo://internal/sandbox/sandbox_linux_test.go
   - id: openwiki-source-ea191b274045d73b05fc7a5f
     resource: repo://internal/secrets/vault_test.go
   - id: openwiki-source-1fe4fb9414ad022e4518aa5c
@@ -15,229 +19,41 @@ sources:
     resource: repo://internal/supervisor/supervisor.go
   - id: openwiki-source-350759265f86b0737c9660b8
     resource: repo://internal/transport/stdio.go
-generated: { by: "opencode", at: "2026-11-18T17:36:46.955Z" }
+generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
 ---
 
 # Secrets vault
 
-Upstream credentials live in one encrypted file. Configuration refers to them by name using
-`secret://<name>`, and the supervisor substitutes the plaintext only when it is about to
-launch an upstream.
+`internal/secrets` stores sensitive credentials encrypted on disk (`secrets.enc`) using AES-256-GCM with a local 256-bit `master.key`. Beyond injecting upstream environment variables and headers without exposing secrets in `outpost.yaml` or `/proc/<pid>/cmdline`, v2.0.0 uses the vault to feed the DLP Aho-Corasick matcher, store the HITL TOTP seed (`__outpost_totp_secret`), resolve OAuth 2.1 client credentials, and derive domain-separated cryptographic subkeys.
 
-There is no keyring integration, no external secret manager, no per-secret access control and
-no key rotation command.
+## Master key & on-disk AES-256-GCM format
 
-## Files
+- [`GenerateMasterKey`](../../internal/secrets/vault.go#L53-L63) creates parent directories at `0700`, draws 32 random bytes from `crypto/rand`, and writes 64 hex chars + `\n` at mode `0600`. [`OpenVault`](../../internal/secrets/vault.go#L71-L81) rejects any key that does not hex-decode to exactly 32 bytes.
+- [`encryptedEnvelope`](../../internal/secrets/vault.go#L32-L35) persists `{ "nonce": "<hex>", "ciphertext": "<hex>" }` produced by AES-256-GCM encryption of a JSON `map[string]string` with `nil` additional authenticated data ([`loadMap` / `saveMap`](../../internal/secrets/vault.go#L88-L176)).
+- Every read (`Get`, `List`, `ResolveMap`, `ResolveValue`, `Snapshot`) decrypts the file afresh; every write (`InitEmpty`, `Set`, `Delete`, [`vault.go#L182-L248`](../../internal/secrets/vault.go#L182-L248)) draws a fresh random GCM nonce, re-encrypts the whole map, writes `<vaultPath>.tmp` (`0600`), and atomically renames over `secrets.enc` without cross-process file locking or plaintext caching.
 
-| File | Default | Format | Mode |
-| --- | --- | --- | --- |
-| master key | `<configDir>/master.key` | 64 hex characters plus newline | `0600` |
-| vault | `<configDir>/secrets.enc` | JSON envelope, hex fields | `0600` |
+## Exact and inline `secret://` resolution
 
-Both are created by `outpost init`. The key is 32 random bytes from `crypto/rand`,
-hex-encoded. `OpenVault` trims whitespace, hex-decodes, and requires exactly 32 bytes:
+[`ResolveMap`](../../internal/secrets/vault.go#L259-L276) and [`ResolveValue`](../../internal/secrets/vault.go#L279-L288) expand [`SecretPrefix`](../../internal/secrets/vault.go#L27) (`secret://`) using [`resolveStringWithMap`](../../internal/secrets/vault.go#L290-L320):
+- **Single-token exact reference:** A single `"secret://<name>"` value without whitespace looks up `m[<name>]` verbatim (supporting keys outside strict regex characters).
+- **Inline expansion (`inlineSecretRefRe`):** Embedded occurrences matching `secret://([A-Za-z0-9_.-]+)` (such as `"Bearer secret://remote_docs_token"`) are expanded inline.
+- **Fail-closed missing references:** Any unresolved key aborts the entire resolution call with `"unresolved secret reference %q for key %q"`; plain literal strings without `secret://` pass through unchanged.
 
-```
-invalid master key: expected 32-byte hex string
-```
+## Preventing `/proc/<pid>/cmdline` secret leaks
 
-A missing or unreadable key is fatal for every command that needs the vault, including
-`serve`, `secret`, and `doctor`.
+In v1.0.0, passing environment secrets as `bwrap --setenv KEY VALUE` exposed resolved credentials in `/proc/<pid>/cmdline`. [`StdioTransport.Start`](../../internal/transport/stdio.go#L102-L109) now passes the sanitized `PATH`/`HOME`/`LANG` baseline merged with resolved `t.env` and sandbox overrides ([`buildSandboxEnv`](../../internal/transport/stdio.go#L168-L180)) strictly through `cmd.Env`—keeping process command lines free of secret values (verified in [`sandbox_linux_test.go#L136-L140`](../../internal/sandbox/sandbox_linux_test.go#L136-L140)).
 
-## Envelope format
+## DLP snapshots & HKDF-SHA256 subkeys
 
-```json
-{
-  "nonce": "9f2c1d4ba7e053119a44c1de",
-  "ciphertext": "b3f1…"
-}
-```
+- [`Vault.Snapshot`](../../internal/secrets/vault.go#L324-L334) returns an atomic copy of all secret key-value pairs so `dlp.Redactor.ReloadFromVault` can compile raw, Base64, Base64URL, and URL-escaped redaction patterns in memory on startup and `POST /v1/reload`.
+- [`Vault.DeriveSubkey`](../../internal/secrets/vault.go#L338-L346) uses standard `crypto/hkdf` (SHA-256) with domain separation strings to derive secondary cryptographic keys from `master.key` without exposing the master key itself (for example, `daemon.New` derives `"outpost-tofu-hmac-v2"` (`32` bytes) for TOFU HMAC verification).
 
-- Cipher: AES-256-GCM via `crypto/aes` + `crypto/cipher`.
-- Nonce: fresh `gcm.NonceSize()` bytes (12) per save, hex-encoded.
-- AAD: none. The nonce is not bound to a file path, config, or purpose.
-- Plaintext: a JSON object mapping secret name to value, `map[string]string`.
-- Encoding: `json.MarshalIndent` with two spaces.
+## Tests & coverage
 
-Because the whole map is re-encrypted on every write, the ciphertext changes completely even
-when one secret changes.
-
-## Read and write paths
-
-`loadMap` (every read):
-
-1. `os.ReadFile(vaultPath)`. `os.ErrNotExist` returns an **empty map**, not an error — a
-   missing vault behaves like an empty one.
-2. Unmarshal the envelope; decode nonce and ciphertext from hex.
-3. `gcm.Open`. Failure produces
-   `decrypt vault failed (wrong master key or corrupted file)`.
-4. Unmarshal the plaintext into the map.
-
-`saveMap` (every write):
-
-1. Marshal the map.
-2. Encrypt with a fresh nonce.
-3. `MkdirAll(filepath.Dir(vaultPath), 0700)`.
-4. Write `<vaultPath>.tmp` with `0600`.
-5. `os.Rename` over the vault.
-
-There is no cache. `Get`, `Set`, `Delete`, `List` and `ResolveMap` each perform a full read,
-decrypt and (for writes) full re-encrypt. A vault with 50 secrets is decrypted 50 times if
-you resolve 50 upstreams.
-
-There is also no file locking. Two concurrent `outpost secret set` processes can both read
-the old map and the last rename wins, silently discarding the other write.
-
-## API
-
-| Method | Behavior |
-| --- | --- |
-| `GenerateMasterKey(path)` | 32 random bytes, hex + `\n`, mode `0600`, parent dir `0700` |
-| `OpenVault(keyPath, vaultPath)` | loads and validates the key; does not touch the vault |
-| `InitEmpty()` | writes an empty encrypted map |
-| `Set(name, value)` | upsert; overwrites existing values silently |
-| `Get(name)` | returns `secret "<name>" not found` when absent |
-| `Delete(name)` | returns the same not-found error when absent |
-| `List()` | sorted names, no values |
-| `ResolveMap(in)` | substitutes `secret://` references |
-
-## Reference syntax
-
-`ResolveMap` inspects each value:
-
-```go
-if strings.HasPrefix(rawVal, SecretPrefix) {
-    name := strings.TrimPrefix(rawVal, SecretPrefix)
-    val, ok := m[name]
-    if !ok {
-        return nil, fmt.Errorf("unresolved secret reference %q for key %q", rawVal, k)
-    }
-    out[k] = val
-} else {
-    out[k] = rawVal
-}
-```
-
-Rules:
-
-- Only a **prefix** `secret://` triggers substitution. `Bearer secret://x` does not resolve;
-  it is sent literally.
-- The name is everything after the prefix, including any slashes or spaces.
-- `secret://` with an empty name looks up `""`, which normally fails.
-- Resolution failure aborts the whole map; there is no partial substitution.
-- An empty input map returns `(nil, nil)` without touching the vault.
-- Values without the prefix are copied verbatim, including `$VAR` strings — there is no
-  environment expansion for secret values.
-
-Resolution is called twice per launch, once for `env` and once for `headers`, each with a
-separate decrypt:
-
-```go
-resolvedEnv, _ := vault.ResolveMap(uCfg.Env)
-resolvedHeaders, _ := vault.ResolveMap(uCfg.Headers)
-```
-
-## Usage in configuration
-
-```yaml
-upstreams:
-  github:
-    transport: streamable_http
-    url: "https://mcp.example.com/mcp"
-    headers:
-      Authorization: "Bearer secret://github_token"
-    env:
-      GITHUB_TOKEN: "secret://github_token"
-
-  filesystem:
-    transport: stdio
-    command: "npx"
-    args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
-    env:
-      LOG_LEVEL: "info"
-      API_KEY: "secret://filesystem_key"
-```
-
-The same secret may be referenced any number of times.
-
-## CLI
-
-```bash
-# store (value read from stdin, one line, trailing CR/LF stripped)
-printf 'ghp_xxx\n' | outpost secret set github_token
-
-# store inline (value may appear in shell history and process args)
-outpost secret set github_token ghp_xxx
-
-# list names only
-outpost secret ls
-# github_token   (secret://github_token)
-
-# remove
-outpost secret rm github_token
-```
-
-`secret set` accepts one or two positional arguments (`cobra.RangeArgs(1, 2)`); with one
-argument it reads a single line from stdin. All three commands load the vault described by
-`secrets.master_key_path` and `secrets.vault_path` in the config file, with `--config`
-applying.
-
-## Security properties and limits
-
-| Property | Status |
-| --- | --- |
-| At-rest encryption of the vault | yes, AES-256-GCM |
-| Key stored separately from vault | yes, both `0600` |
-| Key permission enforcement at runtime | no; only `doctor` warns |
-| Integrity protection | GCM tag, but no AAD binding to context |
-| Per-secret access control | no; one key opens everything |
-| Key rotation | no; must re-enter all secrets |
-| Encryption in memory | no; plaintext strings in the daemon heap |
-| Hides secrets from `ps` | **no** for sandboxed stdio — see below |
-| Hides secrets from child environment | no; they are injected as env vars |
-| Audit of secret reads | no |
-
-### Sandboxed secrets are visible in the process list
-
-`StdioTransport.buildBwrapArgs` passes resolved environment values as bwrap arguments:
-
-```go
-args = append(args, "--setenv", k, mergedEnv[k])
-```
-
-`bwrap` arguments are visible in `/proc/<pid>/cmdline` to the same user and to root. A
-sandboxed upstream with a secret in `env` therefore exposes that secret to any process that
-can read the daemon user's process list. HTTP upstream headers are not exposed this way, but
-they are still held in memory and sent over the network.
-
-If this matters, prefer a file-backed secret inside a bind mount, or run Outpost as a
-dedicated user in a pid namespace, rather than putting credentials in `env`.
-
-## Tests
-
-`internal/secrets/vault_test.go` verifies:
-
-1. `GenerateMasterKey` produces `0600`.
-2. `Set` then `Get` round-trips a value.
-3. `ResolveMap` substitutes `secret://github_pat` and leaves `literal` untouched.
-4. A missing reference returns an error.
-5. `Delete` removes the last secret so `List` is empty.
-
-It does not cover wrong-key decryption, corrupted ciphertext, concurrent writers or the
-empty-name edge case.
-
-## Recovery
-
-| Symptom | Cause | Action |
-| --- | --- | --- |
-| `read master key: no such file` | never ran `init`, or wrong `--config` | run `outpost init` |
-| `invalid master key` | truncated or non-hex file | restore the key; without it the vault is unrecoverable |
-| `decrypt vault failed` | wrong key or corrupted file | restore both from backup |
-| `unresolved secret reference` | name typo or deleted secret | `outpost secret ls` |
-| Every upstream fails after `init --force` | key regenerated | re-enter all secrets |
+[`TestVaultRoundTripAndResolve`](../../internal/secrets/vault_test.go#L10-L85) verifies `0600` master key creation, set/get round-trips, exact and inline `ResolveMap` expansion, missing-reference error handling for both exact and inline forms, `Snapshot()`, domain separation in `DeriveSubkey()`, deletion, and empty vault listing.
 
 ## See also
 
-- [Supervisor](supervisor.md) — where resolution happens before launch.
-- [Configuration reference](../guides/configuration.md) — `secrets` and `env`/`headers` schema.
-- [Operations guide](../guides/operations.md) — rotation and backup workflow.
+- [Discovery sanitization, risk compiler and TOFU](discovery-and-tofu.md) — consumes `DeriveSubkey("outpost-tofu-hmac-v2", 32)`.
+- [Argument inspection, rate limits and DLP](inspection-and-dlp.md) — consumes `Vault.Snapshot()` for secret scrubbing.
+- [Transport](transport.md) — `cmd.Env` sandbox secret injection and OAuth 2.1 `ResolveValue`.

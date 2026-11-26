@@ -1,68 +1,95 @@
 # Outpost
 
-**Current version: `1.0.0`**
+**Current version: `2.0.0`**
 
-Outpost is an MCP proxy for home labs. It presents the tools of many upstream MCP servers
-behind one endpoint, enforces a per-client allow/deny policy before a call leaves the process,
-optionally runs stdio servers under a Linux Bubblewrap sandbox, keeps upstream credentials in
-an AES-256-GCM vault, and records every tool call to an audit trail.
+Outpost is a zero-trust MCP security gateway and proxy. It exposes tools from any number of
+local and remote upstream MCP servers behind one hardened Streamable HTTP endpoint, compiles
+each tool's verified blast-radius tier, pins tool manifests against rug-pulls (TOFU),
+inspects arguments and cross-turn data flows, isolates stdio servers with Linux Bubblewrap +
+seccomp + Landlock + allowlisted egress proxies, brokers credentials without bearer
+passthrough, and writes a tamper-evident Ed25519 hash-chained audit trail.
 
-It is a single Go binary with no database and no external services. Agents connect over
-Streamable HTTP with a bearer token; upstreams are reached over stdio or Streamable HTTP.
+It builds as a single Go binary (`outpost`) with an optional Rust ONNX sidecar
+(`outpost-detector`) for neural prompt-injection scoring and semantic paraphrase taint
+embeddings.
 
 ## What it does
 
-- Proxies MCP **tools** from any number of upstream servers behind one endpoint.
-- Namespaces every tool as `server__tool`, so an agent sees one flat, collision-free list.
-- Enforces a **deny-by-default** policy per client. Denied tools are absent from
-  `tools/list`; denied calls return a JSON-RPC error.
-- Starts upstreams eagerly or on demand, watches stdio processes, retries crashes with
-  exponential backoff and trips a circuit breaker after repeated failures.
-- Stops idle on-demand upstreams and restarts them on the next request.
-- Sandboxes stdio upstreams with Bubblewrap: private PID/IPC/UTS namespaces, an empty
-  environment, dropped capabilities, optional network isolation and explicit bind mounts.
-- Stores credentials encrypted at rest and injects them at launch using `secret://` references.
-- Writes a JSONL audit event for every tool call and can export them as OTLP/HTTP traces.
-- Exposes a Unix-socket control plane for status, restart, reload and live audit tailing.
+- **Multiplexing & namespacing:** Aggregates tools from `stdio` and `streamable_http`
+  upstreams as `<upstream>__<tool>` behind `POST /mcp`.
+- **Pre-boot static auditing:** `outpost audit-config` flags plaintext secrets, unsandboxed
+  stdio servers, toxic shell + unrestricted network combinations, broad `rw_binds`, and
+  allow-default policies (`security.strict_audit_boot: true` blocks unsafe startup).
+- **Discovery sanitization, adversarial tiering & TOFU pinning:** Strips invisible Unicode
+  Tags (`U+E0000–U+E007F`), bidi controls, zero-width chars, variation selectors, and ANSI
+  escapes before LLM ingestion; compiles each tool's verified `BlastRadius` (`TIER_0_READ`
+  to `TIER_3_DESTRUCTIVE`) and `ExfilSink` flag regardless of lying server annotations; and
+  quarantines mutated definitions with HMAC-SHA256 / RFC 8785 JCS TOFU pins (`-32010`).
+- **Pre-execution request inspection & rate/loop limits:** Per-(client, tool) token buckets,
+  canonical-argument loop breakers, retry idempotency caching (`-32014`), deny-by-default
+  client policy profiles with `allow | ask | deny` + `max_tier` caps (`-32001`), and recursive
+  multi-encoding argument unwrapping (double Base64, URL, Hex, HTML, fullwidth, nested JSON)
+  against path traversal, sandbox escapes, SSRF/metadata URIs, read-only SQL writes/DDL, and
+  shell injection (`-32011`).
+- **Cross-turn taint & Lethal Trifecta risk FSM:** Tracks sensitive entities, Base64/Salami
+  incremental chunks, Winnowing shingles, and optional Tier-2 clause Asymmetric MaxSim
+  embeddings across turns (`-32012`), paired with a monotonic `CLEAN -> ELEVATED -> QUARANTINE`
+  information-flow-control (IFC) risk state machine.
+- **Human-in-the-loop (HITL) circuit breaker:** Pauses `ActionSuspend` calls (`ask`, Lethal
+  Trifecta, elevated sessions, semantic similarity) for live `outpost approve|deny` over
+  `admin.sock`, with replay-protected RFC 6238 TOTP required on `TIER_3_DESTRUCTIVE` calls
+  (`-32013`).
+- **Outbound DLP & secret brokering:** Enforces response size limits (`-32004`), redacts Vault
+  secrets (Aho-Corasick across plaintext/Base64/URL forms), PEMs/API keys/JWTs, and high-entropy
+  strings, injects `secret://` references safely into child `env` (never `/proc/<pid>/cmdline`),
+  and mints RFC 8707 audience-bound OAuth 2.1 tokens via an SSRF-pinning `SafeDialer` with
+  optional mTLS.
+- **Kernel sandbox & server-RPC isolation:** Combines `bwrap` namespaces, seccomp-bpf syscall
+  filtering, Landlock VFS confinement, `RLIMIT_CORE=0`/memory/FD caps, and `--unshare-net` UDS
+  egress proxies; rejects all unsolicited upstream-initiated RPCs (`-32015`).
+- **Tamper-evident audit & OTLP:** Appends hash-chained Ed25519-signed JSONL events (`outpost
+  audit verify`) and exports best-effort W3C `traceparent` spans over OTLP/HTTP.
 
 ### Scope of this release
 
-| Implemented | Not implemented |
+| Implemented | Not implemented / intentional bounds |
 | --- | --- |
 | `initialize`, `ping`, `tools/list`, `tools/call` | prompts, resources, resource templates, completions |
-| stdio upstreams | stdio ingress |
-| Streamable HTTP upstreams | legacy HTTP+SSE, WebSockets |
-| bearer tokens, hashed at rest | OAuth, dynamic client registration |
-| per-client tool policy | per-argument policy, rate limiting, approvals |
-| Bubblewrap sandbox, AES-GCM vault, audit trail | prompt-injection scanning, content filters |
-| Unix-socket control plane | Prometheus metrics, SSE event bus |
+| Hardened Streamable HTTP (`POST /mcp`, DNS rebinding checks) | `GET /mcp` SSE stream (`405`), downstream stdio ingress |
+| Unsolicited server-initiated RPC blocking (`-32015`) | forwarding upstream `sampling/createMessage` or `elicitation/create` |
+| OAuth 2.1 client credentials & token exchange (`broker`) | downstream OAuth / dynamic client registration |
+| `stdio` (`bwrap`+seccomp+Landlock+egress) & `streamable_http` + mTLS | WASM transports, legacy HTTP+SSE, WebSockets |
+| TOFU, DLP, Taint, Risk FSM, HITL+TOTP, Rate/Loop, Signed Audit | Prometheus `/metrics` endpoint |
 
-The gateway advertises only the `tools` capability and answers every other method with
-JSON-RPC `-32601`. This is intentional, not a configuration gap.
+The gateway advertises only the `tools` capability (`listChanged: false`) and answers unsupported
+client methods with `-32601`.
 
 ## Requirements
 
 | Need | Notes |
 | --- | --- |
-| Linux | the control plane uses Unix sockets; sandboxing uses namespaces |
-| Go 1.26+ | only to build from source |
-| Bubblewrap (`bwrap`) | only for upstreams with `sandbox.enabled: true` |
-| `curl` | for the examples below |
-| upstream MCP servers | anything speaking stdio or Streamable HTTP |
+| Linux | required for Bubblewrap, Landlock, seccomp, and Unix control sockets |
+| Go 1.26+ | required to build `outpost` |
+| Rust 1.85+ (edition 2024) | optional; only needed to build `outpost-detector` (`make build-detector`) |
+| Bubblewrap (`bwrap`) | required for upstreams with `sandbox.enabled: true` |
+| `curl` | for CLI examples below |
 
 ## Install
 
 ```bash
 git clone https://github.com/ADPer0705/outpost
 cd outpost
-make install          # builds and installs to ~/.local/bin/outpost
+make install          # builds outpost and installs to ~/.local/bin/ (plus outpost-detector if built)
 ```
 
-Or build only:
+Or build and test individually:
 
 ```bash
-make build            # writes ./outpost
+make build            # writes ./outpost with version metadata
+make build-detector   # optional Rust ONNX worker -> detector/target/release/outpost-detector
 make test             # go test -race -v ./...
+make test-detector    # cargo test --manifest-path detector/Cargo.toml
+make vet              # go vet ./...
 make service-install  # installs a systemd user unit
 ```
 
@@ -71,14 +98,14 @@ make service-install  # installs a systemd user unit
 ```bash
 outpost init
 outpost doctor
+outpost audit-config --strict
 outpost client add me        # prints a bearer token once — save it
 outpost serve
 ```
 
-`init` writes `~/.config/outpost/outpost.yaml`, a `0600` master key, an empty encrypted vault,
-and a data directory for `audit.jsonl`. The starter config defines one sandboxed upstream,
-`example-fs`, which runs the reference filesystem server through `npx` (Node and network
-access are required on first run).
+`init` creates `~/.config/outpost/outpost.yaml`, a `0600` master key, an empty AES-256-GCM vault,
+and an Ed25519 audit signing keypair, plus `~/.local/share/outpost/` for `audit.jsonl` and
+`tofu.json`.
 
 In another terminal:
 
@@ -88,156 +115,72 @@ outpost status
 export TOKEN=op_live_...     # from client add
 export MCP=http://127.0.0.1:8080/mcp
 
-curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" \
+curl -sS -D- "$MCP" -H "Authorization: Bearer $TOKEN" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
 
-curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" \
+curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" -H "Mcp-Session-Id: <sid>" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 
-curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" \
+curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" -H "Mcp-Session-Id: <sid>" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call",
        "params":{"name":"example-fs__list_directory","arguments":{"path":"/tmp"}}}'
 ```
 
-Every tool call appears in the audit trail:
+Inspect and verify the signed audit log:
 
 ```bash
 outpost audit tail --lines 20
-# 16:22:41.193  ALLOW  [me]  example-fs__list_directory            (412ms)
+outpost audit verify
 ```
-
-The new client gets the `dev-standard` profile, which allows `example-fs` tools matching
-`read_*` and `list_*` and denies everything else. Add rules before granting more.
 
 ## Architecture
 
 ```
-        agents                                  upstream MCP servers
+        agents                                   upstream MCP servers
    ┌──────────────┐                          ┌──────────┐ ┌──────────┐
-   │ Claude       │                          │ github   │ │ filesys  │
-   │ Cursor       │                          └────▲─────┘ └────▲─────┘
+   │ Claude       │                          │ github   │ │ docs     │
+   │ OpenCode     │                          └────▲─────┘ └────▲─────┘
    │ custom agent │                               │            │
-   └──────┬───────┘                               │   stdio (bwrap) / Streamable HTTP
-          │ POST /mcp + Bearer token              │
-          ▼                                       │
-   ┌─────────────────────────────────────────────────────────────────┐
-   │                            O U T P O S T                        │
-   │  ingress      multiplexer       interceptor      supervisor     │
-   │  (net/http)   (names, IDs)      (policy)         (lifecycle)    │
-   │  cipher       vault             audit            control        │
-   └─────────────────────────────────────────────────────────────────┘
-                                 │
-              stdout · JSONL audit · OTLP traces · unix socket
+   └──────┬───────┘                  bwrap+seccomp+Landlock   HTTP + SafeDialer
+          │ POST /mcp + Bearer + Session       + egress proxy  + mTLS + OAuth2.1
+          ▼                                       │            │
+   ┌─────────────────────────────────────────────────────────────────────┐
+   │                              O U T P O S T                          │
+   │  ingress (Host/Origin/413/strict RPC) ──► multiplexer (+ TOFU)      │
+   │                                               │            ▲        │
+   │     pipeline: rateLimit → policy → argInspector → taint → sessionFSM│
+   │     reverse:  sanitizer → dlpRedactor → sessionFSM → taint → idemp. │
+   │     gates:    hitl (TOTP) · supervisor · sandbox · broker · vault   │
+   └───────────────────────────────────────┬─────────────────────────────┘
+                                           │
+               outpost-detector (ONNX) · signed audit.jsonl · OTLP · admin.sock
 ```
 
-- **Ingress** (`internal/ingress`) serves `GET /healthz`, rejects `GET /mcp` with 405, and
-  handles `POST /mcp` after verifying a bearer token against SHA-256 hashes.
-- **Multiplexer** (`internal/multiplexer`) implements MCP: handshake, `tools/list` fan-out,
-  `tools/call` forwarding, name qualification, per-upstream request IDs and response
-  correlation.
-- **Interceptors** (`internal/interceptor`) run before and after a call. This release installs
-  exactly one: the per-client policy check.
-- **Supervisor** (`internal/supervisor`) owns one process or HTTP client per upstream, restart
-  policy, backoff, circuit breaker and idle reaping.
-- **Transports** (`internal/transport`) speak newline-delimited JSON over stdio (optionally
-  under `bwrap`) or Streamable HTTP with session IDs and SSE.
-- **Vault** (`internal/secrets`) is an AES-256-GCM encrypted string map resolved at launch.
-- **Audit** (`internal/audit`) is an asynchronous JSONL writer with a 100-event ring, live
-  subscribers and a best-effort OTLP exporter.
-- **Control** (`internal/control`) is an HTTP API on a `0600` Unix socket, used only by the CLI.
-
-A request flows: authenticate → parse JSON-RPC → validate the qualified tool name → policy →
-acquire or start the upstream → MCP handshake (first use) → forward → restore the client's ID →
-response interceptors → audit. Policy denial happens before any upstream contact.
+- **Acyclic package layout:** `cmd/outpost` is the single Go entry point; `internal/{core,config,secrets,version}` depend on no other internal packages; `internal/daemon` is the composition root that wires the full pipeline and control plane (`internal/control`).
+- **Pre/post onion pipeline:** Forward `OnRequest` short-circuits on `ActionDeny` and latches `ActionSuspend` across remaining deterministic validators before suspending on `hitl.Gate`; reverse `OnResponse` sanitizes Unicode/ANSI escapes, redacts credentials via DLP, updates monotonic session risk/IFC state, extracts taint fingerprints, and stores idempotency responses.
 
 ## Configuration
 
-Configuration is one YAML document. Paths accept a leading `~/` and environment variables.
-Unknown keys are **silently ignored**, so verify changes with `outpost doctor` and
-`outpost policy check`.
-
-```yaml
-server:
-  listen: "127.0.0.1:8080"
-
-secrets:
-  master_key_path: "~/.config/outpost/master.key"
-  vault_path: "~/.config/outpost/secrets.enc"
-
-auth:
-  clients:
-    - id: "opencode-local"
-      token_hash: "sha256:..."          # written by `outpost client add`
-      policy_profile: "dev-standard"
-
-upstreams:
-  filesystem:
-    transport: stdio                    # stdio | streamable_http
-    command: npx
-    args: ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
-    env:
-      LOG_LEVEL: info
-    sandbox:
-      enabled: true
-      ro_binds: [/usr, /lib, /lib64, /bin, /etc/ssl, /etc/resolv.conf,
-                 /etc/nsswitch.conf, /etc/hosts]
-      rw_binds: [/srv/data]
-      network: true                     # needed for package downloads
-    lifecycle:
-      mode: on_demand                   # on_demand | eager
-      idle_timeout: 10m
-      max_restarts: 5
-      restart_window: 1m
-
-  remote-docs:
-    transport: streamable_http
-    url: "https://mcp.example.com/mcp"
-    headers:
-      Authorization: "Bearer secret://remote_docs_token"
-
-policies:
-  dev-standard:
-    default: "deny"
-    rules:
-      - upstream: "filesystem"
-        tools: ["read_*", "list_*"]
-        action: "allow"
-      - upstream: "remote-docs"
-        tools: ["*"]
-        action: "allow"
-
-observability:
-  audit_log: "~/.local/share/outpost/audit.jsonl"
-  otel_endpoint: ""                     # e.g. http://127.0.0.1:4318
-```
-
-### Keys at a glance
+Full reference: [openwiki/guides/configuration.md](openwiki/guides/configuration.md) and annotated sample: [outpost.example.yaml](internal/config/outpost.example.yaml).
 
 | Section | Keys |
 | --- | --- |
-| `server` | `listen` |
+| `server` | `listen`, `admin_socket`, `allowed_hosts`, `allowed_origins`, `max_body_bytes`, `require_session_id` |
 | `secrets` | `master_key_path`, `vault_path` |
 | `auth.clients[]` | `id`, `token_hash`, `policy_profile` |
-| `upstreams.<name>` | `transport`, `command`, `args`, `url`, `headers`, `env`, `sandbox`, `lifecycle` |
-| `sandbox` | `enabled`, `ro_binds`, `rw_binds`, `network` |
+| `upstreams.<name>` | `transport`, `command`, `args`, `url`, `headers`, `env`, `trust`, `sensitivity`, `allow_loopback`, `tls`, `oauth`, `sandbox`, `lifecycle` |
+| `sandbox` | `enabled`, `ro_binds`, `rw_binds`, `network`, `allowed_domains`, `memory_max_mb`, `max_open_files`, `seccomp`, `landlock` |
 | `lifecycle` | `mode`, `idle_timeout`, `max_restarts`, `restart_window` |
-| `policies.<profile>` | `default`, `rules[].upstream`, `rules[].tools`, `rules[].action` |
+| `policies.<profile>` | `default`, `rules[].upstream`, `rules[].tools`, `rules[].action` (`allow`\|`deny`\|`ask`), `rules[].max_tier` |
 | `observability` | `audit_log`, `otel_endpoint` |
+| `security` | `strict_audit_boot`, `tofu`, `dlp`, `taint`, `detector`, `hitl`, `rate_limit`, `audit_sign` |
 
 Notes that matter:
 
-- The namespace separator is `__` and is not configurable. Upstream names must not contain
-  `__`.
-- Policy rules are evaluated in order and the first match wins. Put `deny` rules first when
-  they overlap with a wildcard `allow`.
-- `sandbox.enabled` defaults to `false` when omitted, which runs the child with full host
-  access. `network` defaults to `false`, which adds `--unshare-net`.
-- Secrets resolve only when the entire value is `secret://name`. `Bearer secret://name` is
-  sent literally.
-- Credential changes require restarting the affected upstream; `reload` does not restart
-  running upstreams.
-
-Full field reference: [openwiki/guides/configuration.md](openwiki/guides/configuration.md).
+- Upstream names must not contain `__` (reserved as the `<upstream>__<tool>` separator).
+- Policy rules are evaluated top-to-bottom (first match wins); put specific `deny` rules before wildcard `allow` rules, and optionally set `max_tier` (`TIER_0_READ`..`TIER_3_DESTRUCTIVE`).
+- `secret://name` references resolve both exact values (`env`) and inline values (`Authorization: "Bearer secret://token"`).
+- Default `trust`/`sensitivity`: stdio sandboxes without network default to `TRUSTED`; `streamable_http`, network-enabled, or unsandboxed upstreams default to `UNTRUSTED`; omitted `sensitivity` defaults to `INTERNAL`.
 
 ## CLI
 
@@ -245,102 +188,57 @@ Global flags: `--config/-c`, `--socket/-s`, `--json`.
 
 | Command | Purpose |
 | --- | --- |
-| `outpost init [--force]` | create config, master key and vault |
-| `outpost doctor` | check bwrap, namespaces, config, key permissions and vault |
-| `outpost serve` | run the proxy and control plane |
-| `outpost status` | daemon and upstream status via the socket |
-| `outpost upstream ls\|start\|stop\|restart NAME` | manage running upstreams |
-| `outpost client add\|ls\|rm` | register agents and mint bearer tokens |
-| `outpost secret set\|ls\|rm` | manage the encrypted vault |
-| `outpost policy check CLIENT UPSTREAM TOOL` | dry-run a policy decision |
-| `outpost reload` | re-read config (same as `SIGHUP`) |
-| `outpost audit tail [--lines N] [--follow]` | read or stream the audit trail |
-| `outpost version` | print build version |
-
-Commands that talk to a running daemon (`status`, `upstream`, `reload`, `audit`) need
-`outpost serve`. Everything else works on files. Complete reference:
-[openwiki/reference/cli.md](openwiki/reference/cli.md).
+| `outpost init [--force]` | create config, master key, vault, and Ed25519 audit keypair |
+| `outpost doctor` | verify `bwrap`, user namespaces, Landlock ABI, permissions, and vault |
+| `outpost audit-config [--strict] [--mcp-json PATH]` | static security audit of `outpost.yaml` / `mcp.json` |
+| `outpost serve` | start the MCP firewall daemon and Unix control socket |
+| `outpost status` | live daemon and upstream health via control socket |
+| `outpost upstream ls\|start\|stop\|restart NAME` | manage running upstream transports |
+| `outpost client add\|ls\|rm` | register agents and mint SHA-256 hashed bearer tokens |
+| `outpost secret set\|ls\|rm` | manage encrypted vault entries |
+| `outpost policy check CLIENT UPSTREAM TOOL` | dry-run client tool policy evaluation |
+| `outpost tofu ls\|trust\|revoke\|reset` | inspect and approve/quarantine TOFU tool pins |
+| `outpost approvals ls` / `approve ID [--otp CODE]` / `deny ID` | inspect and resolve suspended HITL requests |
+| `outpost totp init` | provision a vault-backed RFC 6238 TOTP secret for `TIER_3` approvals |
+| `outpost session ls\|reset ID` | inspect or reset session risk scores and taint buffers |
+| `outpost models ls\|pull [MODEL] [--variant]` | download and SHA-256 verify pinned ONNX detector models |
+| `outpost audit tail [-n N] [-f]` / `audit verify` | tail live events or verify Ed25519 hash-chain signatures |
+| `outpost reload` | hot-reload config and vault secrets (`SIGHUP`) |
+| `outpost version` | print semantic version and build commit |
 
 ## Security model
 
-- **Fail closed.** A client with no profile, an undefined profile, or no matching allow rule is
-  denied. A new installation has zero clients.
-- **Hashed tokens.** Only `sha256:<hex>` is stored; the token is shown once. Comparison uses
-  `crypto/subtle`. Loss means `client rm` + `client add`.
-- **Encrypted secrets.** AES-256-GCM over a JSON map, separate `0600` master key, atomic
-  writes. There is no key rotation command.
-- **Sandbox by default in the sample.** The generated config sandboxes `example-fs`. For your
-  own upstreams, set `sandbox.enabled: true` explicitly.
-- **Local-only ingress.** The default listener is `127.0.0.1:8080`. The control socket is
-  `0600` inside a `0700` directory and has no additional authentication — anyone who can open
-  it can restart upstreams.
-- **Audit trailer.** One record per `tools/call` with client, tool, verdict, reason and
-  duration. `tools/list` is not audited.
-
-Known limitations worth planning around:
-
-- Secrets passed to sandboxed stdio upstreams appear as `--setenv` arguments in
-  `/proc/<pid>/cmdline`.
-- HTTP upstream failures never trigger supervisor restarts or the circuit breaker.
-- Upstream notifications are discarded; clients are told `listChanged: false`.
-- `tools/list` silently omits upstreams that fail or take longer than 30 seconds.
-- Request bodies over 4 MiB are truncated rather than rejected.
-- There is no metrics endpoint and no debug log level; use the audit trail and
-  `outpost status --json`.
+- **Fail closed:** Unknown clients, undefined profiles, invalid `max_tier`, or unmatched rules deny calls before any upstream contact. Ingress bounds request bodies (`413` over limit) and enforces `Host`/`Origin` DNS-rebinding checks.
+- **Encrypted at rest, clean in `/proc`:** Credentials live in an AES-256-GCM JSON vault keyed by a `0600` master key. Child environment variables pass via `exec.Cmd.Env` rather than `bwrap --setenv` CLI args, preventing `/proc/<pid>/cmdline` leakage.
+- **No silent rug-pulls or covert exfiltration:** Discovered tool definitions are canonicalized (RFC 8785) and HMAC-pinned; `ExfilSink` covers remote HTTP and network-enabled read sinks (such as search/fetch) as well as writes; DLP scrubs outbound responses and audit reasons.
+- **Verifiable logs:** Audit entries chain via SHA-256 (`prev_hash` -> `hash`) and carry Ed25519 signatures verifiable offline with `audit.pub`.
 
 ## Operations
 
 ```bash
-# foreground
-outpost serve
-
-# systemd user unit
-make service-install
+outpost serve                               # foreground
+make service-install                        # install systemd user unit
 systemctl --user enable --now outpost.service
-systemctl --user reload outpost.service     # SIGHUP reload
-journalctl --user -u outpost.service -f
+systemctl --user reload outpost.service     # SIGHUP config + vault reload
 ```
 
-| Change | Reload | Restart upstream | Restart daemon |
+| Change | `reload` / `SIGHUP` | Restart upstream | Restart daemon |
 | --- | --- | --- | --- |
-| policy / clients | yes | no | no |
+| policy rules / clients / DLP / rate limits / taint | yes | no | no |
 | add or remove upstream | yes | no | no |
-| command, args, env, sandbox | no | yes | no |
-| secret value | no | yes | no |
-| `server.listen`, audit path, vault paths | no | no | yes |
-
-Back up `outpost.yaml`, `master.key` and `secrets.enc` together. `init --force` regenerates the
-key and destroys access to existing secrets.
-
-Procedures and recovery: [openwiki/guides/operations.md](openwiki/guides/operations.md) and
-[openwiki/guides/troubleshooting.md](openwiki/guides/troubleshooting.md).
+| command, args, env, sandbox, secrets | no | yes | no |
+| `server.*`, `tofu`, `detector`, audit/vault paths | no | no | yes |
 
 ## Development
 
 ```bash
-make build     # ./outpost with version metadata
-make test      # go test -race -v ./...
-make vet
-make fmt
+make build            # ./outpost with ldflags version/commit
+make build-detector   # optional Rust ONNX worker
+make test             # go test -race -v ./...
+make vet && make fmt
 ```
 
-Layout: `cmd/outpost` is the entry point; `internal/{core,config,secrets,version}` depend on
-nothing else in the module; `internal/daemon` is the composition root and the only package
-that wires everything. See [openwiki/guides/development.md](openwiki/guides/development.md).
-
-Extension seams:
-
-| Seam | Interface | Where |
-| --- | --- | --- |
-| policy / inspection | `interceptor.Interceptor` | add to the pipeline in `daemon.New` |
-| new upstream kind | `transport.UpstreamTransport` | `transport.Build` switch |
-| control operation | `control.Controller` | `control.NewServer` routes |
-| CLI command | `*cobra.Command` | `cli.NewRootCmd` |
-
-## Documentation
-
-The `openwiki/` directory contains a source-grounded wiki with architecture, component,
-operations and reference pages.
+Complete package reference and architecture walkthrough live in [openwiki/](openwiki/index.md):
 
 - [Quickstart](openwiki/quickstart.md)
 - [Architecture overview](openwiki/architecture/overview.md)

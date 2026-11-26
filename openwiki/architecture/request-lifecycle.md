@@ -1,308 +1,144 @@
 ---
 type: architecture
 title: Request lifecycle
-description: Step-by-step path of a POST /mcp call through authentication, JSON-RPC dispatch, policy interception, upstream session acquisition, ID remapping and audit recording, including every early-return branch.
-tags: [request-flow, jsonrpc, middleware, mcp, sequence]
+description: Step-by-step path of a POST /mcp call in Outpost v2.0.0 through Host/Origin validation, bearer auth, strict JSON-RPC parsing, session binding, lazy TOFU discovery, forward pipeline, HITL suspend/resume, upstream execution, reverse onion sanitization/DLP/taint, and Ed25519 audit recording.
+tags: [request-flow, jsonrpc, middleware, mcp, sequence, hitl, tofu, dlp]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-18T17:36:46.955Z
+    at: 2026-11-25T20:45:46.386Z
 sources:
   - id: openwiki-source-4a8f7707a363504d88814b7a
     resource: repo://internal/cli/client.go
   - id: openwiki-source-b9ff622f0944741add023183
     resource: repo://internal/ingress/http.go
+  - id: openwiki-source-b98c68c57c0df581c2295736
+    resource: repo://internal/ingress/validator.go
   - id: openwiki-source-b055190e9812aca4e5c98ca8
     resource: repo://internal/multiplexer/multiplexer.go
   - id: openwiki-source-7156667619b20e53a03289b1
     resource: repo://internal/supervisor/supervisor.go
   - id: openwiki-source-1dca73cf8a97dfdf27dd85c2
     resource: repo://internal/transport/http.go
-generated: { by: "opencode", at: "2026-11-18T17:36:46.955Z" }
+generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
 ---
 
 # Request lifecycle
 
-Every client interaction except health checks arrives as one HTTP `POST /mcp` with a
-single JSON-RPC message in the body. This page follows that message from the socket to
-the upstream and back, and documents every point where the path can terminate early.
+Every MCP request enters via `POST /mcp` (`GET /mcp` returns `405 Method Not Allowed` with `Allow: POST` after Host/Origin validation; `GET /healthz` returns `{"ok":true}`). This page traces a call end-to-end across Outpost v2.0.0 and catalogs every early-return and block branch.
 
 ## Sequence
 
 ```
-client                ingress              multiplexer          interceptor        supervisor         transport
-  │                      │                     │                    │                  │                 │
-  ├─POST /mcp ──────────►│                     │                    │                  │                 │
-  │ Authorization:       │                     │                    │                  │                 │
-  │  Bearer op_live_…    ├─sha256 compare ─────┐│                    │                  │                 │
-  │                      │   (config clients)  ││                    │                  │                 │
-  │                      ├─read body ≤4 MiB────┘│                    │                  │                 │
-  │                      ├─Mcp-Method check─────┤                    │                  │                 │
-  │                      ├─HandleMessage ──────►│                    │                  │                 │
-  │                      │                     ├─parse JSON-RPC      │                  │                 │
-  │                      │                     ├─notification? ──────┼─broadcast ──────►│                 │
-  │                      │                     │                    │                  │                 │
-  │                      │                     ├─tools/call──────────┤                  │                 │
-  │                      │                     ├─RunRequest ────────►│                  │                 │
-  │                      │                     │◄────Decision ───────┤                  │                 │
-  │                      │                     ├─acquireSession ─────┼─────────────────►│                 │
-  │                      │                     │                    │                  ├─GetTransport ──►│
-  │                      │                     │                    │                  │  (may spawn)    │
-  │                      │                     ├─initialize once ────┼──────────────────┼────────────────►│
-  │                      │                     ├─roundTrip(tools/call)──────────────────┼────────────────►│
-  │                      │                     │◄───────────────────── upstream result ───────────────────┤
-  │                      │                     ├─restore client id   │                  │                 │
-  │                      │                     ├─RunResponse ───────►│                  │                 │
-  │                      │                     ├─audit ALLOW/DENY    │                  │                 │
-  │◄──200 JSON-RPC ──────┤◄────────────────────┤                    │                  │                 │
+Agent             ingress              multiplexer       discovery/pipeline      hitl.Gate     supervisor/transport
+  │                  │                      │                    │                   │                 │
+  ├─POST /mcp ──────►│                      │                    │                   │                 │
+  │  Host/Origin ────┤                      │                    │                   │                 │
+  │  Bearer token ───┤ (sha256 subtle eq)   │                    │                   │                 │
+  │  MaxBytesReader ─┤ (413 if >MaxBody)    │                    │                   │                 │
+  │  Strict JSON-RPC ┤ (400 if batch/bad)   │                    │                   │                 │
+  │  Mcp-Session-Id ─┤ (mint or bind)       │                    │                   │                 │
+  │  Traceparent ────┤ (strip Auth hdr)     │                    │                   │                 │
+  │                  ├─HandleMessage ──────►│                    │                   │                 │
+  │                  │                      ├─LookupTool/sync ──►│ (Sanitize+Compile+TOFU)             │
+  │                  │                      ├─RunRequest ───────►│ (rate→policy→arg→taint→session)     │
+  │                  │                      │◄──Decision─────────┤                   │                 │
+  │                  │                      ├─(if SUSPEND) ──────┼──────────────────►│ (admin.sock/TOTP│
+  │                  │                      ├─(if idemp hit) ──► return cached response                │
+  │                  │                      ├─acquireSession ────┼───────────────────┼────────────────►│
+  │                  │                      ├─initialize once ───┼───────────────────┼────────────────►│
+  │                  │                      ├─roundTripWithRetry ┼───────────────────┼────────────────►│
+  │                  │                      │◄─────────────────── upstream result ─────────────────────┤
+  │                  │                      ├─restore client id  │                   │                 │
+  │                  │                      ├─RunResponse ──────►│ (sanitize→dlp→session→taint→rate)   │
+  │                  │                      ├─recordAudit (Ed25519 chained event)    │                 │
+  │◄──200 JSON-RPC ──┤◄─────────────────────┤                    │                   │                 │
 ```
 
-## Step 1 — Authentication
+## Step 1 — Host, Origin & Authentication
 
-`HTTPHandler.handleMCP` calls `authenticate` with the `Authorization` header
-([`http.go`](../../internal/ingress/http.go) `authenticate`).
+[`HTTPHandler.handleMCP`](../../internal/ingress/http.go#L69-L165) validates transport security headers before reading any body:
 
-1. The header must start with the exact prefix `Bearer ` (case-sensitive).
-2. The token is trimmed of surrounding space. An empty token fails.
-3. The handler computes `sha256:<hex>` of the presented token.
-4. It scans `cfg.Auth.Clients` and compares with `crypto/subtle.ConstantTimeCompare`.
+1. [`ValidateHostAndOrigin`](../../internal/ingress/hardening.go#L11-L28) checks `r.Host` against loopback names (`localhost`, `127.0.0.1`, `::1`, respecting configured listener port) or `server.allowed_hosts`, and checks any non-empty `Origin` header against `server.allowed_origins` (`403 Forbidden` with `-32001` on failure).
+2. `authenticate` verifies `Bearer <token>` by computing `sha256:<hex>` and comparing in constant time (`crypto/subtle`) against `cfg.Auth.Clients` (`401 Unauthorized` with `WWW-Authenticate: Bearer realm="outpost"` and `-32001` on failure).
 
-`client.ClientConfig.TokenHash` stores the same `sha256:`-prefixed form, so the comparison
-is a plain string equality with constant-time semantics. Tokens themselves are generated
-by `outpost client add` as `op_live_` followed by 24 random bytes hex-encoded; only the
-hash is persisted.
+## Step 2 — Body Limit, Strict JSON-RPC, Header Strip & Session Binding
 
-Failure returns HTTP 401 with a `WWW-Authenticate: Bearer realm="outpost"` header and this
-body:
+1. **Bounded read:** `r.Body` is wrapped in `http.MaxBytesReader(w, r.Body, maxBytes)` where `maxBytes` defaults to 4 MiB (`defaultMaxIngressBodyBytes`) unless `server.max_body_bytes > 0` ([`http.go`](../../internal/ingress/http.go#L88-L104)). Exceeding the limit returns **HTTP `413 Request Entity Too Large`** with JSON-RPC `-32600` (`request body exceeds <N> bytes`) rather than truncating. Other read errors return `400` (`-32700`).
+2. **Strict JSON-RPC 2.0 parse:** [`ParseStrictJSONRPC`](../../internal/ingress/validator.go#L15-L45) rejects empty bodies, JSON batch arrays (`[...]`), non-object payloads, non-`"2.0"` `jsonrpc` versions, non-scalar IDs (objects/arrays/booleans/floats), and missing `method` fields with **HTTP `400`** and `-32700` or `-32600`.
+3. **`Mcp-Method` check & credential strip:** Any non-empty `Mcp-Method` header must equal `msg.Method` (`400`, `-32600`), and `r.Header.Del("Authorization")` strips inbound client tokens unconditionally ([`http.go`](../../internal/ingress/http.go#L113-L120)).
+4. **Client-bound `Mcp-Session-Id`:**
+   - `initialize` mints a fresh 128-bit random session ID bound to `clientID`, evicts sessions idle over `30m`, and sets `Mcp-Session-Id` on the response.
+   - Non-`initialize` calls supplying `Mcp-Session-Id` must match both an active session and the authenticated `clientID` (`404 Not Found` on mismatch or expiry).
+   - Omitting `Mcp-Session-Id` fails with `400` (`-32600`) when `server.require_session_id: true`, or falls back to `"default:" + clientID`.
+5. **Trace context:** `parseOrMintTrace` preserves valid inbound W3C `Traceparent` trace IDs (minting a fresh span ID) or generates a random 16-byte trace ID, writes `Traceparent` on the response, and stores `core.RequestMeta` (including `X-Idempotency-Key`) in `context.Context` ([`http.go`](../../internal/ingress/http.go#L138-L147)).
 
-```json
-{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"unauthorized: invalid or missing bearer token"}}
-```
+## Step 3 — Multiplexer Dispatch & Notification Fast Path
 
-Success returns the client's configured `ID`, which becomes the `ClientID` for policy and
-audit for the rest of the request.
+[`Multiplexer.HandleMessage`](../../internal/multiplexer/multiplexer.go#L121-L150) handles notifications (`id` absent or `null`) by broadcasting non-`notifications/initialized` frames to all currently `HEALTHY` upstreams and returning `(nil, nil)`, which `ingress` answers with HTTP `202 Accepted`.
 
-The config is read through `getConfig()`, a closure that takes the daemon's read lock. A
-`SIGHUP` reload therefore changes accepted tokens on the next request without restarting.
+Otherwise it dispatches by method:
 
-## Step 2 — Body read and header sanity check
-
-The body is read through `io.LimitReader(r.Body, 4*1024*1024)`. Two consequences matter:
-
-- Exactly 4 MiB is the maximum read. A larger body is silently truncated, not rejected;
-  truncation almost always produces a JSON parse error downstream.
-- Only read errors produce HTTP 400 with code `-32700` and message
-  `failed to read request body`.
-
-If the optional `Mcp-Method` header is present and the body contains a different
-top-level `method`, the handler returns HTTP 400 with code `-32600` and message
-`Mcp-Method header mismatch with JSON-RPC body`. A body that fails to parse for this
-check is not rejected here; the normal parse path handles it.
-
-## Step 3 — JSON-RPC parse and notification fast path
-
-`Multiplexer.HandleMessage` unmarshals into `core.JSONRPCMessage`
-([`multiplexer.go`](../../internal/multiplexer/multiplexer.go) `HandleMessage`).
-
-- A malformed body returns a *response* with code `-32700` and message
-  `parse error: invalid JSON-RPC payload`, delivered with **HTTP 200**. This is the one
-  place where a client error is not an HTTP error.
-- A missing `jsonrpc` field is defaulted to `"2.0"`; it is not validated as `"2.0"`.
-- `IsNotification()` is true when `id` is absent or the JSON literal `null`.
-
-For notifications the multiplexer returns `(nil, nil)` and the ingress writes HTTP 202
-with an empty body. Before returning, any notification whose method is not
-`notifications/initialized` is broadcast verbatim to every upstream currently in
-`HEALTHY` state with a live transport. `notifications/initialized` is deliberately not
-forwarded because each upstream session sends its own after its handshake.
-
-## Step 4 — Method dispatch
-
-| Method | Handler | Notes |
-| --- | --- | --- |
-| `initialize` | `handleInitialize` | static result, no upstream contact |
-| `ping` | inline | returns `{}` |
-| `tools/list` | `handleToolsList` | fans out to all upstreams |
-| `tools/call` | `handleToolsCall` | policy, session, audit |
-| anything else | inline | `-32601`, `method not supported by gateway: <method>` |
-
-### initialize
-
-The response is fixed and does not depend on configuration or upstreams:
-
-```json
-{
-  "protocolVersion": "2024-11-05",
-  "capabilities": {"tools": {"listChanged": false}},
-  "serverInfo": {"name": "outpost", "version": "<build version>"}
-}
-```
-
-`listChanged` is false, so clients are told not to expect
-`notifications/tools/list_changed`. Outpost never emits one.
-
-### tools/list
-
-1. Snapshot upstream names from the supervisor, which returns them sorted.
-2. For each name, start a goroutine with a 30-second `context.WithTimeout`.
-3. Acquire the session (this may start an on-demand upstream).
-4. Send `tools/list` with empty params.
-5. On success, record the returned tool count on the supervisor.
-6. For each tool, evaluate policy for `(clientID, upstream, tool)`. Denied tools are
-   omitted entirely.
-7. Rename the tool to `upstream__tool` and append.
-
-Any error — session failure, JSON-RPC error, unparseable result — causes that upstream's
-tools to be omitted with no client-visible error. A `tools/list` can therefore succeed
-with a partial tool set.
-
-Tool order is non-deterministic because goroutines append under a mutex as they finish.
-Clients must not rely on ordering.
-
-### tools/call
-
-Detailed below.
-
-## Step 5 — tools/call detail
-
-### 5a. Name validation
-
-`params.name` must be non-empty and must split into exactly two non-empty parts on the
-first `__`. Otherwise the response is code `-32602` with either
-`invalid params: expected tool name` or
-`invalid tool name %q: expected <upstream>__<tool>`.
-
-Because `SplitN(…, 2)` is used, a tool whose own name contains `__` is preserved: `a__b__c`
-maps to upstream `a`, tool `b__c`.
-
-### 5b. Call context and policy
-
-A `core.CallContext` is built with a random 8-byte hex trace ID, client ID, method,
-upstream and tool names, the raw request bytes, and the start timestamp.
-
-`pipeline.RunRequest` is then invoked. The only interceptor is `PolicyInterceptor`,
-which evaluates rules for `tools/call` and returns `ALLOW` or `DENY` with reason and code
-`-32001`.
-
-On denial the multiplexer records an audit event with verdict `DENY` and returns:
-
-```
-policy denied (<qualified name>): <reason>
-```
-
-with the decision's code, defaulting to `-32001` if the interceptor left it zero.
-
-Note the ordering guarantee: **policy is evaluated before any supervisor call**, so a
-denied tool never triggers an on-demand upstream start.
-
-### 5c. Session acquisition
-
-`acquireSession` asks the supervisor for a transport. `Supervisor.GetTransport` may:
-
-- return the existing transport if state is `HEALTHY`;
-- auto-start an upstream whose `lifecycle.mode` is `""` or `on_demand`;
-- refuse with `upstream %q is in FAILED state (run `outpost upstream restart %s`)`;
-- refuse with `upstream %q unavailable (state=%s)`.
-
-The multiplexer caches one `upstreamSession` per transport pointer, keyed by the transport
-interface value. Closed transports are pruned lazily on each acquisition by draining their
-`Done()` channel.
-
-### 5d. Handshake
-
-`ensureInitialized` runs at most once per session under `initMu`. It sends:
-
-```json
-{"jsonrpc":"2.0","id":1,"method":"initialize",
- "params":{"protocolVersion":"2024-11-05","capabilities":{},
-           "clientInfo":{"name":"outpost-gateway","version":"<version>"}}}
-```
-
-then `notifications/initialized`. If the transport implements `LastStderr()`, the stderr
-tail is appended to a handshake failure, which is how stdio startup bugs become visible:
-
-```
-mcp initialize handshake: <error> (stderr: line1 | line2 | …)
-```
-
-### 5e. Forwarding
-
-A fresh 45-second context (`defaultCallTimeout`) wraps the forward. The upstream params
-contain the *unprefixed* tool name and the original arguments; `_meta`, `inputResponses`
-and other fields are **not** forwarded because `toolCallParams` only models `name` and
-`arguments`.
-
-The request is assigned the next `int64` from a per-session atomic counter. The pending
-channel is registered before the send, so a fast response cannot be lost. The read loop
-demultiplexes by numeric ID.
-
-### 5f. Session expiry retry
-
-`roundTripWithRetry` performs one retry when the transport returns
-`transport.ErrSessionExpired`. The session resets `initialized`, re-handshakes and repeats
-the request once. Any other error is returned immediately.
-
-`ErrSessionExpired` is only produced by the streamable HTTP transport on HTTP 404 while a
-session ID was set. stdio never produces it.
-
-### 5g. Response normalisation
-
-The upstream response is mutated in place:
-
-```go
-upstreamResp.JSONRPC = "2.0"
-upstreamResp.ID = msg.ID
-```
-
-This restores the client's original ID (which may be a string, number or null) and repairs
-peers that echo a different protocol version string.
-
-### 5h. Response interception and audit
-
-`pipeline.RunResponse` runs in reverse order. Today it always allows. If a future
-interceptor returns `DENY`, the client sees code `-32004` with
-`response blocked: <reason>`.
-
-Audit verdicts:
-
-| Situation | Verdict |
+| Method | Behavior |
 | --- | --- |
-| policy denial | `DENY` |
-| session/transport failure | `ERROR` |
-| upstream JSON-RPC error | `ERROR` |
-| successful result | `ALLOW` |
-| response interception denial | `DENY` |
+| `initialize` | Static response (`protocolVersion: "2024-11-05"`, `tools.listChanged: false`, build `version`) |
+| `ping` | Empty `{}` result |
+| `tools/list` | 30s concurrent upstream discovery + sanitization/compiler/TOFU + policy filtering |
+| `tools/call` | Full security pipeline, HITL gate, upstream forwarding, response pipeline, audit |
+| anything else | `-32601` (`method not supported by gateway: <method>`) |
 
-Every audit record carries the call's start time, trace ID, client, method, upstream, tool,
-reason and duration in milliseconds.
+## Step 4 — `tools/list` Discovery & Filtering
+
+[`handleToolsList`](../../internal/multiplexer/multiplexer.go#L213-L254) fans out concurrently to every configured upstream with a 30-second per-upstream timeout:
+
+1. `syncUpstreamTools` acquires the upstream session and calls upstream `tools/list`.
+2. Records `ToolCount` on the supervisor.
+3. If `ToolGuard` (`internal/discovery`) is attached, sanitizes descriptions/schemas/annotations (stripping Unicode Tags/Bidi/zero-width/ANSI), compiles each tool's verified `BlastRadius` tier and `ExfilSink`, verifies or pins via TOFU HMAC, and writes a `DENY` audit record (`client_id: "gateway"`) for quarantined tools.
+4. Quarantined or policy-denied (`EvaluatePolicyWithTier`) tools are omitted; remaining tools are prefixed with `<upstream>__`. Failing upstreams are omitted silently.
+
+## Step 5 — `tools/call` Execution Path
+
+1. **Qualified name parsing:** Splits `params.name` on the first `__` (`-32602` if missing/malformed). Resolves default `TrustLevel` and `Sensitivity` via `resolveUpstreamLattice` ([`multiplexer.go`](../../internal/multiplexer/multiplexer.go#L401-L411)).
+2. **Lazy discovery & TOFU check:** Calls `toolGuard.LookupTool(upstream, tool)`; if absent, serializes one lazy `syncUpstreamTools` under `syncMu`. If quarantined, audits `DENY` and returns `-32010` immediately before running interceptors or starting other paths. Sets `CallContext.CompiledTier`, `ExfilSink`, and `Labels["lying_hint"]` (`multiplexer.go#L301-L328`).
+3. **Pre-execution `Pipeline.RunRequest`:** Evaluates in order ([`daemon.go`](../../internal/daemon/daemon.go#L209-L217)):
+   1. `ratelimit.Limiter` — replays `TIER_1+` cached idempotent response (`idempotency_cached_result`) or enforces per-(client, upstream, tool) token buckets and canonical-arg loop limits (`-32014`).
+   2. `interceptor.PolicyInterceptor` — checks glob rules + fail-closed `max_tier` (`ALLOW`, `DENY` `-32001`, or `SUSPEND` for `ask`).
+   3. `inspector.ArgInspector` — unwraps up to two encoding layers and blocks null bytes, `..`/sandbox root escapes, SSRF/metadata URIs, write/DDL SQL on `TIER_0_READ`, and shell metacharacters on identifier/target parameters (`-32011`).
+   4. `taint.Store` — checks outbound `ExfilSink` / `TIER_1+` args against session tainted entities, Base64/URL forms, cumulative Salami buffers, Winnowing shingles, and (on `ExfilSink`) Tier-2 semantic clause MaxSim (`-32012` or `SUSPEND`).
+   5. `session.Manager` — enforces `QUARANTINE` capability revocation (`DENY` `-32001`), Lethal Trifecta gating, post-untrusted `ExfilSink` call budgets, and `ELEVATED` escalation (`SUSPEND`).
+4. **HITL suspension (`ActionSuspend`):** If no `ActionDeny` occurred and at least one validator suspended, `multiplexer` calls `hitl.Gate.WaitApproval` ([`gate.go`](../../internal/hitl/gate.go#L63-L156)), auditing `SUSPEND` and blocking until operator `approve`/`deny` via `admin.sock` (with replay-protected TOTP if `RequiresOTP` and configured), timeout, or caller disconnect (`-32013`).
+5. **Idempotency cache short-circuit:** On `idempotency_cache_hit`, restores the client JSON-RPC `id`, audits `ALLOW` (`idempotency-cache-hit`), and returns without calling the upstream ([`multiplexer.go`](../../internal/multiplexer/multiplexer.go#L348-L357)).
+6. **Upstream forwarding (`45s` `defaultCallTimeout`):** `acquireSession` calls `supervisor.GetTransport` (auto-starting `on_demand` upstreams), lazily runs `ensureInitialized`, and sends unprefixed `tools/call` via `roundTripWithRetry` (retrying once on HTTP 404 `ErrSessionExpired`). Transport/upstream failures return `-32002` or `-32003` with verdict `ERROR`.
+7. **ID restoration & reverse onion `Pipeline.RunResponse`:** Sets `upstreamResp.JSONRPC = "2.0"` and `upstreamResp.ID = msg.ID`, then runs in reverse order:
+   - `sanitizer` strips hidden Unicode & ANSI sequences (`MUTATE`);
+   - `dlp` enforces `max_response_bytes` (`-32004` `DENY`) and redacts Vault secrets, regex credentials, and high-entropy strings (`MUTATE`, elevating `DynamicSensitivity` to `SECRET`);
+   - `session` updates `maxSensitivityRead`, untrusted flags, multi-turn injection scores (heuristic + ONNX worker), and saturating monotonic `riskScore`;
+   - `taint` extracts entities, Winnowing shingles, and Tier-2 clause embeddings from confidential/entity-bearing outputs;
+   - `ratelimit` caches successful `TIER_1+` idempotent results with `idempotency_ttl`.
+8. **Signed audit recording:** Records one `audit.Event` (with DLP-scrubbed reason) queued to `audit.Logger` for Ed25519 hash-chain signing and OTLP export.
 
 ## Failure matrix
 
-| Failure point | HTTP status | JSON-RPC code | Message prefix |
+| Failure point | HTTP status | JSON-RPC code | Meaning |
 | --- | --- | --- | --- |
-| missing/invalid bearer | 401 | `-32001` | `unauthorized:` |
-| body read error | 400 | `-32700` | `failed to read request body` |
-| `Mcp-Method` mismatch | 400 | `-32600` | `Mcp-Method header mismatch…` |
-| malformed JSON | 200 | `-32700` | `parse error:` |
-| unsupported method | 200 | `-32601` | `method not supported by gateway:` |
-| bad tool name | 200 | `-32602` | `invalid params:` / `invalid tool name` |
-| policy denial | 200 | `-32001` | `policy denied` |
-| upstream unavailable | 200 | `-32002` | `upstream %q unavailable:` |
-| upstream execution error | 200 | `-32003` | `upstream execution error:` |
-| response blocked | 200 | `-32004` | `response blocked:` |
-| panic-free internal handler error | 500 | `-32603` | error text |
-
-## Timing and cancellation
-
-- `tools/list`: 30 s per upstream, in parallel; the overall request inherits the client's
-  request context and the server's read-header timeout, not a body timeout.
-- `tools/call`: 45 s for transport acquisition, handshake and the forwarded call combined.
-- Each pending request is removed from the map on timeout, send failure or completion.
-- Cancelling the HTTP request cancels the `Select` on the pending channel; the upstream
-  still receives the request and its response is discarded when it arrives.
+| Evil `Host` / untrusted `Origin` | 403 | `-32001` | DNS rebinding / CSRF rejected |
+| Missing/invalid Bearer token | 401 | `-32001` | Authentication failure |
+| Body exceeds `max_body_bytes` | 413 | `-32600` | Request payload too large |
+| Non-2.0, batch, invalid ID, `Mcp-Method` mismatch | 400 | `-32700` / `-32600` | Strict JSON-RPC violation |
+| Unknown/mismatched `Mcp-Session-Id` | 404 | `-32001` | Client-bound session rejected |
+| Unsupported method | 200 | `-32601` | Gateway only serves tool methods |
+| Malformed `<upstream>__<tool>` | 200 | `-32602` | Invalid tool parameters |
+| TOFU quarantine / rug-pull | 200 | `-32010` | Mutated or untrusted tool manifest |
+| Argument inspection block | 200 | `-32011` | Traversal / SSRF / SQL / shell injection |
+| Cross-turn taint block | 200 | `-32012` | Entity / Salami / shingle / MaxSim exfil |
+| HITL reject / timeout / bad TOTP | 200 | `-32013` | Operator denied or approval expired |
+| Token bucket or loop breaker | 200 | `-32014` | Rate or canonical repeat threshold hit |
+| Policy / quarantine denial | 200 | `-32001` | Denied by rule, `max_tier`, or `QUARANTINE` |
+| Upstream unavailable / exec fail | 200 | `-32002` / `-32003` | Supervisor or upstream failure |
+| Response exceeds `max_response_bytes` | 200 | `-32004` | Outbound DLP bulk-exfil block |
 
 ## See also
 
-- [HTTP ingress](../components/ingress.md) — route-level details.
-- [Multiplexer](../components/multiplexer.md) — session and ID mechanics.
-- [Authorization](../components/authorization.md) — rule semantics.
-- [Error codes](../reference/errors.md) — the consolidated table.
+- [Architecture overview](overview.md) — package layering and pipeline assembly.
+- [HTTP ingress](../components/ingress.md) — strict validation and session binding.
+- [Argument inspection, rate limits and DLP](../components/inspection-and-dlp.md) — pre/post filter internals.
+- [Error codes](../reference/errors.md) — consolidated error code reference.

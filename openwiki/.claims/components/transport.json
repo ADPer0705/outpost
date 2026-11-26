@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:703f1e1608d63ecb74c909ce3a430cdb5ba6620fe6aab37d745530e291deaefd",
+  "pageVersion": "sha256:35fc89993545e89c163a6dff25b8dc33b3260d06d832c8390635984bb088fd19",
   "claims": [
     {
       "id": "claim_6a42851b52164baea7a6087d9ef7e1d6",
@@ -24,31 +24,35 @@
     },
     {
       "id": "claim_e39cd034f4f44de19ee665940c5a50ff",
-      "statement": "The stdio transport requires a non-empty command and, when sandboxing is enabled, requires bwrap to exist in PATH or fails with \"sandbox enabled but bwrap not found\".",
+      "statement": "StdioTransport requires a non-empty command, validates env keys via validateEnvMap, and when sandboxing is enabled requires bwrap in PATH or fails with \"sandbox enabled but bwrap not found\".",
       "evidence": [
         {
-          "resource": "repo://internal/transport/stdio.go#L49-L60",
-          "version": "repo-lines-v1:sha256:efffb5626f48b65eb1f83a6b7a7a26ad46ab7a5bb5143471e8e6aa7689212947:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM2OWY2ZWVhYTYxMmZiNjg5M2Y3YjY5NTM2ODJmN2EwYmRhMjYyZmYzMGI3MzU4MGJmNjc3MGRhNmRkZGVkMGIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRmY2ZjNzExZThjYTViYWVjNjM1ZWNlYjMxMTU0ZmQ0NDMwMzYyMGRhMTFiZGQ1NjYzZDg0NWQ3MTYyMzMxZWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg1M2U0MmIzMDE5YTE3NzgxYjM0NTU0Mjk4M2QwNTFkNzE4MGZkMzdkMmJlMjdkYTI0ODA3MWVhNWZlMzZmMmIifQ"
+          "resource": "repo://internal/transport/stdio.go#L63-L90",
+          "version": "repo-lines-v1:sha256:dba361def4a614c720a30acecf2d8a95528c2948ee24ade845c774fb901e865c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhYzcxMDIyMTlhZjM3MWFiMWEzYWUwN2RkMjMzNmUzODY0YTRmZDIzNTE2ZTBmMTEwYTczZTdiYmQ4Y2QxZjYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdmMmY3ODI3NjBlZGMwZjhhNmExZWZlYTdkZjUzYjE0Y2Y2NjViZjE5MzIyODU3MTk0ZTVkMTNlZmIzZTM4OTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImRhNjU4MWE1NWY0NTgyMmE1ZGI5Yjg3ZjcxYjllYzJlZTI0NzA4ZGZiOTdkZTVkZGYwZDY2MjAyYTEyOTM0YWEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE2ZjIwY2I5NzlkZTAxN2VmYThhM2Q4ODE0ZWU0YmU3MWUwN2FiMmQyOTAxZTFlM2UzNDRhMDRiZTIxYmFlNmUifQ"
         }
       ]
     },
     {
       "id": "claim_6d64221cbfd0423b81b1ca7fc834b350",
-      "statement": "The bwrap command wipes the environment with --clearenv and then injects PATH, HOME=/tmp, LANG=C.UTF-8 plus resolved secrets as sorted --setenv KEY VALUE arguments, followed by PID/IPC/UTS namespace isolation, --die-with-parent and --cap-drop ALL.",
+      "statement": "StdioTransport.Start passes sanitized PATH/HOME/LANG plus resolved secrets and SandboxHook overrides through cmd.Env rather than bwrap --setenv, isolates PID/IPC/UTS namespaces with --die-with-parent and --cap-drop ALL, and adds --unshare-net unless unrestricted network is configured.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/stdio.go#L108-L150",
-          "version": "repo-lines-v1:sha256:c185960019accc11f29447703062163619586dcd4e33e6422130fb93f8096a2e:eyJzZWxlY3RlZExpbmVDb3VudCI6NDMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM5OGM4MzMxMzdlNzI4ZTFiYjkxMzI3YmRmZmFlYzc5Y2JiY2MzYWRmNjdiYThlNzI1OTE0MDc2MTdiMTk3ZDkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYwMTQ4NTNjODc0ZDEyOGMyNGRlNDNlMjA2ZWVlYzBjN2RkOTgxYzIxMTA4NDY2NjZlODU0Mzg2NWQ5MTI2MGQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA4M2IzNTVkMWMxNDBiYWY3ODhlZDQ5NmI3NzkzZTJlZjcwMDExNjI3OTQ2ODA4YTgxZTg5YjhlOTFlNDc5NjMifQ"
+          "resource": "repo://internal/transport/stdio.go#L168-L239",
+          "version": "repo-lines-v1:sha256:6b3cb1709ad0f0428c7583da7459d7864eebd820ecd5eab4eb93bb4aa635b5a2:eyJzZWxlY3RlZExpbmVDb3VudCI6NzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI2MDZkY2I3ZTNiMjc1NzlmMGQyODI2YzVjOTZiNjVhOGI2ZmY2YTc4ZjU2MWYwMWU0Mzg4ZGE3NmEyMDJiZjQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIxNjljOTA2Nzk5MGFmMmEwNmFkZmZlMDkwZmNjN2QxNTYxYTRjYTNiYzhjMWM5MWU4ZjkyNDZlYzE1MjIzNjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRkZTc4OTE4YzBlYmY2NTNjYzIzYzJiY2U1Nzk3MmJlYTFmZmMzZTdjZGE3NmQzM2UyYjI0ODc4YWYwMTM2YWMifQ"
+        },
+        {
+          "resource": "repo://internal/transport/stdio.go#L94-L109",
+          "version": "repo-lines-v1:sha256:8a143546b96807053b219c15cd1be0779ca2a0d1cdc27e3a98928308578cf818:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY5ZmE2YTAyMGY5MGU2ZjJmYmRlY2IyYzUyMmRlMDFmODE2M2Y4ZTU0NGY2NWZhOGFkNTBlMmM4Nzg1N2Q1NDEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0ZWZjNDk0MThkMjZkY2YxMjliMjJhNmFhMjExMDhjZWVjMzc2NzdhMzJkMDhlOWQ1ZmVlMzVkZGE2NmJiOWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2ZjIwY2I5NzlkZTAxN2VmYThhM2Q4ODE0ZWU0YmU3MWUwN2FiMmQyOTAxZTFlM2UzNDRhMDRiZTIxYmFlNmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZkYTQ1ZGY3MjUyNzMwOTg1YWM1NzQyYTkxMjA5ODYzYjg4MTlhYjRhYmE2MjhmMDFlOTUzMGVmYjNlMmZjYTUifQ"
         }
       ]
     },
     {
       "id": "claim_224ed750772947c6b186fe4b1d936b36",
-      "statement": "Read-only bind paths that do not exist on the host are silently skipped, while read-write binds are not checked and fail inside bwrap.",
+      "statement": "Read-only bind paths that do not exist on the host are skipped silently via os.Stat, whereas read-write binds are passed unconditionally to bwrap.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/stdio.go#L108-L119",
-          "version": "repo-lines-v1:sha256:6f3c9bea6b3ebdd90241acbcead0846d21828991863125a5d614db7573c62e7a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM5OGM4MzMxMzdlNzI4ZTFiYjkxMzI3YmRmZmFlYzc5Y2JiY2MzYWRmNjdiYThlNzI1OTE0MDc2MTdiMTk3ZDkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZhZGE1ZTVmZGM5NTg3ZTU0NTk5OTc5YWU2MTZjYWRiMGFmODZjMTkxOWU5NTJhYmM2ZTQzNGM3ZjdiMTNhZTIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYwMTQ4NTNjODc0ZDEyOGMyNGRlNDNlMjA2ZWVlYzBjN2RkOTgxYzIxMTA4NDY2NjZlODU0Mzg2NWQ5MTI2MGQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNlODdjNTM3MjZmY2UzZjlkZDY1N2NmMmM1OTMxMmM4OGYwNzI1Y2U5OTg4NGY1ZmE3NzM0NWVmZTE0YzFmZjUifQ"
+          "resource": "repo://internal/transport/stdio.go#L202-L214",
+          "version": "repo-lines-v1:sha256:b62469507318e0d57b89d0643961002c00f9491c1bef7383f98efd4679358fab:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRlYzA1ODYwYWQyM2M0NzVjMzU3MDAyMGNiMGQxZTE5ZDE5ZjkwM2YyN2JlOWIxNWYxODVjODQyZDBlNTg1ZDAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk3ODQzYmEwYTM2ZGI4YjM1YWRjYTcwY2Y2NzAwN2FmODcyMDBiZDUzZTBkNmY4ZWIzOTJkOTljNWY0MmUzYWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ0ZDVmMGQ2NTA4MmJmOTVmOGRkZTU3YmMzOTI0MmY1ODg2NTAzYWIwOGU2YjA0MGIxYzU5ODM5MmI4ZTYzMWUifQ"
         }
       ]
     },
@@ -57,7 +61,7 @@
       "statement": "stdio framing is newline-delimited JSON scanned with a 64 KiB initial buffer and a 10 MiB maximum frame; non-JSON lines are dropped and recorded in the stderr tail.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/stdio.go#L157-L178",
+          "resource": "repo://internal/transport/stdio.go#L241-L262",
           "version": "repo-lines-v1:sha256:cdda95bfdc9bd020815d3cdf9aa5ebaa573573db901b0d25f6c1a8393503d652:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE2OTIzMWYyZDQ0ZWRhMzhkYTdiMDQzY2Y4N2RmNjI1NGQ2Yjg3MmYzZjIxNTU3ZmQzNmJlOGJiNmY0YjAyNDciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRjOTYwMmUxMzljZjg4Y2ViMGU5ZjQ2MWYyZTA0YmFhMDE0YWU2MmE5MjQyYjYwOTI1NWQyZmUwNjkxN2MyZjEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVjNjdkZWIyOWU5OWE3ODYxNjAxOTkxMmVlOGRlMzE3MjU3NmViYzRlNWE4OGE2NjFiZDNjMWRjOGYxMzcwZTkifQ"
         },
         {
@@ -71,26 +75,26 @@
       "statement": "The stdio transport keeps only the last ten stderr lines and exposes them through LastStderr, which the multiplexer reaches by interface type assertion.",
       "evidence": [
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L313-L320",
+          "resource": "repo://internal/multiplexer/multiplexer.go#L527-L534",
           "version": "repo-lines-v1:sha256:719f43acb2d80de0870ef6eb80815ed823d9055f8081292cf8b943f0d42a798a:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmUxYjQ5ZGM3MmY2MzI2M2RjNGY4MWRkMjFkZjNlZGJmZTY1ZTk2NWU3YWYyOGM0Mzg4YWYyNzQ1OGVlNjBjZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjQzNmE4ZTEzMzNkZjljZGIzZmQ0ZDY1MWUxOWZhNDY2M2FkYmE4N2NjZWRiOGU2MGMwOGQ0YTFhMDVkYmFjMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMmUxMjg3NDlhZTFkNzc5ZGMwYTAyZDQ4YjlhOGY2YWMyZjI1NjFkMWQ2ZTIwNmI5OGQyMTA4NzQ2MzkxODAyYiJ9"
         },
         {
-          "resource": "repo://internal/transport/stdio.go#L187-L200",
+          "resource": "repo://internal/transport/stdio.go#L271-L284",
           "version": "repo-lines-v1:sha256:cfef462bf04c668c2bc0743fc9a7ec1b5bc77ed3e29c6f53fb08e6dd0ed3ff11:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI4YmU2OWM0YjhkODA2NzhmNTkzYTc1NjRjYTcwYmVjODJmZTZkODA1ZjY4YTI2MWRiZGE0YmY2NDMyMmQyZWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ5NTY3YmJjNDJhZjFiYzcwOTJlMGIzZWJlZGQyZDNjNzRlNDE0NzY4YWVjNmEwNTAzNmQ2NWQ2OTU5NjA2MmQifQ"
         }
       ]
     },
     {
       "id": "claim_16d08495dd5442c8b56581abab7772be",
-      "statement": "The streamable HTTP transport stores any returned Mcp-Session-Id, clears it and returns ErrSessionExpired on HTTP 404 when a session was set, and treats 202 as a bodyless success.",
+      "statement": "StreamableHTTPTransport persists returned Mcp-Session-Id headers, clears the session and returns ErrSessionExpired on HTTP 404 when a session was active, treats HTTP 202 as bodyless success, and reads 4096-byte capped error bodies on non-2xx responses.",
       "evidence": [
         {
           "resource": "repo://internal/transport/http.go#L19-L19",
-          "version": "repo-lines-v1:sha256:a5d36c696b416392bbf0ef5d11e1d366dd6c4edf078d065720914e9491f584c7:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTVkMzZjNjk2YjQxNjM5MmJiZjBlZjVkMTFlMWQzNjZkZDZjNGVkZjA3OGQwNjU3MjA5MTRlOTQ5MWY1ODRjNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTVkMzZjNjk2YjQxNjM5MmJiZjBlZjVkMTFlMWQzNjZkZDZjNGVkZjA3OGQwNjU3MjA5MTRlOTQ5MWY1ODRjNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiM2Y4ODQ4MzdhYzZhNTM0OTIyNjQ2YjdkYzE5ZWI4YzljNjM5NjAyMmU1ZDQyMjA0MjQ4YTNkYTBkMzZlMWVkYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTQxNDVlZmY5Y2UyNzVmNjVjNDg5MWYwM2E3MWI4MjhhYzExN2NiZWYxNTU2MWFkYTQwMzVjYWE3ZGZmOGQ2ZSJ9"
+          "version": "repo-lines-v1:sha256:a5d36c696b416392bbf0ef5d11e1d366dd6c4edf078d065720914e9491f584c7:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTVkMzZjNjk2YjQxNjM5MmJiZjBlZjVkMTFlMWQzNjZkZDZjNGVkZjA3OGQwNjU3MjA5MTRlOTQ5MWY1ODRjNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTVkMzZjNjk2YjQxNjM5MmJiZjBlZjVkMTFlMWQzNjZkZDZjNGVkZjA3OGQwNjU3MjA5MTRlOTQ5MWY1ODRjNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiM2Y4ODQ4MzdhYzZhNTM0OTIyNjQ2YjdkYzE5ZWI4YzljNjM5NjAyMmU1ZDQyMjA0MjQ4YTNkYTBkMzZlMWVkYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjU4NmRlZTU1ZjU2MzQ3NzhmOWY4OTdiYTk0MjNhZmEyOTQwODMyODg5OTE5MTYzNDExNjNiYTY1YmZiMDY3OCJ9"
         },
         {
-          "resource": "repo://internal/transport/http.go#L55-L118",
-          "version": "repo-lines-v1:sha256:1f2f053b338e1bd4b949a2ba73c5d64a00733922ce41551e07b69d3d2d2bbee6:eyJzZWxlY3RlZExpbmVDb3VudCI6NjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNiZjlhZDkwODI5OTQ2NzBlMzg3ZGFjNmM0MmZjNjA2NjlmYzY0YTQwMDk5ZjZiZmEzNzk2NTZmODhiZjBiZGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdkYTllMjViZmFmYTRlZjYxZWZiYTI5MmFiZTYzMmJhMzYxNGQxZDNiYWJmMWFlNzYwYjVlYmMzNWEzZTBkOTgifQ"
+          "resource": "repo://internal/transport/http.go#L80-L154",
+          "version": "repo-lines-v1:sha256:7452cb8c12841f796b622f76029cbcbd24eed39a8e78283321be3cdf2c225f42:eyJzZWxlY3RlZExpbmVDb3VudCI6NzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNiZjlhZDkwODI5OTQ2NzBlMzg3ZGFjNmM0MmZjNjA2NjlmYzY0YTQwMDk5ZjZiZmEzNzk2NTZmODhiZjBiZGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdkYTllMjViZmFmYTRlZjYxZWZiYTI5MmFiZTYzMmJhMzYxNGQxZDNiYWJmMWFlNzYwYjVlYmMzNWEzZTBkOTgifQ"
         }
       ]
     },
@@ -99,7 +103,7 @@
       "statement": "SSE responses are parsed by reading only data: lines, skipping empty payloads and [DONE], and delivering each valid JSON payload as a separate frame while ignoring event, id and retry fields.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/http.go#L120-L139",
+          "resource": "repo://internal/transport/http.go#L156-L175",
           "version": "repo-lines-v1:sha256:191e9b6ef27db95f75adf9229ea5dc76f6b5d4cae890cc45dc3d147d6f859166:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI3NDFiODI3NTQ0NmUyYzAyZDMzODc2MmJhODNmYzY0YTEyZGMyMTdmMTQ3NDBiY2EwOTg3ODNlNDg5NDdhNTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE2ZDQwYzk0N2UwNTVlOGY3NmQyNmRkMDc3ZDc5M2FlZjg1YmRkZTc4ZTM0OGU0NGVkZDRlMzlkMmE0NDMxMTgifQ"
         }
       ]
@@ -109,14 +113,46 @@
       "statement": "The HTTP transport never writes to its Done channel, so HTTP upstream failures cannot trigger supervisor restarts or the circuit breaker.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/http.go#L141-L159",
+          "resource": "repo://internal/transport/http.go#L177-L195",
           "version": "repo-lines-v1:sha256:0ecaccbe8cea0eb5a39b41991686df4cabe511e1f30a0cd78f3b5f69e4666bf7:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUxOTE2YmU2NDViZGIxMTYyN2U0NTgyZjIyYmQxMDRlMGNlNDc2NDZlYzkyMWY4NzYxMDU5YmU3NTkxMWEzNjYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNmNGI1YTVkNDU3ZGZmNjc2YmFlYmNlOWI0NTU4OGIzYjJlYmNmNGZiZTA0ZDBlZjZiM2EzNjQ1ZTc4YjllMTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_85be7213a2d94da4942be773cafa7bb2",
+      "statement": "SafeDialer pins resolved public IPs to defeat DNS rebinding while blocking metadata, loopback (unless AllowLoopback), private, link-local, and CGNAT CIDRs; BuildTLSConfig configures TLS >= 1.2 custom CAs and mTLS client certificates for StreamableHTTPTransport and OAuth requests.",
+      "evidence": [
+        {
+          "resource": "repo://internal/transport/dialer.go#L25-L157",
+          "version": "repo-lines-v1:sha256:443b02ca7888732b7be54c244a2b5adce422475b70cf41f03a014704c3dae65b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMzLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI0Njk4M2JmYjk2MDFmY2Q5MjcwZTNhMTZjZTAwYTY0OGViYjllNzFiNTUyNjFiMDgwYzBlOGIyYmYzZmE5OGZhIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI4YmRkNjk3MTJiYTJjYmVkZWE2YWIwZGRlZjNiNzUyMzY4YmZiY2I2ZTE5MzVhMjNhN2ViYmYzMjhmODU4OGZkIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        },
+        {
+          "resource": "repo://internal/transport/http.go#L56-L78",
+          "version": "repo-lines-v1:sha256:3721247e7f630435817523d781e4f5ebfc076b1bd9c516db13a60efe636bfbbe:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhmZTA3NjJjMzQ2ZDAxNGMxZDIwOGQxYTE1OWQ5ZjgyMmNhZjZjNTUwOThjNTQ5NGVmZjFiNDNlZWUxNTgzZmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjI1NDUyZjM3OGQ4MjAwZTBmNjNiMmJhZTc4MTdjOWYxYjI5OWQ0YzA4MjhkMDBlMzBhZDM1YTY3YTA0OThjNzYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE2MjNmYWNmMDdkNDFjYTFlYzY2NWQ5ZDVhNmY5ZjAzNjA4NTU1ZjY2OGFlMTI5NjI2MWMwNGJiYmMxNDY5NmEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_0697facb9a8945a9a6f0bf676653b5d1",
+      "statement": "broker.Manager injects short-lived (<= 5m cached) OAuth 2.1 tokens via HeaderProvider using HTTPS token_url (or HTTP when AllowLoopback), vault-resolved client_secret/subject_token, RFC 8707 resource indicators, and client_credentials or RFC 8693 token_exchange grants over SafeDialer.",
+      "evidence": [
+        {
+          "resource": "repo://internal/broker/oauth.go#L20-L201",
+          "version": "repo-lines-v1:sha256:2cb690b3db3200ee96eedb2e9f69159f40c40d45d6ec086e51889c5b427e241b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJmNzA3MTU2NWRkM2E0NTc4ZmEwYzc4OThmYjk1ZjNkMGJhYWUzNDYyOGEzMmM0NzQ2MzhmMGVlNjkyYmFiNGQ5IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJhMmNlY2E5Zjg0Zjk5Y2QwOTA1NmQzYjczYmUzMTM4YTQ0NGUzNjE5ODI4OWZiODljZTI0Zjc2NGIxMmY4NWQ0IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        },
+        {
+          "resource": "repo://internal/transport/http.go#L22-L22",
+          "version": "repo-lines-v1:sha256:91cc6cd90a48cbf4b6282f8aaaa41fc9bbe4c733b035d41dc3b7e8987dc2be09:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOTFjYzZjZDkwYTQ4Y2JmNGI2MjgyZjhhYWFhNDFmYzliYmU0YzczM2IwMzVkNDFkYzNiN2U4OTg3ZGMyYmUwOSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOTFjYzZjZDkwYTQ4Y2JmNGI2MjgyZjhhYWFhNDFmYzliYmU0YzczM2IwMzVkNDFkYzNiN2U4OTg3ZGMyYmUwOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNDRjZGYwNTM0OTRkOTM1NDQyMThmNzI3NGJmYWMxM2ZiYTQ5YTdhNDcyMTJiNjA2ZDJlZDEyZjU3NDQzMzkxYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMTY2NDU0ZDZiYTRhYzFjOGI5NTI4MzE5MzY2NjE3NTUzYmMwOGI1NjdiM2U1MmEzYmE3NWE3OTZlZTQyZmVlYSJ9"
+        },
+        {
+          "resource": "repo://internal/transport/http.go#L94-L102",
+          "version": "repo-lines-v1:sha256:d9032616921953e5544b451fd6d5b7eb775e7a75bcbea5acee3e3d75acabf33f:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzkxZmI2MTU1MDY3MDhiNWIwOTg0ZDM3NTZhZTM3M2I4MjU4ZjUyZmFiZGM2Y2FmODE2NzQ5OTEyMjhhYzJlNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODgwYmUyOGU4OTdkN2YwOGEwYjZjMjM5NzI4NWMyMmRjY2FlZjdkNDM4ZTI3M2Q2YTczNjk2ODRhYmI5NzM3ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWYzMTVlNWIwNzAwYWJiOTdkOWM2YzQyNmRmZWRkNWI5MGRjOWU0NzEyYzRkY2EwMzkwODUyZjkwNTc4Nzc4YyJ9"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-18T17:36:46.955Z"
+    "at": "2026-11-25T20:45:46.386Z"
   }
 }

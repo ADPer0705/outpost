@@ -1,11 +1,11 @@
 ---
 type: component
 title: Authorization and policy
-description: How a bearer token maps to a client, a client to a policy profile, and a profile to an allow/deny decision for each upstream tool, including first-match rule ordering, glob semantics and fail-closed cases.
-tags: [authorization, policy, access-control, glob, deny-by-default]
+description: Per-client access policy profiles, first-match glob rules, fail-closed BlastRadius max_tier caps, interactive ask prompts, and the multi-interceptor pipeline precedence model.
+tags: [authorization, policy, rbac, interceptor, pipeline, blast-radius]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-18T17:36:46.955Z
+    at: 2026-11-25T20:45:46.386Z
 sources:
   - id: openwiki-source-3b25d5e2242cba34aedba12a
     resource: repo://internal/cli/policy.go
@@ -17,238 +17,48 @@ sources:
     resource: repo://internal/interceptor/policy.go
   - id: openwiki-source-b055190e9812aca4e5c98ca8
     resource: repo://internal/multiplexer/multiplexer.go
-generated: { by: "opencode", at: "2026-11-18T17:36:46.955Z" }
+generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
 ---
 
 # Authorization and policy
 
-Authorization in Outpost is a single function, `interceptor.EvaluatePolicy`, called from two
-places: the `PolicyInterceptor` during `tools/call`, and the `tools/list` handler when
-filtering each upstream's tool list. There is no separate RBAC engine, no external policy
-service, and no per-tool metadata beyond names.
+Outpost separates tool authorization (`EvaluatePolicyWithTier` in [`internal/interceptor/policy.go`](../../internal/interceptor/policy.go)) from cross-layer request/response enforcement (`Pipeline` in [`internal/interceptor/pipeline.go`](../../internal/interceptor/pipeline.go)). Both tools discovery (`tools/list`) and tool execution (`tools/call`) share the same policy evaluator, while `tools/call` also traverses the ordered interceptor pipeline before acquiring any upstream session.
 
-## The chain
+## Policy profile and rule resolution
 
-```
-Authorization: Bearer op_live_<random>
-        │  sha256, constant-time compare
-        ▼
-config.Auth.Clients[i].ID  ────►  ClientConfig.PolicyProfile
-                                        │
-                                        ▼
-                              config.Policies[profile]
-                                        │
-                          ┌─────────────┴──────────────┐
-                          ▼                            ▼
-                    ordered Rules                  Default
-                (upstream glob, tool globs,      "allow" or
-                     action allow|deny)          anything else
-```
+[`EvaluatePolicyWithTier`](../../internal/interceptor/policy.go#L19-L101) (and its tierless wrapper [`EvaluatePolicy`](../../internal/interceptor/policy.go#L14-L16)) evaluates access in four deterministic steps:
 
-All three lookups happen inside `EvaluatePolicy` on every call, using the config snapshot
-supplied by `getConfig()`. Nothing is cached, so `SIGHUP` reload changes effective
-permissions immediately.
+1. **Client lookup ([`policy.go#L20-L33`](../../internal/interceptor/policy.go#L20-L33)):** Finds the first `auth.clients` entry matching `clientID` and extracts its `policy_profile`. A missing client or empty `policy_profile` immediately returns `Allowed: false`, `Action: "deny"`, with reason `unknown client %q`.
+2. **Profile lookup ([`policy.go#L35-L43`](../../internal/interceptor/policy.go#L35-L43)):** Resolves the named key from `policies`. If absent, returns `Allowed: false`, `Action: "deny"`, with reason `policy profile %q not defined`.
+3. **Ordered glob matching & `max_tier` enforcement ([`policy.go#L45-L87`](../../internal/interceptor/policy.go#L45-L87)):** Iterates `profile.Rules` in declaration order. The first rule where `matchGlob(rule.Upstream, upstream)` and any `pattern` in `rule.Tools` match determines the outcome (`"*"` short-circuits; other patterns use `filepath.Match`, falling back to literal string equality on invalid pattern syntax in [`matchGlob`](../../internal/interceptor/policy.go#L103-L112)). Before honoring `"allow"` or `"ask"`:
+   - If `rule.MaxTier != ""`, `core.ParseBlastRadius(rule.MaxTier)` must succeed; invalid values fail closed (`Allowed: false`, `Action: "deny"`, reason `invalid policy max_tier %q (failing closed)`).
+   - If `compiledTier != ""` and `compiledTier.Rank() > maxT.Rank()`, the rule denies (`compiled tier %s exceeds max_tier %s`), blocking lying servers whose self-reported hints downplay execution/destructive arguments.
+   - Recognized rule actions are `"allow"` and `"ask"` (`Allowed: true`); any other value normalizes to `"deny"` (`Allowed: false`).
+4. **Profile default fallback ([`policy.go#L89-L100`](../../internal/interceptor/policy.go#L89-L100)):** When no rule matches, `profile.Default` is checked case-insensitively: `"allow"` or `"ask"` permit (`Allowed: true`), and every other value falls back to `"deny"`.
 
-## Configuration shape
+Both live `tools/call` traffic and [`PolicyInterceptor.OnRequest`](../../internal/interceptor/policy.go#L115-L137) run `EvaluatePolicyWithTier` against the compiler-verified `call.CompiledTier`. When `res.Action == "ask"`, `PolicyInterceptor` converts the decision into `core.ActionSuspend`, requiring TOTP verification (`RequiresOTP: true`) whenever `call.CompiledTier == core.Tier3Destructive`.
 
-```yaml
-auth:
-  clients:
-    - id: "opencode-local"
-      token_hash: "sha256:9f2c…"
-      policy_profile: "dev-standard"
-    - id: "ci-runner"
-      token_hash: "sha256:41ab…"
-      policy_profile: "readonly"
+## Enforcement in `tools/list` and `tools/call`
 
-policies:
-  dev-standard:
-    default: "deny"
-    rules:
-      - upstream: "github"
-        tools: ["search_*", "get_*", "list_*"]
-        action: "allow"
-      - upstream: "github"
-        tools: ["delete_*", "merge_*"]
-        action: "deny"
-      - upstream: "filesystem"
-        tools: ["*"]
-        action: "allow"
+- **`tools/list` filtering ([`multiplexer.go#L233-L248`](../../internal/multiplexer/multiplexer.go#L233-L248)):** Quarantined TOFU entries are skipped first, then `EvaluatePolicyWithTier` evaluates `(clientID, upstream, tool, meta.Tier)` before adding the `<upstream>__<tool>` prefix. Unauthorized tools are omitted completely, making them indistinguishable from nonexistent tools. Note that `"ask"` (`Allowed: true`) remains discoverable in `tools/list` so agents can attempt the call and trigger HITL approval.
+- **`tools/call` pre-execution ([`multiplexer.go#L330-L347`](../../internal/multiplexer/multiplexer.go#L330-L347)):** Policy and every other request interceptor run in `m.pipeline.RunRequest(ctx, callCtx)` **before** any supervisor/session acquisition or on-demand upstream launch. Denied calls record a `DENY` audit event and return JSON-RPC error `-32001` (`core.ErrCodeAuthOrPolicy`) without starting the upstream process.
 
-  readonly:
-    default: "deny"
-    rules:
-      - upstream: "*"
-        tools: ["get_*", "list_*", "read_*"]
-        action: "allow"
-```
+## Multi-interceptor pipeline precedence
 
-Both structures live under the same `Config`. `Auth.Clients` is a slice, so duplicate IDs
-are possible and the **first** match wins during evaluation, while token authentication
-accepts whichever entry matches the hash.
+[`Pipeline`](../../internal/interceptor/pipeline.go#L21-L100) coordinates heterogeneous security layers across request and response hooks:
 
-## Evaluation algorithm
+- **Request precedence (`Deny > Suspend > Mutate > Allow`, [`pipeline.go#L29-L74`](../../internal/interceptor/pipeline.go#L29-L74)):**
+  - `ActionDeny` short-circuits the loop immediately and overrides everything.
+  - `ActionMutate` appends `ic.Name() + ":" + dec.Reason` to `call.Mutations` and continues evaluating subsequent interceptors.
+  - `ActionSuspend` latches `hasSuspend = true` (combining `RequiresOTP` via OR, keeping the first non-zero error code, and joining suspend reasons) **without short-circuiting**, so downstream deterministic validators (such as deep argument inspection or taint checks) can still emit a hard `ActionDeny` instead of prompting the user for a known exploit.
+- **Reverse-order onion response chain ([`pipeline.go#L76-L100`](../../internal/interceptor/pipeline.go#L76-L100)):** `RunResponse` executes interceptors in reverse registration order, short-circuiting immediately on `ActionDeny` and composing `ActionMutate` results across layers (for example, Unicode/ANSI sanitization followed by Vault DLP redaction).
 
-```
-1. find first client with ID == clientID
-   none, or client.PolicyProfile == ""  →  DENY "unknown client %q"
-2. profile, ok := cfg.Policies[profileName]
-   !ok                                  →  DENY "policy profile %q not defined"
-3. for i, rule := range profile.Rules:
-     if !glob(rule.Upstream, upstream): continue
-     for _, pattern := range rule.Tools:
-       if glob(pattern, tool):
-         return ALLOW iff rule.Action equals "allow" (case-insensitive)
-4. return ALLOW iff profile.Default equals "allow" (case-insensitive)
-```
+## Dry-run simulation via CLI
 
-Three properties follow directly:
-
-- **No deny precedence.** A broad `allow` placed before a narrow `deny` wins. Order rules
-  from most specific to most general if you want deny to dominate.
-- **Rules are ORed within, ANDed across.** A rule requires the upstream glob to match and at
-  least one tool glob in that same rule to match.
-- **Empty values are inert.** A rule with `tools: []` can never match. A client whose
-  `policy_profile` is the empty string is treated as an unknown client, even though it
-  authenticated successfully.
-
-## Glob semantics
-
-`matchGlob` short-circuits `"*"` and otherwise calls `filepath.Match`:
-
-| Pattern | Matches | Does not match |
-| --- | --- | --- |
-| `*` | anything | — |
-| `get_*` | `get_file`, `get_` | `Get_file` (case-sensitive) |
-| `read_?ile` | `read_file` | `read_afile` |
-| `[gs]et_*` | `get_x`, `set_x` | `let_x` |
-| `a[` (invalid pattern) | literal `a[` only | anything else |
-
-Because `filepath.Match` is used, a malformed pattern does not error out the request: it
-degrades to exact string equality. Patterns are case-sensitive, while the **action** is
-compared with `strings.EqualFold`, so `ALLOW`, `Allow` and `allow` are all permits, and any
-other string (`"deny"`, `"Allow "`, `""`) denies.
-
-`filepath.Match` treats `/` specially (a `*` will not cross it), and `__` in qualified tool
-names is not special because policy is evaluated on the **unqualified** names.
-
-## Enforcement points
-
-### tools/list — capabilities disappear
-
-For each tool returned by an upstream, `handleToolsList` calls
-`EvaluatePolicy(cfg, clientID, upstreamName, tool.Name)` and skips denied tools entirely
-before namespacing. A denied tool is therefore indistinguishable from a tool that does not
-exist; it is never listed, and there is no `denied` marker.
-
-Consequence: an agent with an unconfigured profile sees an empty `tools` array and no error.
-This is the intended fail-closed behavior but it looks like a broken upstream.
-
-### tools/call — denial is an error
-
-The pipeline runs before any supervisor interaction. A denial returns JSON-RPC code
-`-32001` with:
-
-```
-policy denied (<upstream>__<tool>): <reason>
-```
-
-where `<reason>` is one of:
-
-| Reason | Cause |
-| --- | --- |
-| `unknown client "<id>"` | no matching client entry or empty profile field |
-| `policy profile "<name>" not defined` | profile referenced but absent |
-| `matched explicit allow rule` | first matching rule allows |
-| `matched explicit deny rule` | first matching rule denies |
-| `fell back to profile default (<value>)` | no rule matched |
-
-The error is returned to the client, unlike `tools/list` filtering, because silently
-returning a result for a forbidden call would be misleading.
-
-### Everything else
-
-There is no policy on `initialize`, `ping` or notifications. Upstream notifications are
-broadcast to all healthy upstreams regardless of client identity. Since the gateway
-advertises no prompts or resources, those paths do not exist to protect.
-
-## Worked examples
-
-Given the config above, client `opencode-local` (profile `dev-standard`):
-
-| Upstream | Tool | Decision | Why |
-| --- | --- | --- | --- |
-| `github` | `search_code` | ALLOW | rule 0 matches upstream and `search_*` |
-| `github` | `delete_repo` | DENY | rule 0 upstream matches but no tool pattern does; rule 1 `delete_*` matches |
-| `github` | `repo_delete` | DENY | no `delete_*` match; evaluation falls through to default `deny` |
-| `filesystem` | `delete_file` | ALLOW | rule 2 `*` matches; no deny rule exists for this upstream |
-| `postgres` | `query` | DENY | no rule matches the upstream; default `deny` |
-
-Ordering only becomes hazardous when an earlier rule's pattern also covers the tool you
-meant to deny — for example `tools: ["*"]` on `github` before a `delete_*` deny rule. The
-`search_*`/`delete_*` split above is safe because the patterns are disjoint, which is why
-the test can put the deny first and still assert the wildcard-allow case.
-
-Correct deny-first ordering:
-
-```yaml
-  dev-standard:
-    default: "deny"
-    rules:
-      - upstream: "github"
-        tools: ["delete_*", "merge_*"]
-        action: "deny"
-      - upstream: "github"
-        tools: ["*"]
-        action: "allow"
-```
-
-The unit test encodes exactly this shape and asserts that `delete_repo` is denied even
-though a later `*` allow rule exists
-([`policy_test.go`](../../internal/interceptor/policy_test.go)).
-
-## Simulating a decision
-
-`outpost policy check` calls the same function, so it is an exact dry run:
-
-```bash
-outpost policy check opencode-local github search_code
-# ALLOW  (profile=dev-standard, rule=rule[0] (github:search_* -> allow), reason=matched explicit allow rule)
-
-outpost policy check ci-runner github delete_repo
-# DENY  (profile=readonly, rule=default, reason=fell back to profile default (deny))
-
-outpost policy check ghost github search_code --json
-# {"allowed":false,"profile":"","matched_rule":"","reason":"unknown client \"ghost\""}
-```
-
-The command reads the config file directly; it does not need a running daemon.
-
-## Failure modes and misconfigurations
-
-| Symptom | Cause | Check |
-| --- | --- | --- |
-| Agent sees zero tools | profile empty or undefined, or `policies` key misspelled | `outpost policy check <client> <upstream> <tool>` |
-| Everything denied despite allow rules | `default` missing and rules don't match; or rule action typo | look at the reported `rule` and `reason` |
-| Deny rule ignored | an earlier allow rule matched the same upstream and tool | reorder rules, deny first |
-| Reload did not change access | config path differs from the daemon's `--config` | compare `outpost status` socket and process args |
-| Client authenticated but denied | token exists with `policy_profile: ""` | `outpost client ls`, then re-add with `--profile` |
-
-## Security properties
-
-- Deny-by-default is a property of the **profile**, not the server. A profile with
-  `default: allow` and no rules permits every tool from every upstream, including upstreams
-  added later.
-- Rules do not restrict upstream startup. A denied call never starts an upstream, but a
-  permitted call to any tool of an on-demand upstream will start it and expose all of its
-  listed tools to `tools/list` filtering.
-- Policy is name-based only. Two upstreams configured with the same `command` are separate
-  namespaces and must be granted separately.
-- There is no per-argument policy, rate limiting, or approval workflow. Anything that
-  requires inspecting arguments needs a new interceptor.
+[`outpost policy check <client-id> <upstream> <tool>`](../../internal/cli/policy.go#L17-L42) loads the YAML configuration from disk (`--config`) and calls [`interceptor.EvaluatePolicy`](../../internal/interceptor/policy.go#L14-L16) directly, printing `ALLOW`, `ASK`, or `DENY` along with the resolved `profile`, `matched_rule`, and `reason` (or raw JSON via `--json`). Note that because no `tools/list` schema is compiled offline, CLI `policy check` passes an empty `compiledTier` (`""`) so `rule.MaxTier` syntax validation runs without comparing against a compiled schema tier.
 
 ## See also
 
-- [HTTP ingress](ingress.md) — where the client ID comes from.
-- [Configuration reference](../guides/configuration.md) — full schema.
-- [Error codes](../reference/errors.md) — `-32001` and friends.
+- [Request lifecycle](../architecture/request-lifecycle.md) — full order of `Pipeline` stages in `daemon.New`.
+- [Discovery and TOFU](discovery-and-tofu.md) — how `CompiledTier` and `BlastRadius` are derived from `inputSchema`.
+- [HITL approvals](hitl-approvals.md) — how `ActionSuspend` waits on `/v1/approvals` and optional TOTP.

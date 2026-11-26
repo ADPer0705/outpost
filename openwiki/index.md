@@ -4,11 +4,12 @@ okf_version: "0.2"
 
 # Files
 
-- [Quickstart](quickstart.md) - Get Outpost from a source checkout to a working, policy-gated tools/call in seven steps, then find the page that covers whatever you need next.
+- [Quickstart](quickstart.md) - End-to-end setup for Outpost v2.0.0 from building binaries to initializing vault/signing keys, running strict pre-boot audits, issuing MCP requests, handling HITL approvals, and verifying signed audit chains.
 
 # Directories
 
 - [architecture](architecture/)
 - [components](components/)
 - [guides](guides/)
+- [misc](misc/)
 - [reference](reference/)

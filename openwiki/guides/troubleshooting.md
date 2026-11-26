@@ -1,381 +1,78 @@
 ---
 type: guide
 title: Troubleshooting
-description: Symptom-driven diagnosis for HTTP failures, empty tool lists, policy denials, upstream startup and handshake errors, sandbox problems, vault errors and control-socket issues, with the exact error strings Outpost emits.
-tags: [troubleshooting, errors, diagnosis, sandbox, vault, operations]
+description: Symptom-first diagnosis and remediation for Outpost v2.0.0 startup blockers, HTTP/auth rejections, TOFU quarantines, argument/taint/HITL blocks, sandbox egress failures, and ONNX detector fallbacks.
+tags: [troubleshooting, errors, debugging, sandbox, tofu, hitl, detector]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-18T17:36:46.955Z
+    at: 2026-11-25T20:45:46.386Z
 sources:
+  - id: openwiki-source-a72c94796bf1dc5b5c9dba20
+    resource: repo://internal/daemon/daemon.go
+  - id: openwiki-source-d6955b245fb36c89fd7f42d2
+    resource: repo://internal/detector/detector.go
   - id: openwiki-source-b9ff622f0944741add023183
     resource: repo://internal/ingress/http.go
+  - id: openwiki-source-853d399e79342e565153e3ec
+    resource: repo://internal/inspector/args.go
   - id: openwiki-source-b055190e9812aca4e5c98ca8
     resource: repo://internal/multiplexer/multiplexer.go
+  - id: openwiki-source-6ae57f54e129dbd55b7d47f7
+    resource: repo://internal/sandbox/egress_proxy.go
   - id: openwiki-source-1fe4fb9414ad022e4518aa5c
     resource: repo://internal/secrets/vault.go
+  - id: openwiki-source-93e4da3879f99be90ca91b4a
+    resource: repo://internal/staticaudit/auditor.go
   - id: openwiki-source-7156667619b20e53a03289b1
     resource: repo://internal/supervisor/supervisor.go
+  - id: openwiki-source-7ecb1b8afbe71e927a09eab4
+    resource: repo://internal/tofu/store.go
   - id: openwiki-source-1dca73cf8a97dfdf27dd85c2
     resource: repo://internal/transport/http.go
   - id: openwiki-source-350759265f86b0737c9660b8
     resource: repo://internal/transport/stdio.go
-generated: { by: "opencode", at: "2026-11-18T17:36:46.955Z" }
+generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
 ---
 
 # Troubleshooting
 
-Start with the four commands that cover most failures:
+## Startup & configuration blockers
 
-```bash
-outpost doctor                      # host + config + key + vault
-outpost status                      # daemon and upstream states
-outpost audit tail --lines 50       # recent verdicts and reasons
-outpost policy check <client> <upstream> <tool>
-```
-
-Then find your symptom below. Error strings are quoted exactly as the code produces them, so
-you can grep for them.
-
-## Quick triage
-
-| Observation | Likely area | Jump to |
+| Symptom | Cause & source | Fix |
 | --- | --- | --- |
-| `outpost status` cannot connect | daemon not running, wrong `--socket` | [Control socket](#control-socket-unreachable) |
-| HTTP 401 | token, hash format | [401 unauthorized](#401-unauthorized) |
-| `tools` is `[]` | profile, upstream down, policy | [Empty tool list](#empty-tool-list) |
-| Tool call says invalid tool name | namespacing | [Unknown tool](#unknown-tool-name) |
-| `policy denied` | rule order or missing grant | [Policy denial](#policy-denials) |
-| `state=FAILED` | circuit breaker or launch failure | [Upstream FAILED](#upstream-failed) |
-| `state=DEGRADED` | crash loop in backoff | [Upstream DEGRADED](#upstream-degraded) |
-| `mcp initialize handshake` | child starts but is not MCP | [Handshake failure](#initialize-handshake-failure) |
-| `bwrap` errors | sandbox configuration | [Sandbox failures](#sandbox-failures) |
-| `decrypt vault failed` | wrong key | [Vault errors](#vault-errors) |
-
-## Control socket unreachable
-
-```
-error: connect to daemon (/run/user/1000/outpost/admin.sock): dial unix …: connect: no such file or directory (is `outpost serve` running?)
-```
-
-Causes, in order of likelihood:
-
-1. The daemon is not running. `systemctl --user status outpost.service` or check the terminal.
-2. The daemon is running with a different `--socket` than the CLI. Compare
-   `ps -o args= -p $(pgrep -f 'outpost serve')` with `outpost status --socket …`.
-3. `XDG_RUNTIME_DIR` differs between your shell and the unit. The CLI resolves
-   `$XDG_RUNTIME_DIR/outpost/admin.sock`; a systemd user unit may have a different value.
-4. The socket file exists but is stale from `SIGKILL`. The next daemon start removes it.
-
-Confirm the socket exists and its permissions:
-
-```bash
-ls -l /run/user/$(id -u)/outpost/admin.sock
-# srw------- 1 you you … admin.sock
-```
-
-If it is not `0600`, a different umask or filesystem is interfering; the daemon chmods it
-after binding.
-
-## 401 unauthorized
-
-```json
-{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"unauthorized: invalid or missing bearer token"}}
-```
-
-Checks:
-
-1. Header must be exactly `Authorization: Bearer <token>`; `bearer` fails.
-2. The token is the raw `op_live_…` value printed by `outpost client add`, not the hash.
-3. The stored `token_hash` must be `sha256:<hex>` of that token. A hash copied from an older
-   Argon2-based config never matches.
-4. The config the daemon loaded must contain the client. If you edited a different file,
-   `outpost client ls --config <file>` will show it but the daemon will not.
-5. Changes do not need a restart; clients are read per request. But the file must parse.
-
-Regenerate:
-
-```bash
-outpost client rm myservice && outpost client add myservice
-```
-
-## Empty tool list
-
-`tools/list` returns `{"tools":[]}` with HTTP 200. `tools/list` never reports upstream
-failures, so absence is ambiguous. Check in this order:
-
-1. **Policy.** `outpost policy check <client> <upstream> <tool>`. An empty or misspelled
-   `policy_profile` denies everything as `unknown client`.
-2. **Upstream state.** `outpost upstream ls`. `STOPPED` is normal for on-demand upstreams
-   until a call starts them, but a `FAILED` one will never list tools.
-3. **Upstream health.** Start it and read the error:
-   `outpost upstream start filesystem`.
-4. **Timeout.** A slow upstream is dropped after 30 seconds with no message. A `npx` cold
-   start on a slow network can exceed that.
-5. **No upstreams at all.** `upstreams:` missing or misspelled (unknown keys are ignored).
-
-Also verify the agent is calling the right endpoint; `/mcp` on the right port.
-
-## Unknown tool name
-
-```
-invalid tool name "read_file": expected <upstream>__<tool>
-```
-
-Tools must be qualified: `filesystem__read_file`. Ask for the list rather than guessing.
-
-Other causes:
-
-- The upstream name contains `__`; the split at the first `__` resolves to a truncated
-  upstream. Rename the upstream.
-- The tool is hidden by policy, in which case you get either the policy error (for `call`) or
-  no list entry.
-- The upstream was renamed but the client cached the old list.
-
-## Policy denials
-
-```
-policy denied (filesystem__write_file): matched explicit deny rule
-```
-
-Read the reason:
-
-| Reason | Meaning |
-| --- | --- |
-| `unknown client "<id>"` | client ID not in config, or `policy_profile` empty |
-| `policy profile "<p>" not defined` | `policies.<p>` missing |
-| `matched explicit deny rule` | a deny rule matched first |
-| `fell back to profile default (<v>)` | no rule matched and default is not `allow` |
-
-Fixes:
-
-```yaml
-policies:
-  dev-standard:
-    default: "deny"
-    rules:
-      - upstream: "filesystem"
-        tools: ["read_*", "list_*", "write_file"]
-        action: "allow"
-```
-
-Rule order matters: put deny before allow when both can match. Reload is enough; no restart.
-
-## Upstream FAILED
-
-```
-upstream "github" is in FAILED state (run `outpost upstream restart github`)
-```
-
-`FAILED` comes from two paths:
-
-1. **Launch failure** — bad command, missing bwrap, secret resolution error, factory error.
-   `status` shows the error in `last_error` (human output does not print it; use `--json`).
-2. **Circuit breaker** — repeated crashes:
-   `circuit breaker tripped (N failures in 5m0s): <last error>`.
-
-Diagnose:
-
-```bash
-outpost status --json | jq '.upstreams[] | select(.name=="github")'
-```
-
-Fix the cause, then:
-
-```bash
-outpost upstream restart github
-```
-
-A manual start clears failure history but does not fix a bad command line.
-
-## Upstream DEGRADED
-
-`DEGRADED` means the process exited and the supervisor is sleeping before a retry. During
-that window calls fail immediately:
-
-```
-upstream "filesystem" unavailable: upstream "filesystem" unavailable (state=DEGRADED)
-```
-
-Look at `last_error` for the exit reason. Common causes:
-
-- the command exits immediately because arguments are wrong;
-- a required environment variable is missing;
-- the sandbox blocks a library or data path;
-- `npx` cannot reach the network with `network: false`.
-
-Wait for the backoff (500 ms → 1 s → 2 s …) or restart manually to retry immediately.
-
-## Upstream STOPPED but expected running
-
-- `lifecycle.mode` is not `eager`, and nothing has called it yet. Call `tools/list` or start it.
-- It was stopped manually, so `intentional` suppresses restarts. Start it again.
-- It was idle-reaped after `idle_timeout`. This is normal; the next call restarts it.
-
-## Initialize handshake failure
-
-```
-upstream "filesystem" unavailable: mcp initialize handshake: <error> (stderr: line1 | line2)
-```
-
-The child started but did not complete MCP negotiation. The stderr tail is the last ten lines
-and is the best diagnostic available — there is no live stderr log.
-
-Interpretation:
-
-| stderr hint | Cause |
-| --- | --- |
-| `Cannot find module`, `ENOENT` | wrong command/args, or package not installed |
-| `EACCES`, `Permission denied` | sandbox bind or executable permissions |
-| `error while loading shared libraries` | missing `/usr/lib*` in `ro_binds` |
-| `getaddrinfo`, `ETIMEDOUT` | `network: false` or DNS files not bound |
-| `EAI_AGAIN`, proxy errors | proxy env vars stripped by `--clearenv` |
-
-Reproduce outside Outpost to see full output:
-
-```bash
-sudo -u "$USER" env -i PATH=/usr/bin:/bin npx -y @modelcontextprotocol/server-filesystem /tmp
-```
-
-Then add the missing binds or env values. Remember that a nonexistent `ro_binds` path is
-skipped silently, so a typo produces a working sandbox with a broken child.
-
-## Sandbox failures
-
-### `bwrap` not found
-
-```
-error: sandbox enabled but bwrap not found: exec: "bwrap": executable file not found in $PATH
-```
-
-Install bubblewrap. Outpost does not fall back to unsandboxed execution; it fails closed.
-
-### User namespaces unavailable
-
-`outpost doctor` reports `[FAIL] bwrap_sandbox namespace test failed`. On many distributions
-unprivileged user namespaces are restricted. Options:
-
-```bash
-sudo sysctl -w kernel.unprivileged_userns_clone=1     # Debian/Ubuntu
-sudo sysctl -w user.max_user_namespaces=28633        # some RHEL/Fedora setups
-```
-
-or disable sandboxing for that upstream (`sandbox.enabled: false`), accepting the loss of
-isolation.
-
-### Child starts but cannot see files
-
-- `rw_binds` paths must exist; bwrap fails otherwise.
-- `ro_binds` paths that do not exist are skipped — check spelling and architecture
-  (`/lib64` vs `/lib`).
-- `/home` is an empty tmpfs. Programs that write to `~/.cache` fail unless you bind a
-  writable directory and set `HOME`.
-- `/tmp` is a fresh tmpfs per process.
-
-### `npx` cannot download
-
-With `network: false`, the child has no network namespace. Either set `network: true` or
-preinstall the package into a bound directory and invoke its binary directly.
-
-## Vault errors
-
-| Error | Cause | Fix |
-| --- | --- | --- |
-| `read master key: no such file or directory` | wrong `--config`, never initialized | `outpost init` or fix `secrets.master_key_path` |
-| `invalid master key: expected 32-byte hex string` | truncated/corrupted key | restore from backup |
-| `decrypt vault failed (wrong master key or corrupted file)` | key and vault mismatch | restore both together |
-| `unresolved secret reference "secret://x" for key "K"` | name typo or deleted secret | `outpost secret ls` |
-| `secret "x" not found` | `secret rm`/`get` on a missing name | list first |
-
-If you ran `init --force`, the key was regenerated and every existing secret is unrecoverable.
-Re-enter them and restart affected upstreams.
-
-Secrets are resolved only at launch. After `secret set`, restart the upstream:
-
-```bash
-outpost upstream restart github
-```
-
-## HTTP upstream problems
-
-### Every request fails with `upstream HTTP 4xx`
-
-```
-upstream execution error: upstream HTTP 401: {"error":"invalid token"}
-```
-
-The body is truncated to 4 KiB and included. Check the resolved header value: header
-references must be the entire value or nothing. `Authorization: Bearer secret://token` is
-**not** resolved; only `secret://token` is. Put the scheme in the resolved secret, or use a
-static header.
-
-### Requests work, then start failing after a while
-
-An HTTP 404 with an existing session ID triggers one re-handshake and retry. If failures
-persist, the upstream may have changed its URL or revoked the token. Restart the upstream:
-
-```bash
-outpost upstream restart remote-docs
-```
-
-### The upstream never appears to restart
-
-Expected. The HTTP transport never reports `Done`, so crash detection and the circuit breaker
-do not apply. Recovery is manual or via the session-expiry retry.
-
-### SSE responses time out
-
-The HTTP client has a 60-second total timeout. A server that streams slowly for longer fails.
-There is no configuration for this.
-
-## Server startup problems
-
-| Error | Cause |
-| --- | --- |
-| `listen tcp 127.0.0.1:8080: bind: address already in use` | another process (or daemon) owns the port |
-| `another outpost daemon is already listening on <socket>` | second daemon, same socket |
-| `read config: … no such file` | `--config` points at a missing file |
-| `parse config yaml: …` | syntax error or duplicate mapping key |
-
-Two daemons can coexist only with different `--socket` **and** different `server.listen`.
-
-## Notifications ignored
-
-Client notifications are forwarded to healthy upstreams except `notifications/initialized`.
-Upstream notifications are discarded. If your workflow depends on
-`notifications/tools/list_changed` or progress notifications, it will not work.
-
-## Unsupported MCP features
-
-```
-method not supported by gateway: resources/list
-```
-
-Only `initialize`, `ping`, `tools/list`, `tools/call` are implemented. Prompts, resources,
-sampling and completions return `-32601` by design. No configuration enables them.
-
-## Body appears truncated
-
-Requests larger than 4 MiB are cut off and fail with a JSON parse error (`-32700`) under HTTP
-200, not 413. Reduce the payload; tool arguments that large are usually a client bug.
-
-## Getting more detail
-
-Outpost has no debug log level. Available signals:
-
-| Signal | How |
-| --- | --- |
-| per-call verdict and duration | `outpost audit tail` |
-| last error per upstream | `outpost status --json` |
-| child stderr tail | only inside initialize/exit errors |
-| config parse failures | `outpost doctor`, `outpost reload` |
-| policy decision detail | `outpost policy check --json` |
-
-To see the child's full stderr, temporarily set `sandbox.enabled: false` and run the command
-from a terminal that Outpost's stdout/stderr is attached to.
+| `strict_audit_boot rejected insecure config` | `security.strict_audit_boot: true` detected `CRITICAL` findings (`PLAINTEXT_SECRET`, `UNSANDBOXED_STDIO`, `TOXIC_EXEC_NETWORK_COMBO`, `BROAD_RW_BIND`, [`daemon.go#L68-L79`](../../internal/daemon/daemon.go#L68-L79), [`auditor.go#L43-L104`](../../internal/staticaudit/auditor.go#L43-L104)) | Run `outpost audit-config` to list findings; replace plaintext env/header secrets with `secret://<name>`, enable sandboxing, restrict `allowed_domains`, and narrow `rw_binds` |
+| `unresolved secret reference "secret://..."` | Key missing from AES-GCM vault ([`vault.go#L250-L320`](../../internal/secrets/vault.go#L250-L320)). Note both standalone `"secret://k"` and inline `"Bearer secret://k"` expand via `ResolveMap`/`ResolveValue`; inline names must match `[A-Za-z0-9_.-]+` | Run `outpost secret set <name>` and reload (`outpost reload` / restart) |
+| `detector enabled but no ONNX model or embed_model_dir artifacts found` with `fail_mode: "closed"` | `security.detector.enabled: true` launched with missing ONNX weights ([`detector.go#L116-L164`](../../internal/detector/detector.go#L116-L164)) | Run `outpost models pull`, set `model_dir`/`embed_model_dir`, or switch `fail_mode` to `"escalate"` or `"open"` |
+| `another outpost daemon is already listening on ...` | Live control socket answered dial probe ([`control/server.go#L74-L78`](../../internal/control/server.go#L74-L78)) | Stop the active daemon or point `--socket` to a separate runtime path |
+
+## Ingress HTTP errors (`401`, `403`, `404`, `413`, `405`)
+
+- **`401 Unauthorized` (`-32001` `"unauthorized: invalid or missing bearer token"`):** Token header lacks exact `"Bearer "` prefix or SHA-256 hash disagrees with `auth.clients[].token_hash` ([`ingress/http.go#L77-L86`](../../internal/ingress/http.go#L77-L86), [`#L230-L249`](../../internal/ingress/http.go#L230-L249)). Provision a new client via `outpost client add`.
+- **`403 Forbidden` (`forbidden Host header` / `forbidden Origin header`):** Non-loopback host or browser `Origin` missing from `server.allowed_hosts` / `server.allowed_origins` ([`hardening.go#L11-L28`](../../internal/ingress/hardening.go#L11-L28)). Add explicit allowlist entries when tunneling or proxying from browsers.
+- **`404 Not Found` (`unknown or unauthorized Mcp-Session-Id`):** Session expired after 30 minutes idle or belongs to a different client ID ([`ingress/http.go#L125-L129`](../../internal/ingress/http.go#L125-L129)); re-run `initialize`.
+- **`413 Request Entity Too Large`:** Request exceeds `server.max_body_bytes` (`4 MiB` default, [`ingress/http.go#L93-L101`](../../internal/ingress/http.go#L93-L101)). Raise `server.max_body_bytes` if legitimate large tool arguments are sent.
+- **`405 Method Not Allowed` (`GET /mcp`):** Outpost is POST-only request/response; clients attempting legacy SSE on `GET /mcp` receive `Allow: POST` ([`ingress/http.go#L56-L64`](../../internal/ingress/http.go#L56-L64)).
+
+## Tool discovery & JSON-RPC security blocks (`-32601`..`-32015`)
+
+- **Empty `tools/list` result:** Upstreams that timed out (`30s`) are skipped silently, and any tool hidden by policy rules OR quarantined by TOFU is omitted without an error marker ([`multiplexer.go#L228-L248`](../../internal/multiplexer/multiplexer.go#L228-L248)). Check `outpost policy check <client> <upstream> <tool>` and `outpost tofu ls`.
+- **`-32602` (`invalid tool name %q: expected <upstream>__<tool>`):** Unprefixed tool name sent, or upstream key contains `__` since `tools/call` splits on the first `__` ([`multiplexer.go#L262-L266`](../../internal/multiplexer/multiplexer.go#L262-L266)).
+- **`-32601` (`method not supported by gateway`):** Outpost rejects prompts/resources/completions cleanly and supports only `initialize`, `ping`, `tools/list`, and `tools/call` ([`multiplexer.go#L138-L149`](../../internal/multiplexer/multiplexer.go#L138-L149)).
+- **`-32010` (`TOFU rug-pull quarantined`):** Upstream tool schema/description mutated after initial pin, or `tofu.json` HMAC failed ([`tofu/store.go#L113-L124`](../../internal/tofu/store.go#L113-L124), [`#L271-L280`](../../internal/tofu/store.go#L271-L280)). Inspect diff reason with `outpost tofu ls`, then approve via `outpost tofu trust <upstream>__<tool>`.
+- **`-32011` (`ArgInspector` block):** Unwrapped argument contained null byte, `..` traversal, symlink escape outside `rw_binds` (`/ro_binds` allowed on `TIER_0_READ` only), disallowed URI/metadata/private IP, stacked/non-read SQL on `TIER_0_READ` tool, or shell metacharacters on non-freeform parameters ([`inspector/args.go#L72-L101`](../../internal/inspector/args.go#L72-L101)).
+- **`-32012` (`taint` block):** Outbound argument matched confidential entities, cumulative Salami chunks, Winnowed shingles, or semantic MaxSim similarity ([`taint/store.go#L150-L208`](../../internal/taint/store.go#L150-L208)). Clear stale session taint via `outpost session reset <session-id>` if safe.
+- **`-32013` (`HITL rejected` / timed out / OTP invalid):** Operator denied, failed TOTP replay check (`"TOTP code already used"`), or `security.hitl.timeout` expired ([`hitl/gate.go#L133-L155`](../../internal/hitl/gate.go#L133-L155), [`hitl/totp.go#L105-L114`](../../internal/hitl/totp.go#L105-L114)).
+- **`-32014` (`rate limit exceeded` / `loop breaker tripped`):** Client exceeded token bucket or repeated identical canonical calls `>= loop_threshold` within `loop_window` ([`ratelimit/limiter.go#L117-L148`](../../internal/ratelimit/limiter.go#L117-L148)).
+
+## Sandboxes & transports
+
+- **`sandbox enabled but bwrap not found`:** `StdioTransport` fails closed rather than running unsandboxed ([`transport/stdio.go#L82-L86`](../../internal/transport/stdio.go#L82-L86)). Install `bubblewrap` and verify `outpost doctor` passes `bwrap_sandbox`.
+- **Upstream fails outbound HTTP inside sandbox (`403 Forbidden`):** `EgressProxy` rejected an unlisted host or `SafeDialer` blocked private/loopback/metadata IP resolution ([`egress_proxy.go#L121-L137`](../../internal/sandbox/egress_proxy.go#L121-L137)). Add exact/wildcard domain entries to `sandbox.allowed_domains` or enable `allow_loopback` for local development.
+- **Landlock unsupported notice in `doctor`:** Kernels without Landlock ABI still run Bubblewrap namespaces + seccomp-bpf cleanly (`LandlockABIVersion() == 0`, [`doctor.go#L87-L91`](../../internal/cli/doctor.go#L87-L91)).
+- **HTTP upstream errors (`upstream HTTP <code>`):** Error response bodies are truncated to 4096 bytes and remote requests enforce a `60s` client timeout ([`transport/http.go#L73-L76`](../../internal/transport/http.go#L73-L76), [`#L135-L138`](../../internal/transport/http.go#L135-L138)).
+- **Sudden `ELEVATED` risk prompts with `detector.enabled: true`:** When the ONNX sidecar stops or times out (`150ms`), `fail_mode: "escalate"` raises baseline injection scores to `0.40` so risky tools prompt for HITL approval until restored ([`detector.go#L228-L238`](../../internal/detector/detector.go#L228-L238)).
 
 ## See also
 
-- [Error codes](../reference/errors.md) — numeric reference.
-- [Supervisor](../components/supervisor.md) — state transitions.
-- [Transport](../components/transport.md) — sandbox and HTTP mechanics.
-- [Operations guide](operations.md) — restart and reload procedures.
+- [Error codes](../reference/errors.md) — full status and JSON-RPC error tables.
+- [Operations guide](operations.md) — remediation commands (`audit-config`, `tofu`, `session`, `models`).

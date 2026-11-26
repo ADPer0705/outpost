@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:adaf8255793ea13c359823d143bde473e606665a3fad22919bb011f185749c5a",
+  "claims": [
+    {
+      "id": "claim_92947522d54946f2bec1d316666aa6b9",
+      "statement": "ratelimit.Limiter caches TIER_1_WRITE+ X-Idempotency-Key responses for idempotency_ttl (default 60s), enforces per-(client, upstream, tool) token buckets (capped at 4096 entries with live SetLimitAt/SetBurstAt updates), and trips -32014 on repeated canonical arguments across loop_window (pruning expired entries above 8192 keys).",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L348-L355",
+          "version": "repo-lines-v1:sha256:50f8f6da42db6949e2477713111978c949652678bc180b8c59161e80c78b665f:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzMyMTc4ZmU4M2JhNGIxNWU4MGYyNThjZjAyMGQxNTk1MDY1NDc0MjJkZGNhMjllODFiZmFmNGQwZDhhYWQ0MiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMzI2MGRjYjRlYmE1Yzg1YmQ1MjljZDllOThkM2IxN2Q3ODJjMWNkZjAyZDcyMDU5Y2QwZTg1NTBmZGM1MzhlMSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNGJiMjU3YmIwZTNhY2E5M2E5YzYzNTZiM2RlYTdkMTVjMjE5OWM2MjgzZTU2ZTk4NDEyODU5NjFkYWQ1N2EzNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjJmMmZmNWZlZWM2MGY1ODdjOGZhZTRlODdmODA5YTY2MWNmZmVkNmI0N2FhZTVmNmQ2YTI2NTNhYTg5NTJlZiJ9"
+        },
+        {
+          "resource": "repo://internal/ratelimit/limiter.go#L17-L212",
+          "version": "repo-lines-v1:sha256:2111f2e4b62aed65c72d06834c45c2731301abaf4b56bdb4520535d7ff3892e3:eyJzZWxlY3RlZExpbmVDb3VudCI6MTk2LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJkMGQ5ODZiMGRmN2U5YzQ3YWE3ODJiMDY2MDk0NjliYzhlZWNhNDc2MTJiODM4Y2Y4MjlkZGE0YmNkZGQzMzI5IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJkYjA5YzQ2NTllN2EyMGFhMGU1MTRmM2NhNzliNWMxZDYzMDFmZWY2YzJiN2I2ODdkODE0ODkwMDNmN2EyMjM0IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJmNTllMTNhYjkxZTI5NWQ4NzVhMjY2OWZmZmQ3MTQ0ZmRlYzU4ODAwZTkyZWZmMmEyZGZhOGRkNGVjOTAyYTEzIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MSwiZm9sbG93aW5nQ29udGV4dEhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_aa7f2cae62864fb8a68b948d232e2d34",
+      "statement": "inspector.UnwrapArguments traverses JSON values up to depth 16, recursively unpacks embedded JSON strings, and expands up to 2 decoding passes across fullwidth ASCII folding, percent-unescaping, HTML entities, Base64 variants, and hex strings bounded by 64 KiB per variant.",
+      "evidence": [
+        {
+          "resource": "repo://internal/inspector/unwrap.go#L13-L194",
+          "version": "repo-lines-v1:sha256:bac62133739f104058c79ab87ce7871b07232d22170833f49f1233323dd6be16:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJkMGQ5ODZiMGRmN2U5YzQ3YWE3ODJiMDY2MDk0NjliYzhlZWNhNDc2MTJiODM4Y2Y4MjlkZGE0YmNkZGQzMzI5IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI1YTk5YWJjMjNhNDljMDMwN2I5ZTE3ZDdjODdlNWYzMDdmZjgyNmIwOTI0MzM0MGRkYjMyMmYwMmY2NzVhMjg1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        }
+      ]
+    },
+    {
+      "id": "claim_50c1dc13558b409291d70e5f9c550583",
+      "statement": "ArgInspector.OnRequest checks all unwrapped argument variants and blocks with -32011 on null bytes, traversal segments, sensitive path fragments, symlink escapes outside sandbox roots, dangerous/private/metadata URIs, stacked or non-read SQL on TIER_0_READ tools, and shell metacharacters (exempting freeformTextKeys and TIER_2+ execArgKeys).",
+      "evidence": [
+        {
+          "resource": "repo://internal/inspector/args.go#L18-L296",
+          "version": "repo-lines-v1:sha256:6eb2910e98368a2a55b3026b3bcafdd2d5066b6d15ce191e0dc32cf344c28970:eyJzZWxlY3RlZExpbmVDb3VudCI6Mjc5LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI4MzkzNmVlNmYzMTc2NjIzMWFhMjlmMDk1NjU3NjM2NzZlZWRkNmEzN2Q1NjdhZTViMDI4MmNiMGJiZTIyZWQ1IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIzNzM5NjBhZmU4Y2VjZDBiYzBkMmE2MjQ5ZTEzODk4YzMyMWY2MGY3MjdmMmNmMGRiMTRiNTJiZTMwOGFmYjJhIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        }
+      ]
+    },
+    {
+      "id": "claim_6e20326b5f5d4424bc5f4a61e0b7a2d4",
+      "statement": "dlp.Redactor enforces max_response_bytes (default 512 KiB, returning -32004), builds a linear-time Aho-Corasick Matcher over raw/Base64/Base64URL/URL-escaped vault secrets, scrubs PEM/API/JWT/URI credentials and mixed-class high-entropy strings, raises DynamicSensitivity to SECRET on match, and exposes RedactText for audit and HITL previews.",
+      "evidence": [
+        {
+          "resource": "repo://internal/dlp/aho.go#L28-L163",
+          "version": "repo-lines-v1:sha256:1d12bddcf7c9b6b7c82af5cbcdaa4a0fa2930b7ec3749866bd6e11daf646169b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTM2LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIxYWUxY2FlZmFlMmU5N2NiZTJlZTZlNjhkNGU0NTBkYTVhYWIyNzIyOGYyNjI5YmNjMzc1YTk1YTFkNTFhMjI0IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwOWJlMjA2NzdiM2JkOTUzZTA4MTA4ZTJhZDU3NGY2YTljNzY1ZTQ0NTZjNTAyYmNhMTE1ODRlOTNkY2I0IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        },
+        {
+          "resource": "repo://internal/dlp/redactor.go#L27-L290",
+          "version": "repo-lines-v1:sha256:d89577b60a7aa8d30ff627b0a2d833c7e0426dfee1a8da0174dd30f5ac4581f3:eyJzZWxlY3RlZExpbmVDb3VudCI6MjY0LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJiMGQyMmQ5YzEzOTI2NGNlODI4NDM4ZmY5YWQzOWU1M2E4NGFiNWZkNDlmOTcwZTNhM2I4YTQxM2NiMzNlMDcxIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJjMjQxODUxYzdmZTFiYzUwYjM5NGE4ZWM5MTgzMDNhNmU0NzUyZTg3ZGY5ZTYzZWEwMTdmNTc5OGZlNTc0ZWQ1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-11-25T20:45:46.386Z"
+  }
+}
