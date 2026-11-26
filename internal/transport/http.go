@@ -18,11 +18,16 @@ import (
 
 var ErrSessionExpired = errors.New("upstream session expired (HTTP 404)")
 
+// HeaderProvider dynamically supplies per-request headers (e.g. OAuth 2.1 broker tokens).
+type HeaderProvider func(ctx context.Context) (map[string]string, error)
+
 type StreamableHTTPTransport struct {
-	name    string
-	url     string
-	headers map[string]string
-	client  *http.Client
+	name           string
+	cfg            config.UpstreamConfig
+	url            string
+	headers        map[string]string
+	headerProvider HeaderProvider
+	client         *http.Client
 
 	sessionMu sync.RWMutex
 	sessionID string
@@ -35,24 +40,47 @@ type StreamableHTTPTransport struct {
 func NewStreamableHTTPTransport(name string, cfg config.UpstreamConfig, resolvedHeaders map[string]string) *StreamableHTTPTransport {
 	return &StreamableHTTPTransport{
 		name:    name,
+		cfg:     cfg,
 		url:     cfg.URL,
 		headers: resolvedHeaders,
-		client: &http.Client{
-			Timeout: 60 * time.Second,
-		},
-		recvCh: make(chan json.RawMessage, 64),
-		doneCh: make(chan error, 1),
+		recvCh:  make(chan json.RawMessage, 64),
+		doneCh:  make(chan error, 1),
 	}
+}
+
+// SetHeaderProvider registers a dynamic token/header broker callback.
+func (t *StreamableHTTPTransport) SetHeaderProvider(fn HeaderProvider) {
+	t.headerProvider = fn
 }
 
 func (t *StreamableHTTPTransport) Start(ctx context.Context) error {
 	if t.url == "" {
 		return errors.New("streamable_http upstream requires non-empty url")
 	}
+
+	tlsCfg, err := BuildTLSConfig(t.cfg.TLS)
+	if err != nil {
+		return err
+	}
+	dialer := NewSafeDialer(t.cfg.AllowLoopback)
+	httpTr := &http.Transport{
+		DialContext:       dialer.DialContext,
+		TLSClientConfig:   tlsCfg,
+		ForceAttemptHTTP2: true,
+		MaxIdleConns:      16,
+		IdleConnTimeout:   90 * time.Second,
+	}
+	t.client = &http.Client{
+		Transport: httpTr,
+		Timeout:   60 * time.Second,
+	}
 	return nil
 }
 
 func (t *StreamableHTTPTransport) Send(ctx context.Context, msg json.RawMessage) error {
+	if t.client == nil {
+		return errors.New("http transport not started")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, bytes.NewReader(msg))
 	if err != nil {
 		return err
@@ -62,6 +90,15 @@ func (t *StreamableHTTPTransport) Send(ctx context.Context, msg json.RawMessage)
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	for k, v := range t.headers {
 		req.Header.Set(k, v)
+	}
+	if t.headerProvider != nil {
+		extra, err := t.headerProvider(ctx)
+		if err != nil {
+			return fmt.Errorf("broker headers: %w", err)
+		}
+		for k, v := range extra {
+			req.Header.Set(k, v)
+		}
 	}
 
 	t.sessionMu.RLock()
@@ -92,7 +129,6 @@ func (t *StreamableHTTPTransport) Send(ctx context.Context, msg json.RawMessage)
 	}
 
 	if resp.StatusCode == http.StatusAccepted {
-		// Standard MCP response for notifications (no body expected)
 		return nil
 	}
 
