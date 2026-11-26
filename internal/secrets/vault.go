@@ -1,10 +1,12 @@
-// AES-256-GCM Secret Vault
+// Package secrets implements an AES-256-GCM encrypted secret vault.
 package secrets
 
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,24 +14,42 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
 
-// Secrets endpoint
+// SecretPrefix is the URI prefix used in configuration values to reference a
+// secret stored in the vault (e.g., "secret://github_pat").
+//
+// Used by ResolveMap and documented in outpost.yaml upstream Env/Headers
+// fields so credentials are not stored in plaintext config files.
 const SecretPrefix = "secret://"
 
+// encryptedEnvelope is the on-disk JSON representation of the vault file.
+// Both Nonce and Ciphertext are hex-encoded; Ciphertext includes the GCM
+// authentication tag.
 type encryptedEnvelope struct {
 	Nonce      string `json:"nonce"`
 	Ciphertext string `json:"ciphertext"`
 }
 
+// Vault provides authenticated AES-256-GCM access to an encrypted key-value
+// secret store on disk.
+//
+// In Outpost, a Vault is opened by CLI commands (`init`, `secret`, `doctor`)
+// for management/diagnostics and by the daemon at startup and reload, which
+// passes it to the supervisor to resolve upstream credentials at launch.
 type Vault struct {
-	key       []byte
+	key       []byte // masterKey to access vault
 	vaultPath string
 }
 
-// GenerateMasterKey creates a new 32-byte (256-bit) hex-encoded key at path with 0600 permissions.
+// GenerateMasterKey creates a new 32-byte (256-bit) cryptographically random,
+// hex-encoded master key at path with 0600 permissions (creating parent
+// directories with 0700 if needed).
+//
+// Used by `outpost init` (and `outpost init --force`) to provision master.key.
 func GenerateMasterKey(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -42,7 +62,12 @@ func GenerateMasterKey(path string) error {
 	return os.WriteFile(path, encoded, 0o600)
 }
 
-// gives Vault
+// OpenVault reads and validates the 32-byte hex-encoded master key from
+// masterKeyPath and returns a Vault bound to vaultPath. It does not decrypt
+// vaultPath immediately; decryption happens per operation in loadMap.
+//
+// Used across the CLI (`init`, `secret`, `doctor`) and by the daemon during
+// startup and configuration reload.
 func OpenVault(masterKeyPath, vaultPath string) (*Vault, error) {
 	keyHex, err := os.ReadFile(masterKeyPath)
 	if err != nil {
@@ -55,7 +80,11 @@ func OpenVault(masterKeyPath, vaultPath string) (*Vault, error) {
 	return &Vault{key: key, vaultPath: vaultPath}, nil
 }
 
-// Loads the secrets map??
+// loadMap reads the encrypted envelope from v.vaultPath, authenticates and
+// decrypts it with AES-256-GCM using v.key, and unmarshals the JSON payload
+// into a string map. If v.vaultPath does not exist yet, it returns an empty map.
+//
+// Used internally by Get, Set, Delete, List, and ResolveMap.
 func (v *Vault) loadMap() (map[string]string, error) {
 	data, err := os.ReadFile(v.vaultPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -100,7 +129,11 @@ func (v *Vault) loadMap() (map[string]string, error) {
 	return secretsMap, nil
 }
 
-// saves the secrets map??
+// saveMap marshals secretsMap to JSON, encrypts it with AES-256-GCM using a
+// fresh random nonce, and atomically writes the resulting encryptedEnvelope to
+// v.vaultPath via a temporary file (<vaultPath>.tmp) with 0600 permissions.
+//
+// Used internally by InitEmpty, Set, and Delete.
 func (v *Vault) saveMap(secretsMap map[string]string) error {
 	plaintext, err := json.Marshal(secretsMap)
 	if err != nil {
@@ -142,12 +175,18 @@ func (v *Vault) saveMap(secretsMap map[string]string) error {
 	return os.Rename(tmp, v.vaultPath)
 }
 
-// Initializes empty map
+// InitEmpty encrypts and writes an empty secrets map to v.vaultPath.
+//
+// Used by `outpost init` to create a valid initial secrets.enc file when none
+// exists (or when re-initializing with `--force`).
 func (v *Vault) InitEmpty() error {
 	return v.saveMap(map[string]string{})
 }
 
-// sets a value in map
+// Set stores or updates the secret under name with value and persists the
+// encrypted vault atomically.
+//
+// Used by `outpost secret set` to add or rotate credentials.
 func (v *Vault) Set(name, value string) error {
 	m, err := v.loadMap()
 	if err != nil {
@@ -157,7 +196,11 @@ func (v *Vault) Set(name, value string) error {
 	return v.saveMap(m)
 }
 
-// gets a value in map
+// Get decrypts the vault and returns the plaintext secret stored under name,
+// returning an error if the key is not present.
+//
+// Provides single-secret lookup on Vault (exercised in unit tests; runtime
+// upstream resolution uses ResolveMap to batch-resolve maps in one decrypt).
 func (v *Vault) Get(name string) (string, error) {
 	m, err := v.loadMap()
 	if err != nil {
@@ -170,7 +213,10 @@ func (v *Vault) Get(name string) (string, error) {
 	return val, nil
 }
 
-// deletes a secret from map
+// Delete removes the secret named name from the vault and persists the updated
+// encrypted map, returning an error if name does not exist.
+//
+// Used by `outpost secret` deletion commands to remove stored credentials.
 func (v *Vault) Delete(name string) error {
 	m, err := v.loadMap()
 	if err != nil {
@@ -183,7 +229,11 @@ func (v *Vault) Delete(name string) error {
 	return v.saveMap(m)
 }
 
-// lists the secrets
+// List decrypts the vault and returns a sorted slice of all stored secret
+// names without exposing their values.
+//
+// Used by `outpost secret` listing commands to display available secret keys
+// and by `outpost doctor` to verify vault decryption health and secret count.
 func (v *Vault) List() ([]string, error) {
 	m, err := v.loadMap()
 	if err != nil {
@@ -197,7 +247,15 @@ func (v *Vault) List() ([]string, error) {
 	return keys, nil
 }
 
-// ResolveMap replaces any "secret://<name>" values with decrypted secrets.
+var inlineSecretRefRe = regexp.MustCompile(`secret://([A-Za-z0-9_.-]+)`)
+
+// ResolveMap returns a copy of in where any secret:// reference (either an
+// entire value or embedded inline such as "Bearer secret://token") is replaced
+// with the corresponding decrypted secret from the vault; literal values are
+// copied unchanged. Returns an error if any referenced secret does not exist.
+//
+// Used by the supervisor before building an upstream transport to resolve
+// secret references in upstream Env and Headers maps.
 func (v *Vault) ResolveMap(in map[string]string) (map[string]string, error) {
 	if len(in) == 0 {
 		return nil, nil
@@ -208,16 +266,81 @@ func (v *Vault) ResolveMap(in map[string]string) (map[string]string, error) {
 	}
 	out := make(map[string]string, len(in))
 	for k, rawVal := range in {
-		if strings.HasPrefix(rawVal, SecretPrefix) {
-			secretName := strings.TrimPrefix(rawVal, SecretPrefix)
-			val, ok := m[secretName]
-			if !ok {
-				return nil, fmt.Errorf("unresolved secret reference %q for key %q", rawVal, k)
-			}
-			out[k] = val
-		} else {
-			out[k] = rawVal
+		resolved, err := resolveStringWithMap(k, rawVal, m)
+		if err != nil {
+			return nil, err
 		}
+		out[k] = resolved
 	}
 	return out, nil
+}
+
+// ResolveValue decrypts the vault and expands any secret:// references in rawVal.
+func (v *Vault) ResolveValue(rawVal string) (string, error) {
+	if !strings.Contains(rawVal, SecretPrefix) {
+		return rawVal, nil
+	}
+	m, err := v.loadMap()
+	if err != nil {
+		return "", err
+	}
+	return resolveStringWithMap("value", rawVal, m)
+}
+
+func resolveStringWithMap(fieldName, rawVal string, m map[string]string) (string, error) {
+	if !strings.Contains(rawVal, SecretPrefix) {
+		return rawVal, nil
+	}
+	if strings.HasPrefix(rawVal, SecretPrefix) && strings.Count(rawVal, SecretPrefix) == 1 && !strings.ContainsAny(rawVal, " \t\r\n") {
+		secretName := strings.TrimPrefix(rawVal, SecretPrefix)
+		val, ok := m[secretName]
+		if !ok {
+			return "", fmt.Errorf("unresolved secret reference %q for key %q", rawVal, fieldName)
+		}
+		return val, nil
+	}
+
+	var resolveErr error
+	replaced := inlineSecretRefRe.ReplaceAllStringFunc(rawVal, func(match string) string {
+		if resolveErr != nil {
+			return match
+		}
+		name := strings.TrimPrefix(match, SecretPrefix)
+		val, ok := m[name]
+		if !ok {
+			resolveErr = fmt.Errorf("unresolved secret reference %q for key %q", match, fieldName)
+			return match
+		}
+		return val
+	})
+	if resolveErr != nil {
+		return "", resolveErr
+	}
+	return replaced, nil
+}
+
+// Snapshot decrypts the vault and returns a copy of all stored key/value pairs
+// for in-memory DLP pattern matching.
+func (v *Vault) Snapshot() (map[string]string, error) {
+	m, err := v.loadMap()
+	if err != nil {
+		return nil, err
+	}
+	cp := make(map[string]string, len(m))
+	for k, val := range m {
+		cp[k] = val
+	}
+	return cp, nil
+}
+
+// DeriveSubkey derives a domain-separated key of length bytes from the vault's
+// master key using HKDF-SHA256.
+func (v *Vault) DeriveSubkey(domain string, length int) ([]byte, error) {
+	if len(v.key) == 0 {
+		return nil, errors.New("vault master key is empty")
+	}
+	if length <= 0 {
+		return nil, fmt.Errorf("invalid derived key length %d", length)
+	}
+	return hkdf.Key(sha256.New, v.key, nil, domain, length)
 }
