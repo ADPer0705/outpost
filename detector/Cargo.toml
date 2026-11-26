@@ -1,0 +1,22 @@
+[package]
+name = "outpost-detector"
+version = "2.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Local ONNX prompt-injection classifier and clause embedder worker for Outpost"
+
+[dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = [
+  "std",
+  "api-17",
+  "download-binaries",
+  "tls-native",
+  "copy-dylibs",
+] }
+tokenizers = "0.23.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+strip = true
+lto = "thin"
