@@ -23,6 +23,14 @@ type Controller interface {
 	RestartUpstream(ctx context.Context, name string) error
 	Reload() error
 	SubscribeAudit(lines int) ([]audit.Event, <-chan audit.Event, func())
+	ListTOFU() []TOFUPin
+	ApproveTOFU(qualifiedTool string) error
+	RevokeTOFU(qualifiedTool string) error
+	ResetTOFU(upstream string) error
+	ListApprovals() []PendingApprovalView
+	DecideApproval(id string, approve bool, otp, reason string) error
+	ListSessions() []SessionView
+	ResetSession(id string) error
 }
 
 type Server struct {
@@ -48,6 +56,12 @@ func NewServer(socketPath string, ctrl Controller) *Server {
 	mux.HandleFunc("POST /v1/upstreams/{name}/{action}", s.handleUpstreamAction)
 	mux.HandleFunc("POST /v1/reload", s.handleReload)
 	mux.HandleFunc("GET /v1/audit/tail", s.handleAuditTail)
+	mux.HandleFunc("GET /v1/tofu", s.handleListTOFU)
+	mux.HandleFunc("POST /v1/tofu/{action}", s.handleTOFUAction)
+	mux.HandleFunc("GET /v1/approvals", s.handleListApprovals)
+	mux.HandleFunc("POST /v1/approvals/{id}/decide", s.handleDecideApproval)
+	mux.HandleFunc("GET /v1/sessions", s.handleListSessions)
+	mux.HandleFunc("POST /v1/sessions/{id}/reset", s.handleResetSession)
 
 	return s
 }
@@ -172,6 +186,70 @@ func (s *Server) handleAuditTail(w http.ResponseWriter, r *http.Request) {
 			_ = rc.Flush()
 		}
 	}
+}
+
+func (s *Server) handleListTOFU(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.ctrl.ListTOFU())
+}
+
+func (s *Server) handleTOFUAction(w http.ResponseWriter, r *http.Request) {
+	action := r.PathValue("action")
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	var req TOFUActionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+
+	var err error
+	switch action {
+	case "approve":
+		err = s.ctrl.ApproveTOFU(req.Tool)
+	case "revoke":
+		err = s.ctrl.RevokeTOFU(req.Tool)
+	case "reset":
+		err = s.ctrl.ResetTOFU(req.Upstream)
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown tofu action: " + action})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "action": action})
+}
+
+func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.ctrl.ListApprovals())
+}
+
+func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	var req ApprovalDecisionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if err := s.ctrl.DecideApproval(id, req.Approve, req.OTP, req.Reason); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "decided", "id": id, "approve": req.Approve})
+}
+
+func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.ctrl.ListSessions())
+}
+
+func (s *Server) handleResetSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.ctrl.ResetSession(id); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "reset", "session_id": id})
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

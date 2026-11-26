@@ -7,18 +7,34 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
+	"github.com/ADPer0705/outpost/internal/broker"
+	"github.com/ADPer0705/outpost/internal/compiler"
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/control"
+	"github.com/ADPer0705/outpost/internal/detector"
+	"github.com/ADPer0705/outpost/internal/discovery"
+	"github.com/ADPer0705/outpost/internal/dlp"
+	"github.com/ADPer0705/outpost/internal/hitl"
 	"github.com/ADPer0705/outpost/internal/ingress"
+	"github.com/ADPer0705/outpost/internal/inspector"
 	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/ADPer0705/outpost/internal/multiplexer"
+	"github.com/ADPer0705/outpost/internal/ratelimit"
+	"github.com/ADPer0705/outpost/internal/sandbox"
+	"github.com/ADPer0705/outpost/internal/sanitizer"
 	"github.com/ADPer0705/outpost/internal/secrets"
+	"github.com/ADPer0705/outpost/internal/session"
+	"github.com/ADPer0705/outpost/internal/staticaudit"
 	"github.com/ADPer0705/outpost/internal/supervisor"
+	"github.com/ADPer0705/outpost/internal/taint"
+	"github.com/ADPer0705/outpost/internal/tofu"
 	"github.com/ADPer0705/outpost/internal/transport"
 )
 
@@ -28,12 +44,20 @@ type Daemon struct {
 	socketPath string
 	startTime  time.Time
 
-	mu         sync.RWMutex
-	cfg        *config.Config
-	supervisor *supervisor.Supervisor
-	ctrlServer *control.Server
-	mcpServer  *http.Server
-	auditLog   *audit.Logger
+	mu          sync.RWMutex
+	cfg         *config.Config
+	supervisor  *supervisor.Supervisor
+	ctrlServer  *control.Server
+	mcpServer   *http.Server
+	auditLog    *audit.Logger
+	tofuStore   *tofu.Store
+	dlpRedactor *dlp.Redactor
+	taintStore  *taint.Store
+	sessionMgr  *session.Manager
+	hitlGate    *hitl.Gate
+	detectorSvc *detector.Service
+	brokerMgr   *broker.Manager
+	sandboxMgr  *sandbox.Manager
 }
 
 func New(version, configPath, socketPath string, factory transport.TransportFactory) (*Daemon, error) {
@@ -41,6 +65,19 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Security.StrictAuditBoot {
+		findings := staticaudit.AuditConfig(cfg)
+		if staticaudit.HasCritical(findings) {
+			var msgs []string
+			for _, f := range findings {
+				if f.Severity == staticaudit.SeverityCritical {
+					msgs = append(msgs, fmt.Sprintf("%s (%s): %s", f.Code, f.Target, f.Message))
+				}
+			}
+			return nil, fmt.Errorf("strict_audit_boot rejected insecure config:\n  - %s", strings.Join(msgs, "\n  - "))
+		}
+	}
+
 	vault, err := secrets.OpenVault(
 		config.ExpandPath(cfg.Secrets.MasterKeyPath),
 		config.ExpandPath(cfg.Secrets.VaultPath),
@@ -49,25 +86,71 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 		return nil, err
 	}
 
-	auditLog, err := audit.NewLogger(
+	var auditSigner *audit.Signer
+	if config.BoolVal(cfg.Security.AuditSign.Enabled, true) {
+		privPath := config.ExpandPath(cfg.Security.AuditSign.PrivateKeyPath)
+		pubPath := config.ExpandPath(cfg.Security.AuditSign.PublicKeyPath)
+		if privPath == "" && cfg.Observability.AuditLog != "" {
+			privPath = filepath.Join(filepath.Dir(config.ExpandPath(cfg.Secrets.MasterKeyPath)), "audit.key")
+			pubPath = filepath.Join(filepath.Dir(config.ExpandPath(cfg.Secrets.MasterKeyPath)), "audit.pub")
+		}
+		auditSigner, err = audit.LoadOrCreateSigner(privPath, pubPath)
+		if err != nil {
+			return nil, fmt.Errorf("load audit signer: %w", err)
+		}
+	}
+
+	auditLog, err := audit.NewSignedLogger(
 		config.ExpandPath(cfg.Observability.AuditLog),
 		cfg.Observability.OtelEndpoint,
+		auditSigner,
 	)
 	if err != nil {
 		return nil, err
+	}
+
+	var tofuStore *tofu.Store
+	if config.BoolVal(cfg.Security.TOFU.Enabled, true) {
+		hmacKey, err := vault.DeriveSubkey("outpost-tofu-hmac-v2", 32)
+		if err != nil {
+			_ = auditLog.Close()
+			return nil, fmt.Errorf("derive tofu hmac key: %w", err)
+		}
+		storePath := config.ExpandPath(cfg.Security.TOFU.StorePath)
+		if storePath == "" && cfg.Observability.AuditLog != "" {
+			storePath = filepath.Join(filepath.Dir(config.ExpandPath(cfg.Observability.AuditLog)), "tofu.json")
+		}
+		tofuStore, err = tofu.OpenStore(storePath, hmacKey, cfg.Security.TOFU.PinNewAsQuarantined)
+		if err != nil {
+			_ = auditLog.Close()
+			return nil, fmt.Errorf("open tofu store: %w", err)
+		}
+	}
+
+	detSvc, err := detector.NewService(cfg.Security.Detector)
+	if err != nil {
+		_ = auditLog.Close()
+		return nil, fmt.Errorf("init detector service: %w", err)
 	}
 
 	if socketPath == "" {
 		socketPath = config.ExpandPath(cfg.Server.AdminSocket)
 	}
 
+	brokerMgr := broker.NewManager(vault)
+	sandboxMgr := sandbox.NewManager(auditLog)
+
 	d := &Daemon{
-		version:    version,
-		configPath: configPath,
-		socketPath: socketPath,
-		startTime:  time.Now().UTC(),
-		cfg:        cfg,
-		auditLog:   auditLog,
+		version:     version,
+		configPath:  configPath,
+		socketPath:  socketPath,
+		startTime:   time.Now().UTC(),
+		cfg:         cfg,
+		auditLog:    auditLog,
+		tofuStore:   tofuStore,
+		detectorSvc: detSvc,
+		brokerMgr:   brokerMgr,
+		sandboxMgr:  sandboxMgr,
 	}
 	if factory == nil {
 		factory = func(name string, resolvedEnv, resolvedHeaders map[string]string) (transport.UpstreamTransport, error) {
@@ -77,7 +160,19 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 			if !ok {
 				return nil, fmt.Errorf("unknown upstream %q", name)
 			}
-			return transport.Build(name, uCfg, resolvedEnv, resolvedHeaders)
+			tr, err := transport.Build(name, uCfg, resolvedEnv, resolvedHeaders)
+			if err != nil {
+				return nil, err
+			}
+			if st, ok := tr.(*transport.StdioTransport); ok && uCfg.Sandbox.Enabled {
+				st.SetSandboxHook(sandboxMgr)
+			}
+			if ht, ok := tr.(*transport.StreamableHTTPTransport); ok {
+				if prov := brokerMgr.HeaderProvider(name, uCfg); prov != nil {
+					ht.SetHeaderProvider(prov)
+				}
+			}
+			return tr, nil
 		}
 	}
 	sup := supervisor.New(cfg, vault, factory)
@@ -90,10 +185,41 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 		return d.cfg
 	}
 
+	dlpRedactor, err := dlp.NewRedactor(getCfg, vault)
+	if err != nil {
+		_ = detSvc.Close()
+		_ = auditLog.Close()
+		return nil, fmt.Errorf("init dlp redactor: %w", err)
+	}
+	taintStore := taint.NewStore(getCfg)
+	taintStore.SetEmbedder(detSvc)
+	sessionMgr := session.NewManager(getCfg, detSvc, func(sKey string) {
+		taintStore.ResetSession(sKey)
+	})
+	hitlGate := hitl.NewGate(getCfg, vault, auditLog, dlpRedactor.RedactText)
+
+	d.dlpRedactor = dlpRedactor
+	d.taintStore = taintStore
+	d.sessionMgr = sessionMgr
+	d.hitlGate = hitlGate
+
+	// Onion pipeline:
+	//   Request  (forward): rateLimit -> policy -> argInspector -> taint -> sessionFSM
+	//   Response (reverse): sanitizer -> dlpRedactor -> sessionFSM -> taint -> rateLimit
 	pipeline := interceptor.NewPipeline(
+		ratelimit.NewLimiter(getCfg),
 		interceptor.NewPolicyInterceptor(getCfg),
+		inspector.NewArgInspector(getCfg),
+		taintStore,
+		sessionMgr,
+		dlpRedactor,
+		sanitizer.NewInterceptor(),
 	)
 	muxEngine := multiplexer.New(version, sup, pipeline, getCfg, auditLog)
+	discGuard := discovery.NewGuard(compiler.NewRegistry(), tofuStore)
+	muxEngine.SetSecurityHooks(discGuard, hitlGate)
+	muxEngine.SetReasonScrubber(dlpRedactor.RedactText)
+
 	httpHandler := ingress.NewHTTPHandler(getCfg, muxEngine)
 
 	mux := http.NewServeMux()
@@ -157,6 +283,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	defer cancel()
 
 	d.supervisor.StopAll()
+	if d.detectorSvc != nil {
+		_ = d.detectorSvc.Close()
+	}
 	_ = d.mcpServer.Shutdown(shutdownCtx)
 	d.auditLog.Close()
 	return d.ctrlServer.Shutdown(shutdownCtx)
@@ -197,6 +326,94 @@ func (d *Daemon) RestartUpstream(ctx context.Context, name string) error {
 	return d.supervisor.RestartUpstream(ctx, name)
 }
 
+func (d *Daemon) ListTOFU() []control.TOFUPin {
+	if d.tofuStore == nil {
+		return nil
+	}
+	recs := d.tofuStore.List()
+	out := make([]control.TOFUPin, 0, len(recs))
+	for _, r := range recs {
+		out = append(out, control.TOFUPin{
+			Upstream:         r.Upstream,
+			Tool:             r.Tool,
+			Status:           r.Status,
+			CanonicalHash:    r.CanonicalHash,
+			Tier:             string(r.Tier),
+			ExfilSink:        r.ExfilSink,
+			LyingHint:        r.LyingHint,
+			QuarantineReason: r.QuarantineReason,
+		})
+	}
+	return out
+}
+
+func (d *Daemon) ApproveTOFU(qualifiedTool string) error {
+	if d.tofuStore == nil {
+		return errors.New("TOFU store is disabled")
+	}
+	return d.tofuStore.Approve(qualifiedTool)
+}
+
+func (d *Daemon) RevokeTOFU(qualifiedTool string) error {
+	if d.tofuStore == nil {
+		return errors.New("TOFU store is disabled")
+	}
+	return d.tofuStore.Revoke(qualifiedTool)
+}
+
+func (d *Daemon) ResetTOFU(upstream string) error {
+	if d.tofuStore == nil {
+		return errors.New("TOFU store is disabled")
+	}
+	return d.tofuStore.Reset(upstream)
+}
+
+func (d *Daemon) ListApprovals() []control.PendingApprovalView {
+	if d.hitlGate == nil {
+		return nil
+	}
+	return d.hitlGate.List()
+}
+
+func (d *Daemon) DecideApproval(id string, approve bool, otp, reason string) error {
+	if d.hitlGate == nil {
+		return errors.New("HITL gate unavailable")
+	}
+	return d.hitlGate.Decide(id, approve, otp, reason)
+}
+
+func (d *Daemon) ListSessions() []control.SessionView {
+	if d.sessionMgr == nil {
+		return nil
+	}
+	snaps := d.sessionMgr.List()
+	out := make([]control.SessionView, 0, len(snaps))
+	for _, s := range snaps {
+		out = append(out, control.SessionView{
+			SessionKey:             s.SessionKey,
+			ClientID:               s.ClientID,
+			SessionID:              s.SessionID,
+			RiskScore:              s.RiskScore,
+			State:                  string(s.State),
+			UntrustedInputIngested: s.UntrustedInputIngested,
+			MaxSensitivityRead:     string(s.MaxSensitivityRead),
+			PostUntrustedSinkCalls: s.PostUntrustedSinkCalls,
+			LastActivity:           s.LastActivity,
+		})
+	}
+	return out
+}
+
+func (d *Daemon) ResetSession(id string) error {
+	if d.sessionMgr == nil {
+		return errors.New("session manager unavailable")
+	}
+	if !d.sessionMgr.Reset(id) {
+		return fmt.Errorf("session %q not found", id)
+	}
+	return nil
+}
+
 func (d *Daemon) Reload() error {
 	cfg, err := config.Load(d.configPath)
 	if err != nil {
@@ -208,6 +425,18 @@ func (d *Daemon) Reload() error {
 	)
 	if err != nil {
 		return err
+	}
+
+	if d.dlpRedactor != nil {
+		if err := d.dlpRedactor.ReloadFromVault(vault); err != nil {
+			return fmt.Errorf("reload dlp vault matcher: %w", err)
+		}
+	}
+	if d.hitlGate != nil {
+		d.hitlGate.SetVault(vault)
+	}
+	if d.brokerMgr != nil {
+		d.brokerMgr.SetVault(vault)
 	}
 
 	d.mu.Lock()

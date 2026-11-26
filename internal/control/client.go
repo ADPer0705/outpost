@@ -2,11 +2,14 @@ package control
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
@@ -34,29 +37,7 @@ func NewClient(socketPath string) *Client {
 }
 
 func (c *Client) do(method, path string, out any) error {
-	req, err := http.NewRequest(method, "http://outpost.local"+path, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("connect to daemon (%s): %w (is `outpost serve` running?)", c.socketPath, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		var errBody map[string]string
-		_ = json.NewDecoder(resp.Body).Decode(&errBody)
-		if msg, ok := errBody["error"]; ok {
-			return fmt.Errorf("%s", msg)
-		}
-		return fmt.Errorf("control plane returned HTTP %d", resp.StatusCode)
-	}
-
-	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
-	}
-	return nil
+	return c.doJSON(method, path, nil, out)
 }
 
 func (c *Client) Status() (*DaemonStatus, error) {
@@ -76,11 +57,95 @@ func (c *Client) Upstreams() ([]UpstreamStatus, error) {
 }
 
 func (c *Client) UpstreamAction(name, action string) error {
-	return c.do(http.MethodPost, fmt.Sprintf("/v1/upstreams/%s/%s", name, action), nil)
+	return c.do(http.MethodPost, fmt.Sprintf("/v1/upstreams/%s/%s", url.PathEscape(name), url.PathEscape(action)), nil)
 }
 
 func (c *Client) Reload() error {
 	return c.do(http.MethodPost, "/v1/reload", nil)
+}
+
+func (c *Client) doJSON(method, path string, body any, out any) error {
+	var r io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		r = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, "http://outpost.local"+path, r)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("connect to daemon (%s): %w (is `outpost serve` running?)", c.socketPath, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		var errBody map[string]string
+		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		if msg, ok := errBody["error"]; ok {
+			return fmt.Errorf("%s", msg)
+		}
+		return fmt.Errorf("control plane returned HTTP %d", resp.StatusCode)
+	}
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
+func (c *Client) ListTOFU() ([]TOFUPin, error) {
+	var pins []TOFUPin
+	if err := c.do(http.MethodGet, "/v1/tofu", &pins); err != nil {
+		return nil, err
+	}
+	return pins, nil
+}
+
+func (c *Client) ApproveTOFU(tool string) error {
+	return c.doJSON(http.MethodPost, "/v1/tofu/approve", TOFUActionRequest{Tool: tool}, nil)
+}
+
+func (c *Client) RevokeTOFU(tool string) error {
+	return c.doJSON(http.MethodPost, "/v1/tofu/revoke", TOFUActionRequest{Tool: tool}, nil)
+}
+
+func (c *Client) ResetTOFU(upstream string) error {
+	return c.doJSON(http.MethodPost, "/v1/tofu/reset", TOFUActionRequest{Upstream: upstream}, nil)
+}
+
+func (c *Client) ListApprovals() ([]PendingApprovalView, error) {
+	var list []PendingApprovalView
+	if err := c.do(http.MethodGet, "/v1/approvals", &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (c *Client) DecideApproval(id string, approve bool, otp, reason string) error {
+	return c.doJSON(http.MethodPost, fmt.Sprintf("/v1/approvals/%s/decide", url.PathEscape(id)), ApprovalDecisionRequest{
+		Approve: approve,
+		OTP:     otp,
+		Reason:  reason,
+	}, nil)
+}
+
+func (c *Client) ListSessions() ([]SessionView, error) {
+	var list []SessionView
+	if err := c.do(http.MethodGet, "/v1/sessions", &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (c *Client) ResetSession(id string) error {
+	return c.do(http.MethodPost, fmt.Sprintf("/v1/sessions/%s/reset", url.PathEscape(id)), nil)
 }
 
 func (c *Client) StreamAudit(ctx context.Context, lines int, follow bool, onEvent func(audit.Event) error) error {

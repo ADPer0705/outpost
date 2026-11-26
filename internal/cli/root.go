@@ -51,6 +51,7 @@ func NewRootCmd(version string) *cobra.Command {
 		newVersionCmd(),
 		newInitCmd(),
 		newDoctorCmd(),
+		newAuditConfigCmd(),
 		newReloadCmd(),
 		newServeCmd(version),
 		newStatusCmd(),
@@ -58,7 +59,15 @@ func NewRootCmd(version string) *cobra.Command {
 		newSecretCmd(),
 		newClientCmd(),
 		newPolicyCmd(),
+		newTOFUCmd(),
+		newApprovalsCmd(),
+		newApproveCmd(),
+		newDenyCmd(),
+		newTOTPCmd(),
+		newSessionCmd(),
+		newModelsCmd(),
 		newAuditCmd(),
+		newSandboxShimCmd(),
 	)
 
 	return root

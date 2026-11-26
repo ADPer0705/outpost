@@ -28,7 +28,9 @@ func newPolicyCmd() *cobra.Command {
 				return PrintJSON(res)
 			}
 			verdict := "DENY"
-			if res.Allowed {
+			if res.Action == "ask" {
+				verdict = "ASK"
+			} else if res.Allowed {
 				verdict = "ALLOW"
 			}
 			fmt.Printf("%s  (profile=%s, rule=%s, reason=%s)\n", verdict, res.Profile, res.Rule, res.Reason)

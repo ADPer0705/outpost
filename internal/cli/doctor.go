@@ -7,6 +7,7 @@ import (
 	"os/exec"
 
 	"github.com/ADPer0705/outpost/internal/config"
+	"github.com/ADPer0705/outpost/internal/sandbox"
 	"github.com/ADPer0705/outpost/internal/secrets"
 	"github.com/spf13/cobra"
 )
@@ -80,6 +81,23 @@ func newDoctorCmd() *cobra.Command {
 						record("secret_vault", false, lErr.Error())
 					} else {
 						record("secret_vault", true, fmt.Sprintf("%d secrets decrypted OK", len(keys)))
+					}
+				}
+
+				if abi := sandbox.LandlockABIVersion(); abi > 0 {
+					record("landlock_abi", true, fmt.Sprintf("Linux Landlock ABI v%d available", abi))
+				} else {
+					record("landlock_abi", true, "Landlock unsupported on kernel (bwrap+seccomp active)")
+				}
+
+				auditKeyPath := config.ExpandPath(cfg.Security.AuditSign.PrivateKeyPath)
+				if auditKeyPath != "" {
+					if aInfo, aErr := os.Stat(auditKeyPath); aErr != nil {
+						record("audit_key", false, aErr.Error())
+					} else if aInfo.Mode().Perm()&0o077 != 0 {
+						record("audit_key", false, fmt.Sprintf("insecure permissions %o on %s (expected 0600)", aInfo.Mode().Perm(), auditKeyPath))
+					} else {
+						record("audit_key", true, fmt.Sprintf("%s (0600)", auditKeyPath))
 					}
 				}
 			}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ADPer0705/outpost/internal/audit"
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/secrets"
 	"github.com/spf13/cobra"
@@ -63,12 +64,22 @@ func newInitCmd() *cobra.Command {
 				return err
 			}
 
+			auditPriv := config.ExpandPath(cfg.Security.AuditSign.PrivateKeyPath)
+			auditPub := config.ExpandPath(cfg.Security.AuditSign.PublicKeyPath)
+			if _, err := os.Stat(auditPriv); err != nil || force {
+				_ = os.Remove(auditPriv)
+				if _, err := audit.LoadOrCreateSigner(auditPriv, auditPub); err != nil {
+					return fmt.Errorf("generate audit signing keypair: %w", err)
+				}
+			}
+
 			if GlobalOpts.JSON {
 				return PrintJSON(map[string]string{
 					"status":     "initialized",
 					"config":     cfgPath,
 					"master_key": keyPath,
 					"vault":      vaultPath,
+					"audit_pub":  auditPub,
 				})
 			}
 
@@ -76,6 +87,7 @@ func newInitCmd() *cobra.Command {
 			fmt.Printf("  Config:     %s\n", cfgPath)
 			fmt.Printf("  Master Key: %s (0600)\n", keyPath)
 			fmt.Printf("  Vault:      %s (0600)\n", vaultPath)
+			fmt.Printf("  Audit Key:  %s (0600)\n", auditPriv)
 			return nil
 		},
 	}
