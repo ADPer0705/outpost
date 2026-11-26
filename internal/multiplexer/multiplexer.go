@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
+	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/core"
 	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/ADPer0705/outpost/internal/supervisor"
@@ -25,6 +27,35 @@ const (
 	defaultCallTimeout = 45 * time.Second
 )
 
+// MCPTool represents a tool definition exposed over MCP tools/list.
+type MCPTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
+	Annotations json.RawMessage `json:"annotations,omitempty"`
+}
+
+// ToolMeta holds compiled security metadata for one discovered upstream tool.
+type ToolMeta struct {
+	Tier             core.BlastRadius
+	ExfilSink        bool
+	Quarantined      bool
+	QuarantineReason string
+	LyingHint        bool
+}
+
+// ToolGuard sanitizes, pins (TOFU), and compiles discovered tools.
+type ToolGuard interface {
+	InspectDiscoveredTools(upstream string, uCfg config.UpstreamConfig, tools []MCPTool) (sanitized []MCPTool, metas map[string]ToolMeta)
+	LookupTool(upstream, tool string) (ToolMeta, bool)
+	InvalidateUpstream(upstream string)
+}
+
+// ApprovalWaiter resolves ActionSuspend decisions via HITL before upstream execution.
+type ApprovalWaiter interface {
+	WaitApproval(ctx context.Context, call *core.CallContext, reason string, requiresOTP bool) core.Decision
+}
+
 type Multiplexer struct {
 	version    string
 	supervisor *supervisor.Supervisor
@@ -32,8 +63,14 @@ type Multiplexer struct {
 	getConfig  interceptor.ConfigProvider
 	audit      *audit.Logger
 
+	toolGuard      ToolGuard
+	approvals      ApprovalWaiter
+	reasonScrubber func(string) string
+
 	sessionsMu sync.Mutex
 	sessions   map[transport.UpstreamTransport]*upstreamSession
+
+	syncMu sync.Mutex
 }
 
 type upstreamSession struct {
@@ -43,18 +80,15 @@ type upstreamSession struct {
 	pendingMu sync.Mutex
 	pending   map[int64]chan core.JSONRPCMessage
 
+	onToolsChanged func(upstream string)
+	onServerReq    func(upstream string, msg core.JSONRPCMessage)
+
 	initMu      sync.Mutex
 	initialized bool
 }
 
-type mcpTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
-}
-
 type toolsListResult struct {
-	Tools []mcpTool `json:"tools"`
+	Tools []MCPTool `json:"tools"`
 }
 
 type toolCallParams struct {
@@ -73,13 +107,24 @@ func New(version string, sup *supervisor.Supervisor, pipeline *interceptor.Pipel
 	}
 }
 
+// SetSecurityHooks attaches optional discovery/TOFU and HITL approval guards.
+func (m *Multiplexer) SetSecurityHooks(tg ToolGuard, aw ApprovalWaiter) {
+	m.toolGuard = tg
+	m.approvals = aw
+}
+
+// SetReasonScrubber registers a DLP text scrubber applied to audit reasons.
+func (m *Multiplexer) SetReasonScrubber(fn func(string) string) {
+	m.reasonScrubber = fn
+}
+
 func (m *Multiplexer) HandleMessage(ctx context.Context, clientID string, raw json.RawMessage) (*core.JSONRPCMessage, error) {
 	var msg core.JSONRPCMessage
 	if err := json.Unmarshal(raw, &msg); err != nil {
-		return errResponse(nil, -32700, "parse error: invalid JSON-RPC payload"), nil
+		return errResponse(nil, core.ErrCodeParse, "parse error: invalid JSON-RPC payload"), nil
 	}
-	if msg.JSONRPC == "" {
-		msg.JSONRPC = "2.0"
+	if msg.JSONRPC != "2.0" {
+		return errResponse(msg.ID, core.ErrCodeInvalidRequest, "invalid request: jsonrpc must be \"2.0\""), nil
 	}
 
 	// JSON-RPC notifications have no ID and expect no response body
@@ -100,7 +145,7 @@ func (m *Multiplexer) HandleMessage(ctx context.Context, clientID string, raw js
 	case "tools/call":
 		return m.handleToolsCall(ctx, clientID, msg, raw)
 	default:
-		return errResponse(msg.ID, -32601, fmt.Sprintf("method not supported by gateway: %s", msg.Method)), nil
+		return errResponse(msg.ID, core.ErrCodeMethodNotFound, fmt.Sprintf("method not supported by gateway: %s", msg.Method)), nil
 	}
 }
 
@@ -120,6 +165,51 @@ func (m *Multiplexer) handleInitialize(id json.RawMessage) *core.JSONRPCMessage 
 	return okResponse(id, result)
 }
 
+func (m *Multiplexer) syncUpstreamTools(ctx context.Context, cfg *config.Config, uName string) ([]MCPTool, map[string]ToolMeta, error) {
+	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	sess, err := m.acquireSession(callCtx, uName)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	resp, err := sess.roundTripWithRetry(callCtx, m.version, "tools/list", map[string]any{})
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.Error != nil {
+		return nil, nil, fmt.Errorf("upstream tools/list error (%d): %s", resp.Error.Code, resp.Error.Message)
+	}
+
+	var parsed toolsListResult
+	if err := json.Unmarshal(resp.Result, &parsed); err != nil {
+		return nil, nil, err
+	}
+
+	m.supervisor.SetToolCount(uName, len(parsed.Tools))
+
+	if m.toolGuard != nil {
+		uCfg := cfg.Upstreams[uName]
+		sanitized, metas := m.toolGuard.InspectDiscoveredTools(uName, uCfg, parsed.Tools)
+		for _, t := range sanitized {
+			if meta, ok := metas[t.Name]; ok && meta.Quarantined {
+				m.recordAudit(&core.CallContext{
+					TraceID:      newTraceID(),
+					ClientID:     "gateway",
+					Method:       "tools/list",
+					UpstreamName: uName,
+					ToolName:     t.Name,
+					StartTime:    time.Now().UTC(),
+				}, "DENY", "tofu quarantine: "+meta.QuarantineReason)
+			}
+		}
+		return sanitized, metas, nil
+	}
+
+	return parsed.Tools, nil, nil
+}
+
 func (m *Multiplexer) handleToolsList(ctx context.Context, clientID string, id json.RawMessage) *core.JSONRPCMessage {
 	names := m.supervisor.UpstreamNames()
 	cfg := m.getConfig()
@@ -127,7 +217,7 @@ func (m *Multiplexer) handleToolsList(ctx context.Context, clientID string, id j
 	var (
 		wg       sync.WaitGroup
 		mu       sync.Mutex
-		allTools = make([]mcpTool, 0)
+		allTools = make([]MCPTool, 0)
 	)
 
 	for _, upstreamName := range names {
@@ -135,30 +225,21 @@ func (m *Multiplexer) handleToolsList(ctx context.Context, clientID string, id j
 		go func(uName string) {
 			defer wg.Done()
 
-			callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-
-			sess, err := m.acquireSession(callCtx, uName)
+			tools, metas, err := m.syncUpstreamTools(ctx, cfg, uName)
 			if err != nil {
 				return
 			}
 
-			resp, err := sess.roundTripWithRetry(callCtx, m.version, "tools/list", map[string]any{})
-			if err != nil || resp.Error != nil {
-				return
-			}
-
-			var parsed toolsListResult
-			if err := json.Unmarshal(resp.Result, &parsed); err != nil {
-				return
-			}
-
-			m.supervisor.SetToolCount(uName, len(parsed.Tools))
-
 			mu.Lock()
-			for _, t := range parsed.Tools {
-				// Filter out tools denied by this client's policy profile
-				if dec := interceptor.EvaluatePolicy(cfg, clientID, uName, t.Name); !dec.Allowed {
+			for _, t := range tools {
+				var tier core.BlastRadius
+				if meta, ok := metas[t.Name]; ok {
+					if meta.Quarantined {
+						continue
+					}
+					tier = meta.Tier
+				}
+				if dec := interceptor.EvaluatePolicyWithTier(cfg, clientID, uName, t.Name, tier); !dec.Allowed {
 					continue
 				}
 				t.Name = uName + toolNamespaceSep + t.Name
@@ -175,34 +256,104 @@ func (m *Multiplexer) handleToolsList(ctx context.Context, clientID string, id j
 func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg core.JSONRPCMessage, raw json.RawMessage) (*core.JSONRPCMessage, error) {
 	var params toolCallParams
 	if err := json.Unmarshal(msg.Params, &params); err != nil || params.Name == "" {
-		return errResponse(msg.ID, -32602, "invalid params: expected tool name"), nil
+		return errResponse(msg.ID, core.ErrCodeInvalidParams, "invalid params: expected tool name"), nil
 	}
 
 	parts := strings.SplitN(params.Name, toolNamespaceSep, 2)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return errResponse(msg.ID, -32602, fmt.Sprintf("invalid tool name %q: expected <upstream>__<tool>", params.Name)), nil
+		return errResponse(msg.ID, core.ErrCodeInvalidParams, fmt.Sprintf("invalid tool name %q: expected <upstream>__<tool>", params.Name)), nil
 	}
 	upstreamName, toolName := parts[0], parts[1]
 
-	callCtx := &core.CallContext{
-		TraceID:      newTraceID(),
-		ClientID:     clientID,
-		Method:       "tools/call",
-		UpstreamName: upstreamName,
-		ToolName:     toolName,
-		RawRequest:   raw,
-		Labels:       make(map[string]string),
-		StartTime:    time.Now().UTC(),
+	cfg := m.getConfig()
+	uCfg, hasUpstream := cfg.Upstreams[upstreamName]
+	trust, sens := resolveUpstreamLattice(uCfg)
+
+	meta, _ := core.RequestMetaFromContext(ctx)
+	traceID := meta.TraceID
+	if traceID == "" {
+		traceID = newTraceID()
+	}
+	labels := make(map[string]string)
+	if meta.IdempotencyKey != "" {
+		labels["idempotency_key"] = meta.IdempotencyKey
 	}
 
-	// Pre-execution interceptors (AuthZ / Policy / future v2 HITL)
-	if dec := m.pipeline.RunRequest(ctx, callCtx); dec.Action != core.ActionAllow {
+	callCtx := &core.CallContext{
+		TraceID:             traceID,
+		SpanID:              meta.SpanID,
+		TraceParent:         meta.TraceParent,
+		ClientID:            clientID,
+		SessionID:           meta.SessionID,
+		Method:              "tools/call",
+		UpstreamName:        upstreamName,
+		ToolName:            toolName,
+		Arguments:           params.Arguments,
+		RawRequest:          raw,
+		CompiledTier:        core.Tier0Read,
+		UpstreamTrust:       trust,
+		UpstreamSensitivity: sens,
+		DynamicSensitivity:  sens,
+		Labels:              labels,
+		StartTime:           time.Now().UTC(),
+	}
+
+	// Ensure compiled tool tier and TOFU pinning exist even if tools/list wasn't called yet.
+	if m.toolGuard != nil && hasUpstream {
+		tMeta, ok := m.toolGuard.LookupTool(upstreamName, toolName)
+		if !ok {
+			m.syncMu.Lock()
+			tMeta, ok = m.toolGuard.LookupTool(upstreamName, toolName)
+			if !ok {
+				_, metas, _ := m.syncUpstreamTools(ctx, cfg, upstreamName)
+				if synced, found := metas[toolName]; found {
+					tMeta = synced
+					ok = true
+				}
+			}
+			m.syncMu.Unlock()
+		}
+		if ok {
+			if tMeta.Quarantined {
+				reason := "TOFU rug-pull quarantined: " + tMeta.QuarantineReason
+				m.recordAudit(callCtx, "DENY", reason)
+				return errResponse(msg.ID, core.ErrCodeTOFURugPull, reason), nil
+			}
+			callCtx.CompiledTier = tMeta.Tier
+			callCtx.ExfilSink = tMeta.ExfilSink
+			if tMeta.LyingHint {
+				callCtx.Labels["lying_hint"] = "true"
+			}
+		}
+	}
+
+	// Pre-execution interceptors (RateLimit -> Policy -> Inspector -> Taint -> Session FSM)
+	dec := m.pipeline.RunRequest(ctx, callCtx)
+	if dec.Action == core.ActionSuspend {
+		if m.approvals == nil {
+			dec = core.Decision{Action: core.ActionDeny, Code: core.ErrCodeHITLRejected, Reason: "HITL approval required but no gate configured: " + dec.Reason}
+		} else {
+			dec = m.approvals.WaitApproval(ctx, callCtx, dec.Reason, dec.RequiresOTP)
+		}
+	}
+	if dec.Action != "" && dec.Action != core.ActionAllow && dec.Action != core.ActionMutate {
 		code := dec.Code
 		if code == 0 {
-			code = -32001
+			code = core.ErrCodeAuthOrPolicy
 		}
 		m.recordAudit(callCtx, "DENY", dec.Reason)
-		return errResponse(msg.ID, code, fmt.Sprintf("policy denied (%s): %s", params.Name, dec.Reason)), nil
+		return errResponse(msg.ID, code, fmt.Sprintf("blocked (%s): %s", params.Name, dec.Reason)), nil
+	}
+
+	// Idempotency cache short-circuit (populated via Labels by ratelimit interceptor)
+	if cached, ok := callCtx.Labels["idempotency_cached_result"]; ok && cached != "" {
+		var cachedMsg core.JSONRPCMessage
+		if json.Unmarshal([]byte(cached), &cachedMsg) == nil {
+			cachedMsg.JSONRPC = "2.0"
+			cachedMsg.ID = msg.ID
+			m.recordAudit(callCtx, "ALLOW", "idempotency-cache-hit")
+			return &cachedMsg, nil
+		}
 	}
 
 	execCtx, cancel := context.WithTimeout(ctx, defaultCallTimeout)
@@ -211,7 +362,7 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 	sess, err := m.acquireSession(execCtx, upstreamName)
 	if err != nil {
 		m.recordAudit(callCtx, "ERROR", err.Error())
-		return errResponse(msg.ID, -32002, fmt.Sprintf("upstream %q unavailable: %v", upstreamName, err)), nil
+		return errResponse(msg.ID, core.ErrCodeUpstreamUnavailable, fmt.Sprintf("upstream %q unavailable: %v", upstreamName, err)), nil
 	}
 
 	// Forward with unprefixed tool name
@@ -222,17 +373,21 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 	upstreamResp, err := sess.roundTripWithRetry(execCtx, m.version, "tools/call", upstreamParams)
 	if err != nil {
 		m.recordAudit(callCtx, "ERROR", err.Error())
-		return errResponse(msg.ID, -32003, fmt.Sprintf("upstream execution error: %v", err)), nil
+		return errResponse(msg.ID, core.ErrCodeUpstreamExec, fmt.Sprintf("upstream execution error: %v", err)), nil
 	}
 
 	// Restore original client JSON-RPC ID
 	upstreamResp.JSONRPC = "2.0"
 	upstreamResp.ID = msg.ID
 
-	// Post-execution interceptors (future v2 Egress Sanitization / DLP / Audit)
-	if dec := m.pipeline.RunResponse(ctx, callCtx, &upstreamResp); dec.Action == core.ActionDeny {
-		m.recordAudit(callCtx, "DENY", dec.Reason)
-		return errResponse(msg.ID, -32004, fmt.Sprintf("response blocked: %s", dec.Reason)), nil
+	// Post-execution interceptors (Sanitization -> DLP -> Taint Extraction -> Risk FSM)
+	if rDec := m.pipeline.RunResponse(ctx, callCtx, &upstreamResp); rDec.Action == core.ActionDeny {
+		code := rDec.Code
+		if code == 0 {
+			code = core.ErrCodeResponseBlocked
+		}
+		m.recordAudit(callCtx, "DENY", rDec.Reason)
+		return errResponse(msg.ID, code, fmt.Sprintf("response blocked: %s", rDec.Reason)), nil
 	}
 
 	if upstreamResp.Error != nil {
@@ -243,17 +398,39 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 	return &upstreamResp, nil
 }
 
+func resolveUpstreamLattice(uCfg config.UpstreamConfig) (core.TrustLevel, core.Sensitivity) {
+	trust, ok := core.ParseTrustLevel(uCfg.Trust)
+	if !ok {
+		if uCfg.Transport == "streamable_http" || !uCfg.Sandbox.Enabled || uCfg.Sandbox.Network {
+			trust = core.TrustUntrusted
+		} else {
+			trust = core.TrustTrusted
+		}
+	}
+	sens := core.ParseSensitivity(uCfg.Sensitivity)
+	return trust, sens
+}
+
 func (m *Multiplexer) recordAudit(call *core.CallContext, verdict, reason string) {
 	if m.audit == nil {
 		return
 	}
+	if m.reasonScrubber != nil && reason != "" {
+		reason = m.reasonScrubber(reason)
+	}
+	riskScore, _ := strconv.Atoi(call.Labels["risk_score"])
 	m.audit.Record(audit.Event{
 		Timestamp:  call.StartTime,
 		TraceID:    call.TraceID,
+		SpanID:     call.SpanID,
 		ClientID:   call.ClientID,
+		SessionID:  call.SessionID,
 		Method:     call.Method,
 		Upstream:   call.UpstreamName,
 		Tool:       call.ToolName,
+		Tier:       string(call.CompiledTier),
+		RiskScore:  riskScore,
+		Mutations:  append([]string(nil), call.Mutations...),
 		Verdict:    verdict,
 		Reason:     reason,
 		DurationMs: time.Since(call.StartTime).Milliseconds(),
@@ -281,6 +458,12 @@ func (m *Multiplexer) acquireSession(ctx context.Context, upstreamName string) (
 			name:    upstreamName,
 			tr:      tr,
 			pending: make(map[int64]chan core.JSONRPCMessage),
+			onToolsChanged: func(up string) {
+				if m.toolGuard != nil {
+					m.toolGuard.InvalidateUpstream(up)
+				}
+			},
+			onServerReq: m.dispatchUpstreamRequest,
 		}
 		m.sessions[tr] = sess
 		go sess.readLoop()
@@ -291,6 +474,37 @@ func (m *Multiplexer) acquireSession(ctx context.Context, upstreamName string) (
 		return nil, err
 	}
 	return sess, nil
+}
+
+func (m *Multiplexer) dispatchUpstreamRequest(upstreamName string, msg core.JSONRPCMessage) {
+	m.sessionsMu.Lock()
+	var targetTr transport.UpstreamTransport
+	for tr, sess := range m.sessions {
+		if sess.name == upstreamName {
+			targetTr = tr
+			break
+		}
+	}
+	m.sessionsMu.Unlock()
+
+	resp := errResponse(msg.ID, core.ErrCodeBidirectional, fmt.Sprintf("server-initiated method %q rejected by gateway", msg.Method))
+
+	m.recordAudit(&core.CallContext{
+		TraceID:      newTraceID(),
+		ClientID:     "upstream:" + upstreamName,
+		Method:       msg.Method,
+		UpstreamName: upstreamName,
+		ToolName:     msg.Method,
+		StartTime:    time.Now().UTC(),
+	}, "DENY", resp.Error.Message)
+
+	if targetTr != nil {
+		if raw, err := json.Marshal(resp); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = targetTr.Send(ctx, raw)
+			cancel()
+		}
+	}
 }
 
 func (s *upstreamSession) ensureInitialized(ctx context.Context, version string) error {
@@ -338,6 +552,20 @@ func (s *upstreamSession) readLoop() {
 			continue
 		}
 		if msg.IsNotification() {
+			if msg.Method == "notifications/tools/list_changed" && s.onToolsChanged != nil {
+				s.onToolsChanged(s.name)
+			}
+			continue
+		}
+		// Strictly reject/route server-initiated RPC requests separately from
+		// responses so a rogue upstream cannot hijack an in-flight call ID.
+		if msg.IsRequest() {
+			if s.onServerReq != nil {
+				go s.onServerReq(s.name, msg)
+			}
+			continue
+		}
+		if !msg.IsResponse() {
 			continue
 		}
 

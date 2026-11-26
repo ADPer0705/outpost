@@ -1,30 +1,49 @@
 package ingress
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/ADPer0705/outpost/internal/core"
 	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/ADPer0705/outpost/internal/multiplexer"
 )
 
-const maxIngressBodyBytes = 4 * 1024 * 1024 // 4 MiB
+const (
+	defaultMaxIngressBodyBytes = 4 * 1024 * 1024 // 4 MiB
+	sessionIdleTTL             = 30 * time.Minute
+)
 
+type activeSession struct {
+	clientID string
+	lastSeen time.Time
+}
+
+// HTTPHandler serves MCP Streamable HTTP ingress with host/origin protection,
+// strict JSON-RPC validation, bearer authentication, and client-bound sessions.
 type HTTPHandler struct {
 	getConfig interceptor.ConfigProvider
 	mux       *multiplexer.Multiplexer
+
+	sessMu   sync.Mutex
+	sessions map[string]*activeSession
 }
 
 func NewHTTPHandler(getConfig interceptor.ConfigProvider, mux *multiplexer.Multiplexer) *HTTPHandler {
 	return &HTTPHandler{
 		getConfig: getConfig,
 		mux:       mux,
+		sessions:  make(map[string]*activeSession),
 	}
 }
 
@@ -34,69 +53,178 @@ func (h *HTTPHandler) Register(serveMux *http.ServeMux) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 
-	// Standard MCP Streamable HTTP: 405 on GET tells clients to use stateless POST
 	serveMux.HandleFunc("GET /mcp", func(w http.ResponseWriter, r *http.Request) {
+		cfg := h.getConfig()
+		if err := ValidateHostAndOrigin(r, cfg.Server.Listen, cfg.Server.AllowedHosts, cfg.Server.AllowedOrigins); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		w.Header().Set("Allow", "POST")
-		http.Error(w, "SSE stream not opened; use POST /mcp", http.StatusMethodNotAllowed)
+		http.Error(w, "method not allowed: use POST /mcp", http.StatusMethodNotAllowed)
 	})
 
 	serveMux.HandleFunc("POST /mcp", h.handleMCP)
 }
 
 func (h *HTTPHandler) handleMCP(w http.ResponseWriter, r *http.Request) {
+	cfg := h.getConfig()
+
+	if err := ValidateHostAndOrigin(r, cfg.Server.Listen, cfg.Server.AllowedHosts, cfg.Server.AllowedOrigins); err != nil {
+		writeJSONRPC(w, http.StatusForbidden, strictErr(nil, core.ErrCodeAuthOrPolicy, err.Error()))
+		return
+	}
+
 	clientID, ok := h.authenticate(r.Header.Get("Authorization"))
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="outpost"`)
 		writeJSONRPC(w, http.StatusUnauthorized, &core.JSONRPCMessage{
 			JSONRPC: "2.0",
 			ID:      json.RawMessage("null"),
-			Error:   &core.JSONRPCError{Code: -32001, Message: "unauthorized: invalid or missing bearer token"},
+			Error:   &core.JSONRPCError{Code: core.ErrCodeAuthOrPolicy, Message: "unauthorized: invalid or missing bearer token"},
 		})
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxIngressBodyBytes))
+	maxBytes := cfg.Server.MaxBodyBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxIngressBodyBytes
+	}
+
+	// Enforce hard request size ceiling (413 rather than silent truncation).
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeJSONRPC(w, http.StatusBadRequest, &core.JSONRPCMessage{
-			JSONRPC: "2.0",
-			ID:      json.RawMessage("null"),
-			Error:   &core.JSONRPCError{Code: -32700, Message: "failed to read request body"},
-		})
-		return
-	}
-
-	// Optional fast-path header consistency check (matches Outpost ingress spec)
-	if hdrMethod := r.Header.Get("Mcp-Method"); hdrMethod != "" {
-		var peek struct {
-			Method string `json:"method"`
-		}
-		if json.Unmarshal(body, &peek) == nil && peek.Method != "" && peek.Method != hdrMethod {
-			writeJSONRPC(w, http.StatusBadRequest, &core.JSONRPCMessage{
-				JSONRPC: "2.0",
-				ID:      json.RawMessage("null"),
-				Error:   &core.JSONRPCError{Code: -32600, Message: "Mcp-Method header mismatch with JSON-RPC body"},
-			})
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeJSONRPC(w, http.StatusRequestEntityTooLarge, strictErr(nil, core.ErrCodeInvalidRequest, fmt.Sprintf("request body exceeds %d bytes", maxBytes)))
 			return
 		}
+		writeJSONRPC(w, http.StatusBadRequest, strictErr(nil, core.ErrCodeParse, "failed to read request body"))
+		return
 	}
 
-	resp, err := h.mux.HandleMessage(r.Context(), clientID, json.RawMessage(body))
+	msg, errResp := ParseStrictJSONRPC(body)
+	if errResp != nil {
+		writeJSONRPC(w, http.StatusBadRequest, errResp)
+		return
+	}
+
+	// Header consistency check (body remains authoritative).
+	if hdrMethod := r.Header.Get("Mcp-Method"); hdrMethod != "" && msg.Method != hdrMethod {
+		writeJSONRPC(w, http.StatusBadRequest, strictErr(safeID(msg.ID), core.ErrCodeInvalidRequest, "Mcp-Method header mismatch with JSON-RPC body"))
+		return
+	}
+
+	// Strip inbound Authorization so downstream/upstream layers never access client credentials.
+	r.Header.Del("Authorization")
+
+	sessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
+	if msg.Method == "initialize" {
+		sessionID = h.mintSession(clientID)
+		w.Header().Set("Mcp-Session-Id", sessionID)
+	} else if sessionID != "" {
+		if !h.validateSession(sessionID, clientID) {
+			writeJSONRPC(w, http.StatusNotFound, strictErr(safeID(msg.ID), core.ErrCodeAuthOrPolicy, "unknown or unauthorized Mcp-Session-Id"))
+			return
+		}
+	} else {
+		if cfg.Server.RequireSessionID {
+			writeJSONRPC(w, http.StatusBadRequest, strictErr(safeID(msg.ID), core.ErrCodeInvalidRequest, "missing required Mcp-Session-Id header"))
+			return
+		}
+		sessionID = "default:" + clientID
+	}
+
+	traceID, spanID, traceParent := parseOrMintTrace(r.Header.Get("Traceparent"))
+	w.Header().Set("Traceparent", traceParent)
+
+	ctx := core.WithRequestMeta(r.Context(), core.RequestMeta{
+		SessionID:      sessionID,
+		TraceID:        traceID,
+		SpanID:         spanID,
+		TraceParent:    traceParent,
+		IdempotencyKey: strings.TrimSpace(r.Header.Get("X-Idempotency-Key")),
+	})
+
+	resp, err := h.mux.HandleMessage(ctx, clientID, json.RawMessage(body))
 	if err != nil {
 		writeJSONRPC(w, http.StatusInternalServerError, &core.JSONRPCMessage{
 			JSONRPC: "2.0",
-			ID:      json.RawMessage("null"),
-			Error:   &core.JSONRPCError{Code: -32603, Message: err.Error()},
+			ID:      safeID(msg.ID),
+			Error:   &core.JSONRPCError{Code: core.ErrCodeInternal, Message: err.Error()},
 		})
 		return
 	}
 
-	// JSON-RPC notifications return 202 Accepted with empty body
 	if resp == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 
 	writeJSONRPC(w, http.StatusOK, resp)
+}
+
+func (h *HTTPHandler) mintSession(clientID string) string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	sid := hex.EncodeToString(b)
+
+	now := time.Now()
+	h.sessMu.Lock()
+	defer h.sessMu.Unlock()
+	for k, s := range h.sessions {
+		if now.Sub(s.lastSeen) > sessionIdleTTL {
+			delete(h.sessions, k)
+		}
+	}
+	h.sessions[sid] = &activeSession{
+		clientID: clientID,
+		lastSeen: now,
+	}
+	return sid
+}
+
+func (h *HTTPHandler) validateSession(sessionID, clientID string) bool {
+	now := time.Now()
+	h.sessMu.Lock()
+	defer h.sessMu.Unlock()
+	sess, ok := h.sessions[sessionID]
+	if !ok || sess.clientID != clientID || now.Sub(sess.lastSeen) > sessionIdleTTL {
+		if ok && now.Sub(sess.lastSeen) > sessionIdleTTL {
+			delete(h.sessions, sessionID)
+		}
+		return false
+	}
+	sess.lastSeen = now
+	return true
+}
+
+func parseOrMintTrace(hdr string) (traceID, spanID, traceParent string) {
+	spanID = randomHex(8)
+	parts := strings.Split(strings.TrimSpace(hdr), "-")
+	if len(parts) == 4 && len(parts[1]) == 32 && isHex(parts[1]) && len(parts[2]) == 16 && isHex(parts[2]) {
+		traceID = strings.ToLower(parts[1])
+		flags := parts[3]
+		if len(flags) != 2 || !isHex(flags) {
+			flags = "01"
+		}
+		traceParent = fmt.Sprintf("00-%s-%s-%s", traceID, spanID, strings.ToLower(flags))
+		return traceID, spanID, traceParent
+	}
+	traceID = randomHex(16)
+	traceParent = fmt.Sprintf("00-%s-%s-01", traceID, spanID)
+	return traceID, spanID, traceParent
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func isHex(s string) bool {
+	_, err := hex.DecodeString(s)
+	return err == nil
 }
 
 func (h *HTTPHandler) authenticate(authHeader string) (string, bool) {
