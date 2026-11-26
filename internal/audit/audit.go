@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -16,21 +16,36 @@ const (
 )
 
 type Event struct {
+	Seq        uint64    `json:"seq,omitempty"`
 	Timestamp  time.Time `json:"timestamp"`
 	TraceID    string    `json:"trace_id"`
+	SpanID     string    `json:"span_id,omitempty"`
 	ClientID   string    `json:"client_id"`
+	SessionID  string    `json:"session_id,omitempty"`
 	Method     string    `json:"method"`
 	Upstream   string    `json:"upstream"`
 	Tool       string    `json:"tool"`
-	Verdict    string    `json:"verdict"` // "ALLOW" | "DENY" | "ERROR"
+	Tier       string    `json:"tier,omitempty"`
+	RiskScore  int       `json:"risk_score,omitempty"`
+	Mutations  []string  `json:"mutations,omitempty"`
+	Verdict    string    `json:"verdict"` // "ALLOW" | "DENY" | "ERROR" | "SUSPEND"
 	Reason     string    `json:"reason,omitempty"`
 	DurationMs int64     `json:"duration_ms"`
+	PrevHash   string    `json:"prev_hash,omitempty"`
+	Hash       string    `json:"hash,omitempty"`
+	Sig        string    `json:"sig,omitempty"`
 }
 
 type Logger struct {
-	ch      chan Event
-	done    chan struct{}
-	dropped atomic.Uint64
+	ch       chan Event
+	done     chan struct{}
+	signer   *Signer
+	lastSeq  uint64
+	lastHash string
+
+	sendMu    sync.RWMutex
+	closeOnce sync.Once
+	closeErr  error
 
 	mu   sync.RWMutex
 	ring []Event
@@ -42,12 +57,18 @@ type Logger struct {
 }
 
 func NewLogger(logPath, otelEndpoint string) (*Logger, error) {
+	return NewSignedLogger(logPath, otelEndpoint, nil)
+}
+
+func NewSignedLogger(logPath, otelEndpoint string, signer *Signer) (*Logger, error) {
 	l := &Logger{
-		ch:   make(chan Event, queueCapacity),
-		done: make(chan struct{}),
-		ring: make([]Event, 0, ringCapacity),
-		subs: make(map[chan Event]struct{}),
-		otel: newOTLPExporter(otelEndpoint),
+		ch:       make(chan Event, queueCapacity),
+		done:     make(chan struct{}),
+		signer:   signer,
+		lastHash: genesisPrevHash,
+		ring:     make([]Event, 0, ringCapacity),
+		subs:     make(map[chan Event]struct{}),
+		otel:     newOTLPExporter(otelEndpoint),
 	}
 
 	if logPath != "" {
@@ -75,10 +96,19 @@ func (l *Logger) preloadRing(logPath string) {
 	defer f.Close()
 
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
 		var ev Event
-		if json.Unmarshal(scanner.Bytes(), &ev) == nil {
+		if json.Unmarshal([]byte(line), &ev) == nil {
 			l.appendRing(ev)
+			if ev.Seq > l.lastSeq && ev.Hash != "" {
+				l.lastSeq = ev.Seq
+				l.lastHash = ev.Hash
+			}
 		}
 	}
 }
@@ -87,22 +117,26 @@ func (l *Logger) Record(ev Event) {
 	if ev.Timestamp.IsZero() {
 		ev.Timestamp = time.Now().UTC()
 	}
+	l.sendMu.RLock()
+	defer l.sendMu.RUnlock()
+	if l.closed {
+		return
+	}
 	select {
 	case l.ch <- ev:
 	default:
-		l.dropped.Add(1)
 	}
-}
-
-func (l *Logger) DroppedCount() uint64 {
-	return l.dropped.Load()
 }
 
 func (l *Logger) Subscribe(lines int) ([]Event, <-chan Event, func()) {
 	ch := make(chan Event, 64)
 
+	l.sendMu.RLock()
+	closed := l.closed
+	l.sendMu.RUnlock()
+
 	l.mu.Lock()
-	if l.closed {
+	if closed {
 		close(ch)
 		l.mu.Unlock()
 		return nil, ch, func() {}
@@ -130,27 +164,39 @@ func (l *Logger) Subscribe(lines int) ([]Event, <-chan Event, func()) {
 }
 
 func (l *Logger) Close() error {
-	close(l.ch)
-	<-l.done
+	l.closeOnce.Do(func() {
+		l.sendMu.Lock()
+		l.closed = true
+		close(l.ch)
+		l.sendMu.Unlock()
 
-	l.mu.Lock()
-	l.closed = true
-	for ch := range l.subs {
-		delete(l.subs, ch)
-		close(ch)
-	}
-	l.mu.Unlock()
+		<-l.done
 
-	if l.file != nil {
-		return l.file.Close()
-	}
-	return nil
+		l.mu.Lock()
+		for ch := range l.subs {
+			delete(l.subs, ch)
+			close(ch)
+		}
+		l.mu.Unlock()
+
+		if l.file != nil {
+			l.closeErr = l.file.Close()
+		}
+	})
+	return l.closeErr
 }
 
 func (l *Logger) loop() {
 	defer close(l.done)
 
 	for ev := range l.ch {
+		if l.signer != nil {
+			nextSeq := l.lastSeq + 1
+			if err := l.signer.SignEvent(&ev, nextSeq, l.lastHash); err == nil {
+				l.lastSeq = nextSeq
+				l.lastHash = ev.Hash
+			}
+		}
 		if l.file != nil {
 			if raw, err := json.Marshal(ev); err == nil {
 				raw = append(raw, '\n')

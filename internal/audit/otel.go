@@ -52,7 +52,7 @@ func (e *otlpExporter) export(ev Event) {
 
 func (e *otlpExporter) send(ev Event) {
 	traceID := normalizeTraceID(ev.TraceID)
-	spanID := randomHex(8)
+	spanID := normalizeSpanID(ev.SpanID)
 	startNano := ev.Timestamp.UnixNano()
 	endNano := ev.Timestamp.Add(time.Duration(ev.DurationMs) * time.Millisecond).UnixNano()
 	if endNano <= startNano {
@@ -62,6 +62,16 @@ func (e *otlpExporter) send(ev Event) {
 	statusCode := 1 // STATUS_CODE_OK
 	if ev.Verdict != "ALLOW" {
 		statusCode = 2 // STATUS_CODE_ERROR
+	}
+
+	attrs := []any{
+		kvAttr("mcp.client_id", ev.ClientID),
+		kvAttr("mcp.session_id", ev.SessionID),
+		kvAttr("mcp.upstream", ev.Upstream),
+		kvAttr("mcp.tool", ev.Tool),
+		kvAttr("mcp.tier", ev.Tier),
+		kvAttr("mcp.verdict", ev.Verdict),
+		kvAttr("mcp.reason", ev.Reason),
 	}
 
 	payload := map[string]any{
@@ -83,13 +93,7 @@ func (e *otlpExporter) send(ev Event) {
 								"kind":              2, // SPAN_KIND_SERVER
 								"startTimeUnixNano": fmt.Sprintf("%d", startNano),
 								"endTimeUnixNano":   fmt.Sprintf("%d", endNano),
-								"attributes": []any{
-									kvAttr("mcp.client_id", ev.ClientID),
-									kvAttr("mcp.upstream", ev.Upstream),
-									kvAttr("mcp.tool", ev.Tool),
-									kvAttr("mcp.verdict", ev.Verdict),
-									kvAttr("mcp.reason", ev.Reason),
-								},
+								"attributes":        attrs,
 								"status": map[string]any{
 									"code":    statusCode,
 									"message": ev.Reason,
@@ -133,6 +137,14 @@ func normalizeTraceID(id string) string {
 		return "0000000000000000" + cleaned
 	}
 	return randomHex(16)
+}
+
+func normalizeSpanID(id string) string {
+	cleaned := strings.TrimSpace(id)
+	if len(cleaned) == 16 {
+		return cleaned
+	}
+	return randomHex(8)
 }
 
 func randomHex(n int) string {
