@@ -13,7 +13,17 @@ import (
 )
 
 // CanonicalizeJSON transforms raw JSON bytes into deterministic RFC 8785 (JCS)
-// canonical form with sorted object keys, normalized numbers, and compact UTF-8.
+// canonical form with UTF-16-sorted object keys, normalized numbers, and
+// unescaped compact UTF-8.
+//
+// Used by internal/tofu (tool-schema rug-pull hashing), internal/audit, and
+// other components that require deterministic JSON digests.
+//
+// Important details:
+//   - Empty/whitespace-only input canonicalizes to "null".
+//   - Trailing data after the first JSON value returns an error.
+//   - Integers outside IEEE-754 float64 safe-integer precision (±2^53-1) are
+//     preserved as exact 64-bit integers.
 func CanonicalizeJSON(raw []byte) ([]byte, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -39,6 +49,12 @@ func CanonicalizeJSON(raw []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// writeCanonicalValue recursively serializes a decoded JSON value into buf
+// in RFC 8785 (JCS) canonical form.
+//
+// It handles nil ("null"), bool, string, json.Number, []any, and
+// map[string]any (sorting object keys in UTF-16 code-unit order via
+// [compareUTF16]). Returns an error if an unsupported Go type is encountered.
 func writeCanonicalValue(buf *bytes.Buffer, v any) error {
 	switch x := v.(type) {
 	case nil:
@@ -90,6 +106,11 @@ func writeCanonicalValue(buf *bytes.Buffer, v any) error {
 	return nil
 }
 
+// writeCanonicalString writes s to buf as a JSON-escaped string without
+// HTML-escaping (<, >, & remain literal UTF-8 characters per RFC 8785).
+//
+// Uses json.Encoder with SetEscapeHTML(false) and strips the trailing newline
+// that Encoder.Encode unconditionally appends.
 func writeCanonicalString(buf *bytes.Buffer, s string) {
 	enc := json.NewEncoder(buf)
 	enc.SetEscapeHTML(false)
@@ -101,6 +122,17 @@ func writeCanonicalString(buf *bytes.Buffer, s string) {
 	}
 }
 
+// writeCanonicalNumber writes num to buf in RFC 8785 / ECMAScript canonical
+// number format.
+//
+// Important details:
+//   - Integers outside IEEE-754 float64 safe-integer precision (±9007199254740991)
+//     are emitted as exact 64-bit decimal integers.
+//   - Negative zero (-0.0) normalizes to "0".
+//   - Finite numbers with |f| in [1e-6, 1e21) use fixed-point notation;
+//     others use exponential notation with leading exponent zeros stripped
+//     (e.g., "e+05" becomes "e+5").
+//   - NaN and +/-Inf return an error.
 func writeCanonicalNumber(buf *bytes.Buffer, num json.Number) error {
 	raw := num.String()
 	// Preserve exact 64-bit integers outside float64 safe-integer precision.
@@ -155,7 +187,12 @@ func writeCanonicalNumber(buf *bytes.Buffer, num json.Number) error {
 	return nil
 }
 
-// compareUTF16 compares two strings in UTF-16 code unit lexicographical order per RFC 8785.
+// compareUTF16 compares two strings in UTF-16 code-unit lexicographical order
+// as required by RFC 8785 (JCS) for sorting JSON object keys.
+//
+// RFC 8785 mandates UTF-16 code-unit order (matching JavaScript/ECMAScript
+// string comparison) rather than UTF-8 byte order, which differs for characters
+// above U+FFFF (surrogate pairs vs. 4-byte UTF-8). Returns -1, 0, or 1.
 func compareUTF16(a, b string) int {
 	if a == b {
 		return 0

@@ -2,6 +2,9 @@ package core
 
 import "testing"
 
+// TestCanonicalizeJSON verifies [CanonicalizeJSON] equivalence across whitespace,
+// key ordering, number normalization (e.g. 1.0, -0.0, 1e+2), and HTML-escaped
+// unicode sequences.
 func TestCanonicalizeJSON(t *testing.T) {
 	in1 := []byte(`{ "z": [ 1.0, 2, -0.0, true ], "a": { "d": "hello\u003cworld\u003e", "b": 1e+2 } }`)
 	in2 := []byte(`{"a":{"b":100,"d":"hello<world>"},"z":[1,2.0,0,true]}`)
@@ -24,6 +27,10 @@ func TestCanonicalizeJSON(t *testing.T) {
 	}
 }
 
+// TestJSONRPCMessageFrameClassification verifies [JSONRPCMessage.IsRequest],
+// [JSONRPCMessage.IsResponse], and [JSONRPCMessage.IsNotification], including
+// that a spoofed frame carrying both ID and Method is classified as a request
+// rather than a response.
 func TestJSONRPCMessageFrameClassification(t *testing.T) {
 	req := JSONRPCMessage{JSONRPC: "2.0", ID: []byte("1"), Method: "tools/call"}
 	if !req.IsRequest() || req.IsResponse() || req.IsNotification() {

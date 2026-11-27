@@ -7,9 +7,13 @@ import (
 	"time"
 )
 
+// UpstreamState describes the lifecycle/health state of an upstream MCP server.
+//
+// Used by internal/supervisor and internal/control to track and report upstream
+// server readiness.
 type UpstreamState string
 
-// UpstreamState -- describes state of upstream MCP servers
+// UpstreamState values representing the server lifecycle.
 const (
 	StateStopped    UpstreamState = "STOPPED"
 	StateConnecting UpstreamState = "CONNECTING"
@@ -18,9 +22,14 @@ const (
 	StateFailed     UpstreamState = "FAILED"
 )
 
-// DecisionAction -- Action Decision for interceptor verdicts
+// DecisionAction represents the verdict returned by an interceptor or policy
+// stage.
+//
+// Used by internal/interceptor, internal/hitl, and internal/multiplexer to
+// allow, block, pause for approval, or rewrite a call.
 type DecisionAction string
 
+// DecisionAction verdict constants.
 const (
 	ActionAllow   DecisionAction = "ALLOW"
 	ActionDeny    DecisionAction = "DENY"
@@ -28,7 +37,11 @@ const (
 	ActionMutate  DecisionAction = "MUTATE"
 )
 
-// JSON-RPC 2.0 security and gateway error codes.
+// JSON-RPC 2.0 standard and Outpost security/gateway error codes.
+//
+// Used in [Decision.Code] and [JSONRPCError.Code] across internal/interceptor,
+// internal/ingress, internal/multiplexer, internal/hitl, internal/tofu,
+// internal/inspector, internal/taint, and internal/ratelimit.
 const (
 	ErrCodeParse               = -32700
 	ErrCodeInvalidRequest      = -32600
@@ -47,9 +60,14 @@ const (
 	ErrCodeBidirectional       = -32015
 )
 
-// BlastRadius represents the verified capability tier assigned by the schema compiler.
+// BlastRadius represents the verified capability tier assigned to a tool by
+// the schema compiler.
+//
+// Used by internal/compiler, internal/interceptor, internal/hitl, and
+// internal/session to gate tool execution by potential impact.
 type BlastRadius string
 
+// BlastRadius tier constants ordered from lowest (read) to highest (destructive).
 const (
 	Tier0Read        BlastRadius = "TIER_0_READ"
 	Tier1Write       BlastRadius = "TIER_1_WRITE"
@@ -57,7 +75,8 @@ const (
 	Tier3Destructive BlastRadius = "TIER_3_DESTRUCTIVE"
 )
 
-// Rank returns a numeric severity ordering from 0 (read) to 3 (destructive).
+// Rank returns a numeric severity ordering from 0 ([Tier0Read]) to 3
+// ([Tier3Destructive]). Unrecognized values default to 0.
 func (b BlastRadius) Rank() int {
 	switch b {
 	case Tier1Write:
@@ -71,7 +90,9 @@ func (b BlastRadius) Rank() int {
 	}
 }
 
-// ParseBlastRadius normalizes a string representation into a BlastRadius.
+// ParseBlastRadius normalizes a string representation (full tier name, short
+// name like "READ", or numeric string "0"-"3", case-insensitive) into a
+// [BlastRadius]. Returns ("", false) if s is not recognized.
 func ParseBlastRadius(s string) (BlastRadius, bool) {
 	switch strings.ToUpper(strings.TrimSpace(s)) {
 	case string(Tier0Read), "READ", "0":
@@ -87,9 +108,15 @@ func ParseBlastRadius(s string) (BlastRadius, bool) {
 	}
 }
 
-// Sensitivity represents the confidentiality axis in the IFC lattice.
+// Sensitivity represents the confidentiality axis in the Information Flow
+// Control (IFC) lattice.
+//
+// Used by internal/taint, internal/dlp, internal/session, and internal/config
+// to classify data sensitivity and prevent high-sensitivity leaks to low-trust
+// or exfiltration sinks.
 type Sensitivity string
 
+// Sensitivity level constants ordered from lowest (public) to highest (secret).
 const (
 	SensitivityPublic       Sensitivity = "PUBLIC"
 	SensitivityInternal     Sensitivity = "INTERNAL"
@@ -97,7 +124,8 @@ const (
 	SensitivitySecret       Sensitivity = "SECRET"
 )
 
-// Rank returns a numeric ordering from 0 (public) to 3 (secret).
+// Rank returns a numeric ordering from 0 ([SensitivityPublic]) to 3
+// ([SensitivitySecret]). Unrecognized values default to 0.
 func (s Sensitivity) Rank() int {
 	switch s {
 	case SensitivityInternal:
@@ -111,7 +139,10 @@ func (s Sensitivity) Rank() int {
 	}
 }
 
-// ParseSensitivity parses a config/label sensitivity value.
+// ParseSensitivity parses a config or label sensitivity string
+// (case-insensitive). Unlike [ParseBlastRadius] and [ParseTrustLevel],
+// unrecognized values default to [SensitivityInternal] rather than returning
+// an error/bool.
 func ParseSensitivity(s string) Sensitivity {
 	switch strings.ToUpper(strings.TrimSpace(s)) {
 	case string(SensitivityPublic):
@@ -127,16 +158,22 @@ func ParseSensitivity(s string) Sensitivity {
 	}
 }
 
-// TrustLevel represents the integrity axis in the IFC lattice.
+// TrustLevel represents the integrity axis in the Information Flow Control
+// (IFC) lattice.
+//
+// Used by internal/taint, internal/session, and internal/config to classify
+// how trustworthy an upstream server or data source is.
 type TrustLevel string
 
+// TrustLevel constants ordered from highest integrity to lowest.
 const (
 	TrustTrusted     TrustLevel = "TRUSTED"
 	TrustSemiTrusted TrustLevel = "SEMI_TRUSTED"
 	TrustUntrusted   TrustLevel = "UNTRUSTED"
 )
 
-// ParseTrustLevel parses a config trust value.
+// ParseTrustLevel parses a config trust string (case-insensitive). Returns
+// ("", false) if s is not recognized.
 func ParseTrustLevel(s string) (TrustLevel, bool) {
 	switch strings.ToUpper(strings.TrimSpace(s)) {
 	case string(TrustTrusted):
@@ -151,14 +188,22 @@ func ParseTrustLevel(s string) (TrustLevel, bool) {
 }
 
 // SessionRiskState tracks the monotonic risk posture of an agent session.
+//
+// Used by internal/session and internal/interceptor; transitions only escalate
+// (CLEAN -> ELEVATED -> QUARANTINE) within a session.
 type SessionRiskState string
 
+// SessionRiskState constants representing escalating session risk levels.
 const (
 	RiskClean      SessionRiskState = "CLEAN"
 	RiskElevated   SessionRiskState = "ELEVATED"
 	RiskQuarantine SessionRiskState = "QUARANTINE"
 )
 
+// Decision is the outcome of an interceptor or policy evaluation.
+//
+// Used by internal/interceptor stages and consumed by internal/multiplexer
+// and internal/ingress to enforce allow, deny, suspend (HITL), or mutate.
 type Decision struct {
 	Action      DecisionAction
 	Reason      string
@@ -166,7 +211,12 @@ type Decision struct {
 	RequiresOTP bool
 }
 
-// CallContext -- travels with a single JSON-RPC call from ingress to upstream and back
+// CallContext carries per-call metadata, security labels, and compiled tool
+// attributes from ingress through interceptor stages to upstream and back.
+//
+// Used by internal/ingress, internal/interceptor, internal/multiplexer,
+// internal/session, internal/taint, internal/dlp, internal/hitl, and
+// internal/audit.
 type CallContext struct {
 	TraceID             string
 	SpanID              string
@@ -188,7 +238,11 @@ type CallContext struct {
 	StartTime           time.Time
 }
 
-// SessionKey returns the composite per-(client, session) key used for stateful tracking.
+// SessionKey returns the composite per-(client, session) key used for stateful
+// tracking in internal/session and internal/taint.
+//
+// Uses a NUL byte ("\x00") separator to prevent collisions between ClientID and
+// SessionID, and falls back to "default:" + ClientID when SessionID is empty.
 func (c *CallContext) SessionKey() string {
 	sid := c.SessionID
 	if sid == "" {
@@ -197,7 +251,11 @@ func (c *CallContext) SessionKey() string {
 	return c.ClientID + "\x00" + sid
 }
 
-// JSONRPCMessage -- represents a generic JSON-RPC 2.0 frame (request, response or notification)
+// JSONRPCMessage represents a generic JSON-RPC 2.0 frame (request, response,
+// or notification).
+//
+// Used by internal/ingress, internal/multiplexer, and internal/transport to
+// decode, classify, and route MCP JSON-RPC traffic.
 type JSONRPCMessage struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"` // nil for notifications
@@ -207,12 +265,14 @@ type JSONRPCMessage struct {
 	Error   *JSONRPCError   `json:"error,omitempty"`
 }
 
+// JSONRPCError represents the error object in a JSON-RPC 2.0 error response.
 type JSONRPCError struct {
 	Code    int             `json:"code"`
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
+// IsNotification reports whether m has no ID (or a JSON "null" ID).
 func (m *JSONRPCMessage) IsNotification() bool {
 	return len(m.ID) == 0 || string(m.ID) == "null"
 }
@@ -222,12 +282,18 @@ func (m *JSONRPCMessage) IsRequest() bool {
 	return m.Method != "" && !m.IsNotification()
 }
 
-// IsResponse reports whether m is a JSON-RPC response frame (must have no method).
+// IsResponse reports whether m is a JSON-RPC response frame.
+//
+// Requires Method == "" so that a spoofed frame carrying both ID and Method
+// is classified as a request rather than a response.
 func (m *JSONRPCMessage) IsResponse() bool {
 	return m.Method == "" && !m.IsNotification() && (len(m.Result) > 0 || m.Error != nil)
 }
 
-// RequestMeta carries per-request ingress metadata through context.Context.
+// RequestMeta carries per-request ingress metadata through [context.Context].
+//
+// Attached at ingress (internal/ingress) via [WithRequestMeta] and extracted
+// downstream via [RequestMetaFromContext].
 type RequestMeta struct {
 	SessionID      string
 	TraceID        string
@@ -236,14 +302,20 @@ type RequestMeta struct {
 	IdempotencyKey string
 }
 
+// requestMetaKey is an unexported, zero-size context key type for storing
+// [RequestMeta] in [context.Context] without colliding with keys from other
+// packages.
 type requestMetaKey struct{}
 
-// WithRequestMeta attaches RequestMeta to ctx.
+// WithRequestMeta attaches meta to ctx and returns the derived context.
+//
+// Used by internal/ingress to propagate per-request trace and session metadata.
 func WithRequestMeta(ctx context.Context, meta RequestMeta) context.Context {
 	return context.WithValue(ctx, requestMetaKey{}, meta)
 }
 
-// RequestMetaFromContext extracts RequestMeta from ctx, if present.
+// RequestMetaFromContext extracts [RequestMeta] from ctx, returning (meta, true)
+// if present or (RequestMeta{}, false) otherwise.
 func RequestMetaFromContext(ctx context.Context) (RequestMeta, bool) {
 	meta, ok := ctx.Value(requestMetaKey{}).(RequestMeta)
 	return meta, ok
