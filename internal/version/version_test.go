@@ -4,7 +4,9 @@ import "testing"
 
 // This file tests build metadata formatting.
 
-// TestString verifies that the commit is included only when one is configured.
+// TestString verifies [String] formatting across "unknown", empty, and known
+// [Commit] values, restoring the package-level [Version] and [Commit] globals
+// via t.Cleanup after the test completes.
 func TestString(t *testing.T) {
 	originalVersion, originalCommit := Version, Commit
 	t.Cleanup(func() {
