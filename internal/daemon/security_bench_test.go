@@ -200,7 +200,7 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 	cfg.Security.RateLimit.RequestsPerSec = 10000
 	cfg.Security.RateLimit.Burst = 10000
 	cfg.Security.RateLimit.LoopThreshold = 1000
-	cfg.Security.AuditSign = config.AuditSignConfig{Enabled: config.BoolPtr(true), PrivateKeyPath: privPath, PublicKeyPath: pubPath}
+	cfg.Security.AuditSign = config.AuditSignConfig{Enabled: new(true), PrivateKeyPath: privPath, PublicKeyPath: pubPath}
 	_ = config.Save(cfgPath, cfg)
 
 	mocks := map[string]*mockUpstream{
@@ -451,8 +451,8 @@ print(json.dumps(res))
 			RWBinds:        []string{rwDir},
 			Network:        true,
 			AllowedDomains: []string{parsed.Hostname()},
-			Seccomp:        config.BoolPtr(true),
-			Landlock:       config.BoolPtr(true),
+			Seccomp:        new(true),
+			Landlock:       new(true),
 		},
 	}
 
@@ -511,7 +511,7 @@ func BenchmarkCleanTier0Pipeline(b *testing.B) {
 	cfg.Security.RateLimit.RequestsPerSec = 1_000_000
 	cfg.Security.RateLimit.Burst = 1_000_000
 	cfg.Security.RateLimit.LoopThreshold = 1_000_000
-	cfg.Security.AuditSign.Enabled = config.BoolPtr(false)
+	cfg.Security.AuditSign.Enabled = new(false)
 	_ = config.Save(cfgPath, cfg)
 
 	d, err := New("2.0.0-bench", cfgPath, "", func(string, map[string]string, map[string]string) (transport.UpstreamTransport, error) {

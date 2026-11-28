@@ -117,8 +117,8 @@ print(json.dumps(res))
 			RWBinds:        []string{rwDir},
 			Network:        true,
 			AllowedDomains: []string{parsedAllowed.Hostname()},
-			Seccomp:        config.BoolPtr(true),
-			Landlock:       config.BoolPtr(true),
+			Seccomp:        new(true),
+			Landlock:       new(true),
 		},
 	}
 
