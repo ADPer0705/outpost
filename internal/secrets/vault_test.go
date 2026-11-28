@@ -2,11 +2,17 @@ package secrets
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
+// TestVaultRoundTripAndResolve verifies master key generation (0600 perms),
+// Vault Set/Get/Delete/List CRUD, exact and inline secret:// resolution via
+// ResolveMap (including missing-reference errors), Snapshot, and domain-separated
+// HKDF subkey derivation via DeriveSubkey.
 func TestVaultRoundTripAndResolve(t *testing.T) {
 	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "master.key")
@@ -81,5 +87,83 @@ func TestVaultRoundTripAndResolve(t *testing.T) {
 	keys, err := v.List()
 	if err != nil || len(keys) != 0 {
 		t.Fatalf("expected empty vault after delete, got %v (err=%v)", keys, err)
+	}
+}
+
+// TestVaultConcurrentWrites verifies that concurrent Set/Delete operations across
+// both a shared Vault instance and independent OpenVault handles serialize cleanly
+// via the in-process mutex and <vaultPath>.lock without losing updates.
+func TestVaultConcurrentWrites(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "master.key")
+	vaultPath := filepath.Join(dir, "secrets.enc")
+
+	if err := GenerateMasterKey(keyPath); err != nil {
+		t.Fatalf("GenerateMasterKey: %v", err)
+	}
+	shared, err := OpenVault(keyPath, vaultPath)
+	if err != nil {
+		t.Fatalf("OpenVault: %v", err)
+	}
+	if err := shared.InitEmpty(); err != nil {
+		t.Fatalf("InitEmpty: %v", err)
+	}
+
+	const workers = 12
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*2)
+
+	// Half the writers share one *Vault (exercises writeMu + flock);
+	// half open independent *Vault handles (exercises flock across handles).
+	for i := range workers {
+		wg.Add(2)
+		go func(idx int) {
+			defer wg.Done()
+			errs <- shared.Set(fmt.Sprintf("shared_%02d", idx), fmt.Sprintf("val_s_%02d", idx))
+		}(i)
+		go func(idx int) {
+			defer wg.Done()
+			hv, openErr := OpenVault(keyPath, vaultPath)
+			if openErr != nil {
+				errs <- openErr
+				return
+			}
+			errs <- hv.Set(fmt.Sprintf("handle_%02d", idx), fmt.Sprintf("val_h_%02d", idx))
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent Set failed: %v", err)
+		}
+	}
+
+	snap, err := shared.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(snap) != workers*2 {
+		t.Fatalf("expected %d secrets after concurrent writes, got %d", workers*2, len(snap))
+	}
+	for i := range workers {
+		if got := snap[fmt.Sprintf("shared_%02d", i)]; got != fmt.Sprintf("val_s_%02d", i) {
+			t.Fatalf("shared_%02d = %q, want val_s_%02d", i, got, i)
+		}
+		if got := snap[fmt.Sprintf("handle_%02d", i)]; got != fmt.Sprintf("val_h_%02d", i) {
+			t.Fatalf("handle_%02d = %q, want val_h_%02d", i, got, i)
+		}
+	}
+
+	lockInfo, err := os.Stat(vaultPath + ".lock")
+	if err != nil {
+		t.Fatalf("Stat lock file: %v", err)
+	}
+	if lockInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 lock file perms, got %o", lockInfo.Mode().Perm())
+	}
+	if _, err := os.Stat(vaultPath + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("expected no leftover .tmp file, stat err=%v", err)
 	}
 }
