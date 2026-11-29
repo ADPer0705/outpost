@@ -2,9 +2,14 @@ package transport
 
 import (
 	"context"
+	"crypto/tls"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	"github.com/ADPer0705/outpost/internal/config"
 )
 
 func TestSafeDialerBlocksDNSRebindingAndMetadata(t *testing.T) {
@@ -39,5 +44,56 @@ func TestSafeDialerBlocksDNSRebindingAndMetadata(t *testing.T) {
 	}
 	if err := sdLoop.CheckIP(netip.MustParseAddr("127.0.0.1")); err != nil {
 		t.Fatalf("expected 127.0.0.1 allowed when AllowLoopback=true, got %v", err)
+	}
+
+	// Trailing-dot, *.localhost, metadata.goog, and IPv4-mapped IPv6 normalization.
+	for _, blockedHost := range []string{
+		"localhost.",
+		"sub.localhost",
+		"metadata.google.internal.",
+		"metadata.goog",
+		"::ffff:169.254.169.254",
+	} {
+		if _, err := sd.ValidateHost(context.Background(), blockedHost); err == nil {
+			t.Fatalf("expected host %q blocked", blockedHost)
+		}
+	}
+	unmapped, err := sd.ValidateHost(context.Background(), "::ffff:93.184.216.34")
+	if err != nil || unmapped.String() != "93.184.216.34" {
+		t.Fatalf("expected unmapped IPv4 93.184.216.34, got (%v, %v)", unmapped, err)
+	}
+
+	// Nil SafeDialer safety.
+	var nilDialer *SafeDialer
+	if _, err := nilDialer.ValidateHost(context.Background(), "example.com"); err == nil {
+		t.Fatal("expected nil SafeDialer ValidateHost error")
+	}
+	if err := nilDialer.CheckIP(netip.MustParseAddr("93.184.216.34")); err == nil {
+		t.Fatal("expected nil SafeDialer CheckIP error")
+	}
+	if _, err := nilDialer.DialContext(context.Background(), "tcp", "93.184.216.34:443"); err == nil {
+		t.Fatal("expected nil SafeDialer DialContext error")
+	}
+}
+
+func TestBuildTLSConfig(t *testing.T) {
+	tlsCfg, err := BuildTLSConfig(config.TLSConfig{})
+	if err != nil {
+		t.Fatalf("default BuildTLSConfig: %v", err)
+	}
+	if tlsCfg.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("expected TLS 1.2 min version, got %v", tlsCfg.MinVersion)
+	}
+
+	badCA := filepath.Join(t.TempDir(), "bad.pem")
+	if err := os.WriteFile(badCA, []byte("not a cert"), 0o600); err != nil {
+		t.Fatalf("write bad CA: %v", err)
+	}
+	if _, err := BuildTLSConfig(config.TLSConfig{CAFile: badCA}); err == nil {
+		t.Fatal("expected invalid CA PEM error")
+	}
+
+	if _, err := BuildTLSConfig(config.TLSConfig{ClientCert: "/nonexistent/cert.pem"}); err == nil {
+		t.Fatal("expected half-configured mTLS error")
 	}
 }

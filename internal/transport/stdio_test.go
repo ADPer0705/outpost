@@ -1,9 +1,12 @@
 package transport
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ADPer0705/outpost/internal/config"
 )
@@ -45,5 +48,63 @@ func TestValidateEnvRejectsFlagLikeKeys(t *testing.T) {
 	}
 	if err := validateEnvMap(map[string]string{"A=B": "1"}); err == nil {
 		t.Fatal("expected env var name with '=' to fail validation")
+	}
+}
+
+func TestStdioSubprocessNDJSONDrainAndClose(t *testing.T) {
+	cfg := config.UpstreamConfig{
+		Transport: "stdio",
+		Command:   "/bin/sh",
+		Args:      []string{"-c", `IFS= read -r line; printf '%s\n' "$line"; printf 'diag-err\n' >&2`},
+	}
+	tr := NewStdioTransport("echo", cfg, map[string]string{"TEST_VAR": "ok"})
+	if err := tr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if tr.PID() <= 0 {
+		t.Fatalf("expected positive PID, got %d", tr.PID())
+	}
+	if err := tr.Start(context.Background()); err == nil {
+		t.Fatal("expected double Start error")
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := tr.Send(canceledCtx, json.RawMessage(`{"id":0}`)); err == nil {
+		t.Fatal("expected canceled ctx Send error")
+	}
+
+	// Pretty-printed multi-line JSON is compacted to single-line NDJSON before write.
+	pretty := json.RawMessage("{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1\n}")
+	if err := tr.Send(context.Background(), pretty); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	select {
+	case got, ok := <-tr.Receive():
+		if !ok {
+			t.Fatal("Receive closed without emitting echoed frame")
+		}
+		if string(got) != `{"jsonrpc":"2.0","id":1}` {
+			t.Fatalf("unexpected echoed frame: %s", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for echoed frame")
+	}
+
+	select {
+	case err := <-tr.Done():
+		if err != nil {
+			t.Fatalf("expected clean subprocess exit, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Done")
+	}
+
+	if !strings.Contains(tr.LastStderr(), "diag-err") {
+		t.Fatalf("expected stderr captured before exit, got %q", tr.LastStderr())
+	}
+	if err := tr.Close(); err != nil {
+		t.Fatalf("Close after clean exit should ignore ErrProcessDone, got %v", err)
 	}
 }
