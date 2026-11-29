@@ -7,8 +7,9 @@
 // [Redactor] implements [core.Interceptor] and runs on the reverse (response)
 // pass of [interceptor.Pipeline] (`sanitizer -> dlpRedactor -> sessionFSM ->
 // taint -> rateLimit`), as wired by `internal/daemon`:
-//   - OnResponse inspects and mutates `resp.Result` before responses reach
-//     session tracking, taint analysis, or the MCP client.
+//   - OnResponse inspects and mutates `resp.Result` and `resp.Error`
+//     (`Message` and `Data`) before responses reach session tracking, taint
+//     analysis, or the MCP client.
 //   - [Redactor.RedactText] is injected as a plain-text scrubber into
 //     `internal/hitl` and `internal/multiplexer` (`SetReasonScrubber`) so error
 //     and denial reasons never leak credentials.
@@ -20,35 +21,38 @@
 // # Detection and redaction pipeline
 //
 // When enabled, [Redactor.OnResponse] applies four layers in order:
-//  1. Size ceiling: If `len(resp.Result)` exceeds `MaxResponseBytes` (default
-//     512 KiB / 524,288 bytes), the response is blocked with [core.ActionDeny]
-//     and [core.ErrCodeResponseBlocked] (-32004).
+//  1. Size ceiling: If `len(resp.Result)` (plus `len(resp.Error.Message)` and
+//     `len(resp.Error.Data)` when `resp.Error != nil`) exceeds
+//     `MaxResponseBytes` (default 512 KiB / 524,288 bytes), the response is
+//     blocked with [core.ActionDeny] and [core.ErrCodeResponseBlocked] (-32004).
 //  2. Vault Aho-Corasick ([Matcher]): Linear-time multi-pattern matching across
 //     every vault secret (>= 6 bytes) and its `base64.StdEncoding`,
 //     `base64.RawURLEncoding`, and `url.QueryEscape` forms. Matches become
-//     `[REDACTED:vault:<key>]`, with overlaps resolved by earliest start then
-//     longest span.
+//     `[REDACTED:vault:<key>]`, with overlaps resolved by earliest start,
+//     longest span, then lexicographical key order.
 //  3. Credential regexes: Matches PEM private keys (`pem_key`), AWS access keys
 //     (`aws_key`), GitHub tokens (`github_token`), `sk-` API keys (`api_key`),
 //     Slack tokens (`slack_token`), Google API keys (`google_key`), JWTs
-//     (`jwt`), and URI passwords (`uri_secret`, preserving scheme, user, and
-//     `@`). Matches become `[REDACTED:<kind>]`.
+//     (`jwt`), and URI passwords (`uri_secret`, preserving scheme, user, `@`,
+//     and any already-redacted `[REDACTED:...]` password placeholder). Matches
+//     become `[REDACTED:<kind>]`.
 //  4. High-entropy tokens: Whitespace-delimited tokens (>= 24 chars after
 //     trimming quotes and `",;()[]{}"`) that contain lowercase, uppercase, and
 //     digit characters and exceed `EntropyThreshold` (default 4.5 bits/char)
-//     Shannon entropy become `[REDACTED:high_entropy]`. Existing
-//     `[REDACTED:...]` tags, URLs (`://`), absolute paths (`/`), UUIDs, and
-//     pure hex strings are skipped to reduce false positives.
+//     Shannon entropy become `[REDACTED:high_entropy]`, preserving all
+//     surrounding whitespace verbatim. Existing `[REDACTED:...]` tags, URLs
+//     (`://`), absolute paths (`/`), UUIDs, and pure hex strings are skipped to
+//     reduce false positives.
 //
 // # Downstream signals and fail-open behavior
 //
-// When [Redactor.OnResponse] modifies `resp.Result`, it sets
+// When [Redactor.OnResponse] modifies `resp.Result` or `resp.Error`, it sets
 // `call.DynamicSensitivity` to [core.SensitivitySecret], records sorted hit
 // tags (`vault:<key>`, `regex:<kind>`, `high_entropy`) in
 // `call.Labels["dlp_redacted"]`, and returns [core.ActionMutate].
 //
-// Empty results, disabled DLP config, or non-JSON / multi-value `resp.Result`
-// payloads pass through with [core.ActionAllow]. JSON numbers are preserved via
+// Empty payloads, disabled DLP config, or non-JSON / multi-value JSON fields
+// pass through with [core.ActionAllow]. JSON numbers are preserved via
 // `json.Decoder.UseNumber` and HTML escaping is disabled on re-encode.
 //
 // # Concurrency and contributor notes
@@ -58,7 +62,8 @@
 // the pointer, so hot-path readers only hold `RLock` long enough to copy it.
 //
 // Note that [Redactor.OnRequest] is a no-op ([core.ActionAllow]),
-// [Redactor.RedactText] uses a fixed entropy threshold of 4.5 (and is safe on
-// a nil receiver), and vault secrets shorter than 6 bytes are ignored by
-// [BuildMatcher] to avoid spurious matches.
+// [Redactor.RedactText] uses `EntropyThreshold` from `getConfig()` when
+// available (falling back to 4.5) and is safe on a nil receiver, and vault
+// secrets shorter than 6 bytes are ignored by [BuildMatcher] to avoid spurious
+// matches.
 package dlp

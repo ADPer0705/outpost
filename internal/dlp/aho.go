@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const minVaultPatternBytes = 6
+
 type patternTag struct {
 	key    string
 	length int
@@ -44,7 +46,7 @@ func BuildMatcher(entries map[string]string) *Matcher {
 	nodes := []acNode{{next: make(map[byte]int)}}
 
 	addPattern := func(key string, needle []byte) {
-		if len(needle) < 6 {
+		if len(needle) < minVaultPatternBytes {
 			return
 		}
 		cur := 0
@@ -68,7 +70,7 @@ func BuildMatcher(entries map[string]string) *Matcher {
 
 	for _, key := range keys {
 		val := entries[key]
-		if len(val) < 6 {
+		if len(val) < minVaultPatternBytes {
 			continue
 		}
 		addPattern(key, []byte(val))
@@ -128,7 +130,7 @@ type spanMatch struct {
 // span. If m is nil, empty, or s is shorter than 6 bytes, Redact returns
 // `(s, nil)` without allocating.
 func (m *Matcher) Redact(s string) (string, []string) {
-	if m == nil || len(m.nodes) <= 1 || len(s) < 6 {
+	if m == nil || len(m.nodes) <= 1 || len(s) < minVaultPatternBytes {
 		return s, nil
 	}
 
@@ -154,12 +156,15 @@ func (m *Matcher) Redact(s string) (string, []string) {
 		return s, nil
 	}
 
-	// Resolve overlaps: earliest start, longest length wins.
+	// Resolve overlaps: earliest start, longest length, lexicographical key tie-breaker.
 	sort.Slice(spans, func(i, j int) bool {
 		if spans[i].start != spans[j].start {
 			return spans[i].start < spans[j].start
 		}
-		return spans[i].end > spans[j].end
+		if spans[i].end != spans[j].end {
+			return spans[i].end > spans[j].end
+		}
+		return spans[i].key < spans[j].key
 	})
 
 	var b strings.Builder

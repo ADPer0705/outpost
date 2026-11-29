@@ -11,27 +11,35 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/core"
 	"github.com/ADPer0705/outpost/internal/secrets"
 )
 
-const defaultMaxResponseBytes = 512 * 1024 // 512 KiB
+const (
+	defaultMaxResponseBytes = 512 * 1024 // 512 KiB
+	defaultEntropyThreshold = 4.5
+	minHighEntropyTokenLen  = 24
+	entropyTrimCutset       = "\"',;()[]{}"
+)
 
 type regexRule struct {
-	kind string
-	re   *regexp.Regexp
+	kind        string
+	re          *regexp.Regexp
+	replacement string
 }
 
 var credentialRegexes = []regexRule{
-	{kind: "pem_key", re: regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)},
-	{kind: "aws_key", re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
-	{kind: "github_token", re: regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{22,})\b`)},
-	{kind: "api_key", re: regexp.MustCompile(`\bsk-(?:canary-|proj-|live-|test-)?[A-Za-z0-9_-]{14,}\b`)},
-	{kind: "slack_token", re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`)},
-	{kind: "google_key", re: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
-	{kind: "jwt", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)},
+	{kind: "pem_key", re: regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`), replacement: "[REDACTED:pem_key]"},
+	{kind: "aws_key", re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), replacement: "[REDACTED:aws_key]"},
+	{kind: "github_token", re: regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{22,})\b`), replacement: "[REDACTED:github_token]"},
+	{kind: "api_key", re: regexp.MustCompile(`\bsk-(?:canary-|proj-|live-|test-)?[A-Za-z0-9_-]{14,}\b`), replacement: "[REDACTED:api_key]"},
+	{kind: "slack_token", re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), replacement: "[REDACTED:slack_token]"},
+	{kind: "google_key", re: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`), replacement: "[REDACTED:google_key]"},
+	{kind: "jwt", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`), replacement: "[REDACTED:jwt]"},
 	{kind: "uri_secret", re: regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:)([^/\s@]+)(@)`)},
 }
 
@@ -80,10 +88,10 @@ func NewRedactor(getConfig func() *config.Config, vault *secrets.Vault) (*Redact
 // In the proxy, `internal/daemon` calls ReloadFromVault on config/SIGHUP reload
 // so newly added or rotated vault secrets are redacted without restarting.
 //
-// A nil vault is a no-op returning nil. If `vault.Snapshot()` fails, the
-// existing matcher remains active and the error is returned.
+// A nil receiver or nil vault is a no-op returning nil. If `vault.Snapshot()`
+// fails, the existing matcher remains active and the error is returned.
 func (r *Redactor) ReloadFromVault(vault *secrets.Vault) error {
-	if vault == nil {
+	if r == nil || vault == nil {
 		return nil
 	}
 	snap, err := vault.Snapshot()
@@ -95,6 +103,23 @@ func (r *Redactor) ReloadFromVault(vault *secrets.Vault) error {
 	r.matcher = m
 	r.mu.Unlock()
 	return nil
+}
+
+func (r *Redactor) dlpConfig() config.DLPConfig {
+	if r == nil || r.getConfig == nil {
+		return config.DLPConfig{}
+	}
+	if cfg := r.getConfig(); cfg != nil {
+		return cfg.Security.DLP
+	}
+	return config.DLPConfig{}
+}
+
+func (r *Redactor) entropyThreshold(dlpCfg config.DLPConfig) float64 {
+	if dlpCfg.EntropyThreshold > 0 {
+		return dlpCfg.EntropyThreshold
+	}
+	return defaultEntropyThreshold
 }
 
 // Name returns the interceptor identifier `"dlp"`.
@@ -117,7 +142,8 @@ func (r *Redactor) OnRequest(_ context.Context, _ *core.CallContext) core.Decisi
 }
 
 // OnResponse enforces `MaxResponseBytes` and recursively redacts vault
-// secrets, credential regexes, and high-entropy tokens in `resp.Result`.
+// secrets, credential regexes, and high-entropy tokens in `resp.Result` and
+// `resp.Error` (`Message` and `Data`).
 //
 // In the proxy, OnResponse runs in the reverse pass of [interceptor.Pipeline]
 // after `internal/sanitizer` and before `internal/session` and `internal/taint`,
@@ -125,15 +151,14 @@ func (r *Redactor) OnRequest(_ context.Context, _ *core.CallContext) core.Decisi
 // `call.Labels["dlp_redacted"]`.
 //
 // Oversized payloads return [core.ActionDeny] with [core.ErrCodeResponseBlocked]
-// (-32004). Disabled config, empty results, or non-JSON / multi-value payloads
-// fail open with [core.ActionAllow]. JSON numbers are preserved via `UseNumber`
-// and HTML escaping is disabled when re-encoding mutated results.
+// (-32004). Disabled config, nil receiver/response, empty payloads, or non-JSON /
+// multi-value JSON fields fail open with [core.ActionAllow]. JSON numbers are
+// preserved via `UseNumber` and HTML escaping is disabled when re-encoding.
 func (r *Redactor) OnResponse(_ context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
-	if resp == nil || len(resp.Result) == 0 {
+	if r == nil || resp == nil || (len(resp.Result) == 0 && resp.Error == nil) {
 		return core.Decision{Action: core.ActionAllow}
 	}
-	cfg := r.getConfig()
-	dlpCfg := cfg.Security.DLP
+	dlpCfg := r.dlpConfig()
 	if !config.BoolVal(dlpCfg.Enabled, true) {
 		return core.Decision{Action: core.ActionAllow}
 	}
@@ -142,56 +167,59 @@ func (r *Redactor) OnResponse(_ context.Context, call *core.CallContext, resp *c
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxResponseBytes
 	}
-	if int64(len(resp.Result)) > maxBytes {
+	totalBytes := int64(len(resp.Result))
+	if resp.Error != nil {
+		totalBytes += int64(len(resp.Error.Message)) + int64(len(resp.Error.Data))
+	}
+	if totalBytes > maxBytes {
 		return core.Decision{
 			Action: core.ActionDeny,
 			Code:   core.ErrCodeResponseBlocked,
-			Reason: fmt.Sprintf("response size %d exceeds max_response_bytes (%d)", len(resp.Result), maxBytes),
+			Reason: fmt.Sprintf("response size %d exceeds max_response_bytes (%d)", totalBytes, maxBytes),
 		}
 	}
 
-	threshold := dlpCfg.EntropyThreshold
-	if threshold <= 0 {
-		threshold = 4.5
-	}
-
-	dec := json.NewDecoder(bytes.NewReader(resp.Result))
-	dec.UseNumber()
-	var val any
-	if err := dec.Decode(&val); err != nil {
-		return core.Decision{Action: core.ActionAllow}
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return core.Decision{Action: core.ActionAllow}
-	}
+	threshold := r.entropyThreshold(dlpCfg)
 
 	r.mu.RLock()
 	m := r.matcher
 	r.mu.RUnlock()
 
 	hits := make(map[string]struct{})
-	redactedVal, changed := redactJSONValue(val, m, threshold, hits)
+	changed := false
+
+	if len(resp.Result) > 0 {
+		if next, ok := redactRawJSON(resp.Result, m, threshold, hits); ok {
+			resp.Result = next
+			changed = true
+		}
+	}
+	if resp.Error != nil {
+		if resp.Error.Message != "" {
+			if next, ok := redactString(resp.Error.Message, m, threshold, hits); ok {
+				resp.Error.Message = next
+				changed = true
+			}
+		}
+		if len(resp.Error.Data) > 0 {
+			if next, ok := redactRawJSON(resp.Error.Data, m, threshold, hits); ok {
+				resp.Error.Data = next
+				changed = true
+			}
+		}
+	}
 	if !changed {
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(redactedVal); err != nil {
-		return core.Decision{Action: core.ActionAllow}
-	}
-	resp.Result = json.RawMessage(bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}))
-
 	if call != nil {
 		call.DynamicSensitivity = core.SensitivitySecret
-		var list []string
-		for k := range hits {
-			list = append(list, k)
-		}
-		sort.Strings(list)
 		if call.Labels != nil {
+			list := make([]string, 0, len(hits))
+			for k := range hits {
+				list = append(list, k)
+			}
+			sort.Strings(list)
 			call.Labels["dlp_redacted"] = strings.Join(list, ",")
 		}
 	}
@@ -209,8 +237,9 @@ func (r *Redactor) OnResponse(_ context.Context, call *core.CallContext, resp *c
 // `internal/hitl` and `internal/multiplexer` so error and denial reasons do not
 // expose secrets to clients or audit logs.
 //
-// RedactText is safe to call on a nil receiver or empty string and uses a
-// fixed entropy threshold of 4.5 bits/char without reading `getConfig`.
+// RedactText is safe to call on a nil receiver or empty string and reads
+// `EntropyThreshold` from `getConfig()` when available (falling back to 4.5
+// bits/char).
 func (r *Redactor) RedactText(s string) string {
 	if r == nil || s == "" {
 		return s
@@ -220,8 +249,34 @@ func (r *Redactor) RedactText(s string) string {
 	r.mu.RUnlock()
 
 	hits := make(map[string]struct{})
-	out, _ := redactString(s, m, 4.5, hits)
+	out, _ := redactString(s, m, r.entropyThreshold(r.dlpConfig()), hits)
 	return out
+}
+
+func redactRawJSON(raw json.RawMessage, m *Matcher, threshold float64, hits map[string]struct{}) (json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var val any
+	if err := dec.Decode(&val); err != nil {
+		return raw, false
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return raw, false
+	}
+
+	redactedVal, changed := redactJSONValue(val, m, threshold, hits)
+	if !changed {
+		return raw, false
+	}
+
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(redactedVal); err != nil {
+		return raw, false
+	}
+	return json.RawMessage(bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})), true
 }
 
 func redactJSONValue(v any, m *Matcher, threshold float64, hits map[string]struct{}) (any, bool) {
@@ -267,14 +322,10 @@ func redactString(s string, m *Matcher, entropyThresh float64, hits map[string]s
 
 	for _, rule := range credentialRegexes {
 		if rule.kind == "uri_secret" {
-			next := rule.re.ReplaceAllString(s, "${1}[REDACTED:uri_secret]${3}")
-			if next != s {
-				s = next
-				hits["regex:"+rule.kind] = struct{}{}
-			}
+			s = redactURISecrets(s, rule, hits)
 			continue
 		}
-		next := rule.re.ReplaceAllString(s, "[REDACTED:"+rule.kind+"]")
+		next := rule.re.ReplaceAllString(s, rule.replacement)
 		if next != s {
 			s = next
 			hits["regex:"+rule.kind] = struct{}{}
@@ -285,16 +336,70 @@ func redactString(s string, m *Matcher, entropyThresh float64, hits map[string]s
 	return s, s != orig
 }
 
-func redactHighEntropyTokens(s string, threshold float64, hits map[string]struct{}) string {
-	if len(s) < 24 {
+func redactURISecrets(s string, rule regexRule, hits map[string]struct{}) string {
+	matches := rule.re.FindAllStringSubmatchIndex(s, -1)
+	if len(matches) == 0 {
 		return s
 	}
-	tokens := strings.Fields(s)
+	var b strings.Builder
+	cursor := 0
 	changed := false
-	for i, tok := range tokens {
-		trimmed := strings.Trim(tok, `"'`)
-		trimmed = strings.Trim(trimmed, ",;()[]{}")
-		if len(trimmed) < 24 || strings.HasPrefix(trimmed, "[REDACTED:") {
+	for _, idx := range matches {
+		pwStart, pwEnd := idx[4], idx[5]
+		pw := s[pwStart:pwEnd]
+		if strings.HasPrefix(pw, "[REDACTED:") && strings.HasSuffix(pw, "]") {
+			continue
+		}
+		if !changed {
+			b.Grow(len(s))
+		}
+		b.WriteString(s[cursor:pwStart])
+		b.WriteString("[REDACTED:uri_secret]")
+		cursor = pwEnd
+		hits["regex:"+rule.kind] = struct{}{}
+		changed = true
+	}
+	if !changed {
+		return s
+	}
+	b.WriteString(s[cursor:])
+	return b.String()
+}
+
+func redactHighEntropyTokens(s string, threshold float64, hits map[string]struct{}) string {
+	if len(s) < minHighEntropyTokenLen {
+		return s
+	}
+	var b strings.Builder
+	cursor := 0
+	changed := false
+
+	i := 0
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if unicode.IsSpace(r) {
+			i += size
+			continue
+		}
+		tokStart := i
+		i += size
+		for i < len(s) {
+			r, size = utf8.DecodeRuneInString(s[i:])
+			if unicode.IsSpace(r) {
+				break
+			}
+			i += size
+		}
+		tokEnd := i
+		tok := s[tokStart:tokEnd]
+
+		if strings.HasPrefix(strings.Trim(tok, "\"',;(){}"), "[REDACTED:") {
+			continue
+		}
+		leftTrimmed := strings.TrimLeft(tok, entropyTrimCutset)
+		lead := len(tok) - len(leftTrimmed)
+		trimmed := strings.TrimRight(leftTrimmed, entropyTrimCutset)
+		if len(trimmed) < minHighEntropyTokenLen {
 			continue
 		}
 		if strings.Contains(trimmed, "://") || strings.HasPrefix(trimmed, "/") || uuidRe.MatchString(trimmed) || hexOnlyRe.MatchString(trimmed) {
@@ -304,7 +409,12 @@ func redactHighEntropyTokens(s string, threshold float64, hits map[string]struct
 			continue
 		}
 		if shannonEntropy(trimmed) > threshold {
-			tokens[i] = strings.Replace(tok, trimmed, "[REDACTED:high_entropy]", 1)
+			if !changed {
+				b.Grow(len(s))
+			}
+			b.WriteString(s[cursor : tokStart+lead])
+			b.WriteString("[REDACTED:high_entropy]")
+			cursor = tokStart + lead + len(trimmed)
 			hits["high_entropy"] = struct{}{}
 			changed = true
 		}
@@ -312,7 +422,8 @@ func redactHighEntropyTokens(s string, threshold float64, hits map[string]struct
 	if !changed {
 		return s
 	}
-	return strings.Join(tokens, " ")
+	b.WriteString(s[cursor:])
+	return b.String()
 }
 
 func hasMixedClasses(s string) bool {
@@ -326,11 +437,17 @@ func hasMixedClasses(s string) bool {
 		case r >= '0' && r <= '9':
 			hasDigit = 1
 		}
+		if hasLower+hasUpper+hasDigit == 3 {
+			return true
+		}
 	}
-	return hasLower+hasUpper+hasDigit >= 3
+	return false
 }
 
 func shannonEntropy(s string) float64 {
+	if len(s) == 0 {
+		return 0
+	}
 	var counts [256]int
 	for i := 0; i < len(s); i++ {
 		counts[s[i]]++
