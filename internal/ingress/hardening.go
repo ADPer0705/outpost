@@ -19,6 +19,10 @@ import (
 //     `"*"`) in allowedOrigins. Requests omitting `Origin` (e.g., CLI/native
 //     MCP clients) are allowed.
 func ValidateHostAndOrigin(r *http.Request, listenAddr string, allowedHosts, allowedOrigins []string) error {
+	if r == nil {
+		return fmt.Errorf("missing HTTP request")
+	}
+
 	host := strings.TrimSpace(r.Host)
 	if host == "" {
 		return fmt.Errorf("missing Host header")
@@ -28,8 +32,11 @@ func ValidateHostAndOrigin(r *http.Request, listenAddr string, allowedHosts, all
 		return fmt.Errorf("forbidden Host header %q (possible DNS rebinding)", host)
 	}
 
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin != "" {
+	for _, rawOrigin := range r.Header.Values("Origin") {
+		origin := strings.TrimSpace(rawOrigin)
+		if origin == "" {
+			continue
+		}
 		if !isAllowedOrigin(origin, allowedOrigins) {
 			return fmt.Errorf("forbidden Origin header %q", origin)
 		}
@@ -51,7 +58,10 @@ func isAllowedHost(host, listenAddr string, extraAllowed []string) bool {
 
 	reqHost, reqPort, splitErr := net.SplitHostPort(host)
 	if splitErr != nil {
-		reqHost = strings.Trim(host, "[]")
+		reqHost = host
+		if strings.HasPrefix(reqHost, "[") && strings.HasSuffix(reqHost, "]") {
+			reqHost = reqHost[1 : len(reqHost)-1]
+		}
 		reqPort = ""
 	}
 

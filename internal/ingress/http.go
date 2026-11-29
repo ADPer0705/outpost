@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/core"
 	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/ADPer0705/outpost/internal/multiplexer"
@@ -39,6 +40,7 @@ type activeSession struct {
 type HTTPHandler struct {
 	getConfig interceptor.ConfigProvider
 	mux       *multiplexer.Multiplexer
+	now       func() time.Time
 
 	sessMu   sync.Mutex
 	sessions map[string]*activeSession
@@ -50,6 +52,7 @@ func NewHTTPHandler(getConfig interceptor.ConfigProvider, mux *multiplexer.Multi
 	return &HTTPHandler{
 		getConfig: getConfig,
 		mux:       mux,
+		now:       time.Now,
 		sessions:  make(map[string]*activeSession),
 	}
 }
@@ -58,13 +61,20 @@ func NewHTTPHandler(getConfig interceptor.ConfigProvider, mux *multiplexer.Multi
 //
 // Called by `internal/daemon` when wiring the Streamable HTTP server.
 func (h *HTTPHandler) Register(serveMux *http.ServeMux) {
+	if h == nil || serveMux == nil {
+		return
+	}
 	serveMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 
 	serveMux.HandleFunc("GET /mcp", func(w http.ResponseWriter, r *http.Request) {
-		cfg := h.getConfig()
+		cfg := h.configSnapshot()
+		if cfg == nil {
+			http.Error(w, "ingress configuration unavailable", http.StatusInternalServerError)
+			return
+		}
 		if err := ValidateHostAndOrigin(r, cfg.Server.Listen, cfg.Server.AllowedHosts, cfg.Server.AllowedOrigins); err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
@@ -76,15 +86,26 @@ func (h *HTTPHandler) Register(serveMux *http.ServeMux) {
 	serveMux.HandleFunc("POST /mcp", h.handleMCP)
 }
 
+func (h *HTTPHandler) configSnapshot() *config.Config {
+	if h == nil || h.getConfig == nil {
+		return nil
+	}
+	return h.getConfig()
+}
+
 func (h *HTTPHandler) handleMCP(w http.ResponseWriter, r *http.Request) {
-	cfg := h.getConfig()
+	cfg := h.configSnapshot()
+	if cfg == nil || h.mux == nil {
+		writeJSONRPC(w, http.StatusInternalServerError, strictErr(nil, core.ErrCodeInternal, "ingress handler unavailable"))
+		return
+	}
 
 	if err := ValidateHostAndOrigin(r, cfg.Server.Listen, cfg.Server.AllowedHosts, cfg.Server.AllowedOrigins); err != nil {
 		writeJSONRPC(w, http.StatusForbidden, strictErr(nil, core.ErrCodeAuthOrPolicy, err.Error()))
 		return
 	}
 
-	clientID, ok := h.authenticate(r.Header.Get("Authorization"))
+	clientID, ok := h.authenticate(cfg, r.Header.Get("Authorization"))
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="outpost"`)
 		writeJSONRPC(w, http.StatusUnauthorized, &core.JSONRPCMessage{
@@ -119,10 +140,12 @@ func (h *HTTPHandler) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Header consistency check (body remains authoritative).
-	if hdrMethod := r.Header.Get("Mcp-Method"); hdrMethod != "" && msg.Method != hdrMethod {
-		writeJSONRPC(w, http.StatusBadRequest, strictErr(safeID(msg.ID), core.ErrCodeInvalidRequest, "Mcp-Method header mismatch with JSON-RPC body"))
-		return
+	// Header consistency check (body remains authoritative; inspect all values).
+	for _, hdrMethod := range r.Header.Values("Mcp-Method") {
+		if hdrMethod != "" && msg.Method != hdrMethod {
+			writeJSONRPC(w, http.StatusBadRequest, strictErr(safeID(msg.ID), core.ErrCodeInvalidRequest, "Mcp-Method header mismatch with JSON-RPC body"))
+			return
+		}
 	}
 
 	// Strip inbound Authorization so downstream/upstream layers never access client credentials.
@@ -174,14 +197,24 @@ func (h *HTTPHandler) handleMCP(w http.ResponseWriter, r *http.Request) {
 	writeJSONRPC(w, http.StatusOK, resp)
 }
 
+func (h *HTTPHandler) nowTime() time.Time {
+	if h != nil && h.now != nil {
+		return h.now()
+	}
+	return time.Now()
+}
+
 func (h *HTTPHandler) mintSession(clientID string) string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	sid := hex.EncodeToString(b)
 
-	now := time.Now()
+	now := h.nowTime()
 	h.sessMu.Lock()
 	defer h.sessMu.Unlock()
+	if h.sessions == nil {
+		h.sessions = make(map[string]*activeSession)
+	}
 	for k, s := range h.sessions {
 		if now.Sub(s.lastSeen) > sessionIdleTTL {
 			delete(h.sessions, k)
@@ -195,7 +228,7 @@ func (h *HTTPHandler) mintSession(clientID string) string {
 }
 
 func (h *HTTPHandler) validateSession(sessionID, clientID string) bool {
-	now := time.Now()
+	now := h.nowTime()
 	h.sessMu.Lock()
 	defer h.sessMu.Unlock()
 	sess, ok := h.sessions[sessionID]
@@ -212,7 +245,10 @@ func (h *HTTPHandler) validateSession(sessionID, clientID string) bool {
 func parseOrMintTrace(hdr string) (traceID, spanID, traceParent string) {
 	spanID = randomHex(8)
 	parts := strings.Split(strings.TrimSpace(hdr), "-")
-	if len(parts) == 4 && len(parts[1]) == 32 && isHex(parts[1]) && len(parts[2]) == 16 && isHex(parts[2]) {
+	if len(parts) == 4 &&
+		len(parts[0]) == 2 && isHex(parts[0]) && !strings.EqualFold(parts[0], "ff") &&
+		len(parts[1]) == 32 && isHex(parts[1]) && !isAllZero(parts[1]) &&
+		len(parts[2]) == 16 && isHex(parts[2]) && !isAllZero(parts[2]) {
 		traceID = strings.ToLower(parts[1])
 		flags := parts[3]
 		if len(flags) != 2 || !isHex(flags) {
@@ -226,6 +262,15 @@ func parseOrMintTrace(hdr string) (traceID, spanID, traceParent string) {
 	return traceID, spanID, traceParent
 }
 
+func isAllZero(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '0' {
+			return false
+		}
+	}
+	return true
+}
+
 func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
@@ -237,8 +282,8 @@ func isHex(s string) bool {
 	return err == nil
 }
 
-func (h *HTTPHandler) authenticate(authHeader string) (string, bool) {
-	if !strings.HasPrefix(authHeader, "Bearer ") {
+func (h *HTTPHandler) authenticate(cfg *config.Config, authHeader string) (string, bool) {
+	if cfg == nil || !strings.HasPrefix(authHeader, "Bearer ") {
 		return "", false
 	}
 	token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
@@ -249,7 +294,6 @@ func (h *HTTPHandler) authenticate(authHeader string) (string, bool) {
 	sum := sha256.Sum256([]byte(token))
 	presented := "sha256:" + hex.EncodeToString(sum[:])
 
-	cfg := h.getConfig()
 	for _, c := range cfg.Auth.Clients {
 		if subtle.ConstantTimeCompare([]byte(c.TokenHash), []byte(presented)) == 1 {
 			return c.ID, true
