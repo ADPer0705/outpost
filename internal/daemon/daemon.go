@@ -38,6 +38,12 @@ import (
 	"github.com/ADPer0705/outpost/internal/transport"
 )
 
+// Daemon is the running Outpost security proxy instance owning configuration,
+// secrets vault integration, audit logging, security pipeline stages, upstream
+// supervision, MCP HTTP ingress, and the Unix control plane.
+//
+// Constructed via [New], executed until signal or error via [Daemon.Run], and
+// queried concurrently through [control.Controller].
 type Daemon struct {
 	version    string
 	configPath string
@@ -60,6 +66,16 @@ type Daemon struct {
 	sandboxMgr  *sandbox.Manager
 }
 
+// New initializes all Outpost subsystems from configPath and prepares (without
+// yet starting network listeners or eager upstreams) a runnable [Daemon].
+//
+// Enforces `security.strict_audit_boot` via [preflight.CheckConfig] when set,
+// opens the secrets vault, derives HKDF keys for TOFU/HITL as needed, starts any
+// configured [detector.Service], and wires the onion [interceptor.Pipeline],
+// [multiplexer.Multiplexer], [ingress.HTTPHandler], and [control.Server].
+// If socketPath is empty, `cfg.Server.AdminSocket` is used. If factory is nil,
+// [transport.Build] is used with [sandbox.Manager] and [broker.Manager] hooks
+// attached automatically.
 func New(version, configPath, socketPath string, factory transport.TransportFactory) (*Daemon, error) {
 	cfg, err := config.Load(configPath)
 	if err != nil {
@@ -234,6 +250,14 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 	return d, nil
 }
 
+// Run starts the Unix control plane, launches eager upstream servers, and
+// serves MCP Streamable HTTP traffic until ctx cancels, `SIGINT`/`SIGTERM` is
+// received, or the HTTP listener fails fatally, while handling `SIGHUP`
+// configuration reloads.
+//
+// Graceful shutdown stops supervised upstreams, closes [detector.Service],
+// shuts down the HTTP and Unix control servers within a 5-second timeout, and
+// flushes/closes [audit.Logger].
 func (d *Daemon) Run(ctx context.Context) error {
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -291,6 +315,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	return d.ctrlServer.Shutdown(shutdownCtx)
 }
 
+// Status implements [control.Controller] by returning daemon version, PID,
+// uptime, listen/socket addresses, and live upstream status snapshots.
 func (d *Daemon) Status() control.DaemonStatus {
 	d.mu.RLock()
 	listen := d.cfg.Server.Listen
@@ -306,26 +332,39 @@ func (d *Daemon) Status() control.DaemonStatus {
 	}
 }
 
+// Upstreams implements [control.Controller] by returning status snapshots for
+// all configured upstream MCP servers.
 func (d *Daemon) Upstreams() []control.UpstreamStatus {
 	return d.supervisor.Snapshot()
 }
 
+// SubscribeAudit implements [control.Controller] by returning up to lines
+// recent buffered audit events, a live stream channel, and an idempotent
+// unsubscribe function.
 func (d *Daemon) SubscribeAudit(lines int) ([]audit.Event, <-chan audit.Event, func()) {
 	return d.auditLog.Subscribe(lines)
 }
 
+// StartUpstream implements [control.Controller] by starting the named upstream
+// server.
 func (d *Daemon) StartUpstream(ctx context.Context, name string) error {
 	return d.supervisor.StartUpstream(ctx, name)
 }
 
+// StopUpstream implements [control.Controller] by stopping the named upstream
+// server.
 func (d *Daemon) StopUpstream(name string) error {
 	return d.supervisor.StopUpstream(name)
 }
 
+// RestartUpstream implements [control.Controller] by stopping and restarting the
+// named upstream server.
 func (d *Daemon) RestartUpstream(ctx context.Context, name string) error {
 	return d.supervisor.RestartUpstream(ctx, name)
 }
 
+// ListTOFU implements [control.Controller] by returning all recorded TOFU tool
+// pins, or nil when TOFU is disabled.
 func (d *Daemon) ListTOFU() []control.TOFUPin {
 	if d.tofuStore == nil {
 		return nil
@@ -347,6 +386,8 @@ func (d *Daemon) ListTOFU() []control.TOFUPin {
 	return out
 }
 
+// ApproveTOFU implements [control.Controller] by approving a quarantined TOFU
+// pin identified by `<upstream>__<tool>`.
 func (d *Daemon) ApproveTOFU(qualifiedTool string) error {
 	if d.tofuStore == nil {
 		return errors.New("TOFU store is disabled")
@@ -354,6 +395,8 @@ func (d *Daemon) ApproveTOFU(qualifiedTool string) error {
 	return d.tofuStore.Approve(qualifiedTool)
 }
 
+// RevokeTOFU implements [control.Controller] by quarantining a TOFU pin
+// identified by `<upstream>__<tool>`.
 func (d *Daemon) RevokeTOFU(qualifiedTool string) error {
 	if d.tofuStore == nil {
 		return errors.New("TOFU store is disabled")
@@ -361,6 +404,8 @@ func (d *Daemon) RevokeTOFU(qualifiedTool string) error {
 	return d.tofuStore.Revoke(qualifiedTool)
 }
 
+// ResetTOFU implements [control.Controller] by clearing recorded TOFU pins for
+// upstream (or all upstreams if upstream is empty).
 func (d *Daemon) ResetTOFU(upstream string) error {
 	if d.tofuStore == nil {
 		return errors.New("TOFU store is disabled")
@@ -368,6 +413,8 @@ func (d *Daemon) ResetTOFU(upstream string) error {
 	return d.tofuStore.Reset(upstream)
 }
 
+// ListApprovals implements [control.Controller] by returning currently
+// suspended HITL approval requests.
 func (d *Daemon) ListApprovals() []control.PendingApprovalView {
 	if d.hitlGate == nil {
 		return nil
@@ -375,6 +422,8 @@ func (d *Daemon) ListApprovals() []control.PendingApprovalView {
 	return d.hitlGate.List()
 }
 
+// DecideApproval implements [control.Controller] by resolving a pending HITL
+// request by ID, validating otp when destructive-action TOTP is required.
 func (d *Daemon) DecideApproval(id string, approve bool, otp, reason string) error {
 	if d.hitlGate == nil {
 		return errors.New("HITL gate unavailable")
@@ -382,6 +431,8 @@ func (d *Daemon) DecideApproval(id string, approve bool, otp, reason string) err
 	return d.hitlGate.Decide(id, approve, otp, reason)
 }
 
+// ListSessions implements [control.Controller] by returning snapshots of all
+// active MCP client sessions and their risk/IFC state.
 func (d *Daemon) ListSessions() []control.SessionView {
 	if d.sessionMgr == nil {
 		return nil
@@ -404,6 +455,8 @@ func (d *Daemon) ListSessions() []control.SessionView {
 	return out
 }
 
+// ResetSession implements [control.Controller] by clearing risk and paired taint
+// state for the matching session ID or session key.
 func (d *Daemon) ResetSession(id string) error {
 	if d.sessionMgr == nil {
 		return errors.New("session manager unavailable")
@@ -414,6 +467,9 @@ func (d *Daemon) ResetSession(id string) error {
 	return nil
 }
 
+// Reload implements [control.Controller] by reloading `outpost.yaml` and the
+// secrets vault and applying updates to [dlp.Redactor], [hitl.Gate],
+// [broker.Manager], active policy/ingress config, and [supervisor.Supervisor].
 func (d *Daemon) Reload() error {
 	cfg, err := config.Load(d.configPath)
 	if err != nil {
