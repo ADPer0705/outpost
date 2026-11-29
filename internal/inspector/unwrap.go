@@ -16,8 +16,16 @@ const (
 	maxDecodedVariant = 64 * 1024
 )
 
-// LeafValue holds one string parameter extracted from JSON arguments along with
-// recursively unwrapped encodings (URL, Base64, Hex, HTML, nested JSON).
+// LeafValue holds one string parameter extracted from JSON tool arguments along
+// with all recursively unwrapped encoding variants.
+//
+// In the proxy, [ArgInspector.OnRequest] iterates each LeafValue's Variants to
+// catch obfuscated attacks, and `internal/taint` (`Store.OnRequest`) inspects
+// them for cross-turn data exfiltration.
+//
+// Raw preserves the original JSON string, JSONPath records its location (with
+// `.<json>` markers for nested JSON-in-string values), and Variants always
+// includes Raw as its first element followed by up to two BFS decode passes.
 type LeafValue struct {
 	Key      string
 	JSONPath string
@@ -25,8 +33,16 @@ type LeafValue struct {
 	Variants []string
 }
 
-// UnwrapArguments extracts all string leaves from raw JSON arguments and
+// UnwrapArguments extracts all string leaves from raw JSON tool arguments and
 // expands up to two nested encoding layers per leaf.
+//
+// In the proxy, [ArgInspector.OnRequest] calls UnwrapArguments on `tools/call`
+// requests and `internal/taint` (`Store.OnRequest`) calls it to inspect decoded
+// argument values before execution.
+//
+// Empty or invalid JSON inputs return nil. Traversal stops at `maxUnwrapDepth`
+// (16), and decoded variants are deduplicated and capped at `maxDecodedVariant`
+// (64 KiB) per candidate.
 func UnwrapArguments(raw json.RawMessage) []LeafValue {
 	if len(raw) == 0 {
 		return nil

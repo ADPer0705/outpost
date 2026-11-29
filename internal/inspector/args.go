@@ -48,18 +48,50 @@ var (
 )
 
 // ArgInspector recursively unwraps tool call arguments and blocks path
-// traversal, shell metacharacter injection, DDL/DML SQL in read tools, and
-// dangerous/metadata URI smuggling.
+// traversal, sandbox escapes, SSRF/metadata URIs, DDL/DML SQL in read tools,
+// and shell metacharacter injection.
+//
+// In the proxy, ArgInspector implements [core.Interceptor] on the forward
+// (request) pass of [interceptor.Pipeline] (`internal/daemon`) after policy
+// authorization and before `internal/taint` and `internal/session`.
+//
+// ArgInspector is stateless and safe for concurrent use; it reads upstream
+// sandbox and loopback settings dynamically per request via `getConfig()`.
 type ArgInspector struct {
 	getConfig func() *config.Config
 }
 
+// NewArgInspector constructs an ArgInspector that reads runtime upstream
+// configuration from getConfig on each inspected tool call.
+//
+// In the proxy, `internal/daemon` calls NewArgInspector during startup when
+// assembling [interceptor.Pipeline].
+//
+// getConfig must be non-nil and return a non-nil [*config.Config] when
+// [ArgInspector.OnRequest] inspects `tools/call` arguments.
 func NewArgInspector(getConfig func() *config.Config) *ArgInspector {
 	return &ArgInspector{getConfig: getConfig}
 }
 
+// Name returns the interceptor identifier `"arg_inspector"`.
+//
+// In the proxy, [interceptor.Pipeline] uses Name for logging, audit
+// attribution, and diagnostics.
+//
+// This value is constant and does not allocate.
 func (a *ArgInspector) Name() string { return "arg_inspector" }
 
+// OnRequest unwraps `call.Arguments` on `tools/call` requests and denies
+// arguments containing null bytes, unsafe paths, SSRF/metadata URIs, write/DDL
+// SQL on [core.Tier0Read] tools, or shell metacharacters.
+//
+// In the proxy, OnRequest runs in the forward pass of [interceptor.Pipeline]
+// before `internal/taint` and `internal/session`, failing closed with
+// [core.ActionDeny] and [core.ErrCodeArgInspection] (-32011) on violations.
+//
+// Non-`tools/call` methods, nil calls, and empty arguments pass through with
+// [core.ActionAllow]; shell checks exempt `freeformTextKeys` and, on
+// [core.Tier2Exec] or higher, `execArgKeys`.
 func (a *ArgInspector) OnRequest(_ context.Context, call *core.CallContext) core.Decision {
 	if call == nil || call.Method != "tools/call" || len(call.Arguments) == 0 {
 		return core.Decision{Action: core.ActionAllow}
@@ -103,6 +135,13 @@ func (a *ArgInspector) OnRequest(_ context.Context, call *core.CallContext) core
 	return core.Decision{Action: core.ActionAllow}
 }
 
+// OnResponse is a pass-through that always returns [core.ActionAllow].
+//
+// In the proxy, ArgInspector only inspects inbound tool arguments; outbound
+// response inspection is handled by `internal/sanitizer`, `internal/dlp`,
+// `internal/session`, and `internal/taint` on the reverse pipeline pass.
+//
+// This method satisfies [core.Interceptor] without inspecting resp or call.
 func (a *ArgInspector) OnResponse(_ context.Context, _ *core.CallContext, _ *core.JSONRPCMessage) core.Decision {
 	return core.Decision{Action: core.ActionAllow}
 }
