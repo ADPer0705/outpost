@@ -24,8 +24,18 @@ type cacheEntry struct {
 	expiresAt time.Time
 }
 
-// Limiter enforces per-(client, tool) token-bucket rate limits, identical-call
-// loop breaking, and optional retry idempotency caching for TIER_1+ calls.
+// Limiter enforces per-(client, upstream, tool) token-bucket rate limits,
+// canonical-argument identical-call loop breaking, and retry idempotency
+// caching for TIER_1_WRITE+ calls.
+//
+// In the proxy, Limiter implements [core.Interceptor] at the outer layer of
+// [interceptor.Pipeline] (`internal/daemon`) and coordinates with
+// `internal/multiplexer` via `call.Labels` (`idempotency_key`,
+// `idempotency_cached_result`, `idempotency_cache_hit`).
+//
+// Limiter is safe for concurrent use (guarding `buckets`, `loops`, and `cache`
+// with a `sync.Mutex`) and reads [config.RateLimitConfig] dynamically via
+// `getConfig()` on each request/response.
 type Limiter struct {
 	getConfig func() *config.Config
 	now       func() time.Time
@@ -36,6 +46,14 @@ type Limiter struct {
 	cache   map[string]cacheEntry
 }
 
+// NewLimiter constructs a Limiter that reads runtime rate-limit, loop-breaker,
+// and idempotency settings from getConfig.
+//
+// In the proxy, `internal/daemon` calls NewLimiter during startup as the first
+// interceptor registered in [interceptor.Pipeline].
+//
+// getConfig must be non-nil and return a non-nil [*config.Config] when
+// [Limiter.OnRequest] or [Limiter.OnResponse] runs.
 func NewLimiter(getConfig func() *config.Config) *Limiter {
 	return &Limiter{
 		getConfig: getConfig,
@@ -46,8 +64,27 @@ func NewLimiter(getConfig func() *config.Config) *Limiter {
 	}
 }
 
+// Name returns the interceptor identifier `"ratelimit"`.
+//
+// In the proxy, [interceptor.Pipeline] uses Name for logging, audit
+// attribution, and diagnostics.
+//
+// This value is constant and does not allocate.
 func (l *Limiter) Name() string { return "ratelimit" }
 
+// OnRequest checks the TIER_1_WRITE+ idempotency cache, enforces the
+// per-(client, upstream, tool) token bucket, and runs the canonical-argument
+// sliding-window loop breaker on `tools/call` requests.
+//
+// In the proxy, OnRequest runs first in the forward pass of
+// [interceptor.Pipeline], short-circuiting idempotent retries via
+// `call.Labels["idempotency_cached_result"]` for `internal/multiplexer` or
+// denying rate/loop violations with [core.ActionDeny] and
+// [core.ErrCodeRateOrLoop] (-32014).
+//
+// Non-`tools/call` methods, nil calls, and disabled rate-limit configs pass
+// through with [core.ActionAllow]. Defaults when config fields are `<= 0`:
+// 20 req/s, burst 40, loop threshold 3, and loop window 10s.
 func (l *Limiter) OnRequest(_ context.Context, call *core.CallContext) core.Decision {
 	if call == nil || call.Method != "tools/call" {
 		return core.Decision{Action: core.ActionAllow}
@@ -172,6 +209,17 @@ func (l *Limiter) pruneExpiredLoopsLocked(cutoff time.Time) {
 	}
 }
 
+// OnResponse caches successful responses for TIER_1_WRITE+ calls that carry an
+// `idempotency_key` label and sweeps expired cache entries.
+//
+// In the proxy, OnResponse runs last in the reverse pass of
+// [interceptor.Pipeline] (after `internal/sanitizer` and `internal/dlp`), so
+// cached payloads already reflect sanitized and DLP-redacted output when
+// replayed by `internal/multiplexer`.
+//
+// Always returns [core.ActionAllow]. Nil calls/responses, error responses,
+// cache-hit replays, and calls below [core.Tier1Write] are not cached;
+// `IdempotencyTTL` defaults to 60s when omitted or invalid.
 func (l *Limiter) OnResponse(_ context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
 	if call == nil || resp == nil || resp.Error != nil {
 		return core.Decision{Action: core.ActionAllow}
