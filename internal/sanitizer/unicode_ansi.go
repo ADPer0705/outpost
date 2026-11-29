@@ -14,8 +14,17 @@ import (
 )
 
 // SanitizeText removes invisible Unicode smuggling characters (Tags, Bidi
-// overrides, zero-width joiners, variation selectors) and ANSI/C0 control
-// escape sequences in a single linear pass.
+// overrides, zero-width/invisible operators, variation selectors) and
+// ANSI/C0/C1 control escape sequences in a single linear pass.
+//
+// In the proxy, `SanitizeJSON` calls SanitizeText on every JSON string and
+// key, [Interceptor.OnResponse] calls it on `resp.Error.Message`, and
+// `internal/discovery` calls it on upstream tool descriptions before
+// compilation and TOFU pinning.
+//
+// Clean ASCII and clean UTF-8 inputs return `(s, 0, nil)` with zero heap
+// allocations; `kinds` is deduplicated and sorted lexicographically when
+// `stripped > 0`.
 func SanitizeText(s string) (cleaned string, stripped int, kinds []string) {
 	if s == "" {
 		return s, 0, nil
@@ -35,13 +44,19 @@ func SanitizeText(s string) (cleaned string, stripped int, kinds []string) {
 	}
 
 	var (
-		buf  strings.Builder
-		seen = make(map[string]struct{})
-		i    = 0
+		buf     strings.Builder
+		seen    map[string]struct{}
+		started bool
+		i       = 0
 	)
-	buf.Grow(len(s))
 
-	record := func(kind string, count int) {
+	record := func(kind string, count int, at int) {
+		if !started {
+			started = true
+			buf.Grow(len(s))
+			buf.WriteString(s[:at])
+			seen = make(map[string]struct{})
+		}
 		stripped += count
 		seen[kind] = struct{}{}
 	}
@@ -49,31 +64,34 @@ func SanitizeText(s string) (cleaned string, stripped int, kinds []string) {
 	for i < len(s) {
 		if s[i] == 0x1b {
 			end := skipANSISequence(s, i)
-			record("ansi_escape", end-i)
+			record("ansi_escape", end-i, i)
 			i = end
 			continue
 		}
 
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && size == 1 {
-			record("invalid_utf8", 1)
+			record("invalid_utf8", 1, i)
 			i++
 			continue
 		}
 
 		if kind, drop := classifyDangerousRune(r); drop {
-			record(kind, 1)
+			record(kind, 1, i)
 			i += size
 			continue
 		}
 
-		buf.WriteRune(r)
+		if started {
+			buf.WriteRune(r)
+		}
 		i += size
 	}
 
 	if stripped == 0 {
 		return s, 0, nil
 	}
+	kinds = make([]string, 0, len(seen))
 	for k := range seen {
 		kinds = append(kinds, k)
 	}
@@ -128,7 +146,7 @@ func classifyDangerousRune(r rune) (string, bool) {
 		return "variation_selector", true
 	case r == 0x061C || r == 0x200E || r == 0x200F || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069):
 		return "bidi_control", true
-	case r == 0x00AD || r == 0x034F || r == 0x180E || (r >= 0x200B && r <= 0x200D) || r == 0x2060 || r == 0xFEFF:
+	case r == 0x00AD || r == 0x034F || r == 0x180E || (r >= 0x200B && r <= 0x200D) || (r >= 0x2060 && r <= 0x2064) || r == 0xFEFF:
 		return "zero_width", true
 	case r == 0x7F || (r >= 0x80 && r <= 0x9F) || (r < 0x20 && r != '\n' && r != '\r' && r != '\t'):
 		return "control_char", true
@@ -138,7 +156,15 @@ func classifyDangerousRune(r rune) (string, bool) {
 }
 
 // SanitizeJSON recursively strips hidden Unicode and ANSI sequences from every
-// JSON string literal while keeping JSON structure and numbers intact.
+// JSON string value and object key while preserving JSON structure and numbers.
+//
+// In the proxy, [Interceptor.OnResponse] runs SanitizeJSON on `resp.Result`
+// and `resp.Error.Data`, and `internal/discovery` runs it on tool `InputSchema`
+// and `Annotations` before compilation and TOFU pinning.
+//
+// Empty, invalid, or multi-value JSON inputs fail open and return `(raw, 0,
+// nil)`. Numbers are preserved via `UseNumber`, HTML escaping is disabled, and
+// dirty object keys never overwrite existing clean keys.
 func SanitizeJSON(raw json.RawMessage) (out json.RawMessage, stripped int, kinds []string) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return raw, 0, nil
@@ -170,11 +196,18 @@ func SanitizeJSON(raw json.RawMessage) (out json.RawMessage, stripped int, kinds
 	}
 	b := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 
+	kinds = make([]string, 0, len(seen))
 	for k := range seen {
 		kinds = append(kinds, k)
 	}
 	sort.Strings(kinds)
 	return json.RawMessage(b), count, kinds
+}
+
+type dirtyKeyEntry struct {
+	origKey string
+	clean   string
+	val     any
 }
 
 func sanitizeValue(v any, seen map[string]struct{}) (any, int) {
@@ -195,15 +228,37 @@ func sanitizeValue(v any, seen map[string]struct{}) (any, int) {
 		return x, total
 	case map[string]any:
 		total := 0
-		updated := make(map[string]any, len(x))
+		var dirty []dirtyKeyEntry
 		for k, val := range x {
 			ck, nk, kinds := SanitizeText(k)
 			for _, kind := range kinds {
 				seen[kind] = struct{}{}
 			}
 			nv, nvCount := sanitizeValue(val, seen)
-			updated[ck] = nv
 			total += nk + nvCount
+			if nk > 0 {
+				dirty = append(dirty, dirtyKeyEntry{origKey: k, clean: ck, val: nv})
+			} else if nvCount > 0 {
+				x[k] = nv
+			}
+		}
+		if len(dirty) == 0 {
+			return x, total
+		}
+		// Rebuild map with clean keys inserted first so dirty keys cannot overwrite them.
+		updated := make(map[string]any, len(x))
+		for k, val := range x {
+			if _, _, kinds := SanitizeText(k); len(kinds) == 0 {
+				updated[k] = val
+			}
+		}
+		sort.Slice(dirty, func(i, j int) bool {
+			return dirty[i].origKey < dirty[j].origKey
+		})
+		for _, d := range dirty {
+			if _, exists := updated[d.clean]; !exists {
+				updated[d.clean] = d.val
+			}
 		}
 		return updated, total
 	default:
@@ -211,34 +266,117 @@ func sanitizeValue(v any, seen map[string]struct{}) (any, int) {
 	}
 }
 
-// Interceptor sanitizes outbound tool responses before LLM ingestion.
+// Interceptor sanitizes outbound tool responses before DLP, session risk,
+// taint extraction, and LLM ingestion.
+//
+// In the proxy, Interceptor implements [core.Interceptor] as the innermost
+// response handler of [interceptor.Pipeline] (`internal/daemon`), running
+// before `internal/dlp`, `internal/session`, `internal/taint`, and
+// `internal/ratelimit`.
+//
+// Interceptor is stateless, zero-sized, and safe for concurrent use.
 type Interceptor struct{}
 
+// NewInterceptor constructs a stateless [Interceptor].
+//
+// In the proxy, `internal/daemon` registers NewInterceptor at the end of
+// [interceptor.Pipeline] so it runs first on outbound responses.
+//
+// Multiple goroutines may share a single Interceptor instance safely.
 func NewInterceptor() *Interceptor { return &Interceptor{} }
 
+// Name returns the interceptor identifier `"sanitizer"`.
+//
+// In the proxy, [interceptor.Pipeline] uses Name for logging, audit
+// attribution, and diagnostics.
+//
+// This value is constant and does not allocate.
 func (i *Interceptor) Name() string { return "sanitizer" }
 
+// OnRequest is a pass-through that always returns [core.ActionAllow].
+//
+// In the proxy, inbound request arguments are unwrapped and validated by
+// `internal/inspector` and `internal/taint` rather than sanitized here.
+//
+// This satisfies [core.Interceptor] on the forward pipeline pass without
+// inspecting call.
 func (i *Interceptor) OnRequest(_ context.Context, _ *core.CallContext) core.Decision {
 	return core.Decision{Action: core.ActionAllow}
 }
 
+// OnResponse recursively strips hidden Unicode and ANSI control sequences from
+// `resp.Result` and `resp.Error` (`Message` and `Data`).
+//
+// In the proxy, OnResponse runs first in the reverse pass of
+// [interceptor.Pipeline] so downstream interceptors (`internal/dlp`,
+// `internal/session`, `internal/taint`) and the MCP client see clean text.
+//
+// When characters are stripped, it updates `resp` in place, records totals and
+// sorted kinds in `call.Labels["sanitized_count"]` and
+// `call.Labels["sanitized_kinds"]`, and returns [core.ActionMutate]. Nil or
+// empty payloads and non-JSON results pass through with [core.ActionAllow].
 func (i *Interceptor) OnResponse(_ context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
-	if resp == nil || len(resp.Result) == 0 {
+	if resp == nil || (len(resp.Result) == 0 && resp.Error == nil) {
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	cleaned, stripped, kinds := SanitizeJSON(resp.Result)
-	if stripped == 0 {
+	totalStripped := 0
+	var kindSet map[string]struct{}
+	addKinds := func(ks []string) {
+		if len(ks) == 0 {
+			return
+		}
+		if kindSet == nil {
+			kindSet = make(map[string]struct{}, len(ks))
+		}
+		for _, k := range ks {
+			kindSet[k] = struct{}{}
+		}
+	}
+
+	if len(resp.Result) > 0 {
+		cleaned, n, kinds := SanitizeJSON(resp.Result)
+		if n > 0 {
+			resp.Result = cleaned
+			totalStripped += n
+			addKinds(kinds)
+		}
+	}
+	if resp.Error != nil {
+		if resp.Error.Message != "" {
+			cleaned, n, kinds := SanitizeText(resp.Error.Message)
+			if n > 0 {
+				resp.Error.Message = cleaned
+				totalStripped += n
+				addKinds(kinds)
+			}
+		}
+		if len(resp.Error.Data) > 0 {
+			cleaned, n, kinds := SanitizeJSON(resp.Error.Data)
+			if n > 0 {
+				resp.Error.Data = cleaned
+				totalStripped += n
+				addKinds(kinds)
+			}
+		}
+	}
+
+	if totalStripped == 0 {
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	resp.Result = cleaned
+	kinds := make([]string, 0, len(kindSet))
+	for k := range kindSet {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+
 	if call != nil && call.Labels != nil {
-		call.Labels["sanitized_count"] = fmt.Sprintf("%d", stripped)
+		call.Labels["sanitized_count"] = fmt.Sprintf("%d", totalStripped)
 		call.Labels["sanitized_kinds"] = strings.Join(kinds, ",")
 	}
 	return core.Decision{
 		Action: core.ActionMutate,
-		Reason: fmt.Sprintf("stripped %d hidden chars (%s)", stripped, strings.Join(kinds, ",")),
+		Reason: fmt.Sprintf("stripped %d hidden chars (%s)", totalStripped, strings.Join(kinds, ",")),
 	}
 }
