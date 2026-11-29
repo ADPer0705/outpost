@@ -25,8 +25,12 @@ type cachedToken struct {
 	expiresAt   time.Time
 }
 
-// Manager mints short-lived, RFC 8707 audience-bound OAuth 2.1 tokens for
-// remote MCP upstreams without ever forwarding inbound client tokens.
+// Manager mints and caches short-lived, RFC 8707 audience-bound OAuth 2.1
+// tokens for remote MCP upstreams without ever forwarding inbound client
+// tokens.
+//
+// Constructed by `internal/daemon` via [NewManager], wired into HTTP
+// upstreams via [Manager.HeaderProvider], and safe for concurrent use.
 type Manager struct {
 	vault *secrets.Vault
 	now   func() time.Time
@@ -35,6 +39,10 @@ type Manager struct {
 	cache map[string]cachedToken
 }
 
+// NewManager returns a [Manager] backed by vault for resolving `secret://`
+// OAuth credentials (`ClientSecret` and `SubjectToken`).
+//
+// Called by `internal/daemon.New` at startup.
 func NewManager(vault *secrets.Vault) *Manager {
 	return &Manager{
 		vault: vault,
@@ -43,6 +51,10 @@ func NewManager(vault *secrets.Vault) *Manager {
 	}
 }
 
+// SetVault replaces the active [secrets.Vault] and flushes all cached access
+// tokens so subsequent requests re-resolve credentials from the reloaded vault.
+//
+// Called by `internal/daemon` (`Daemon.Reload`) on `SIGHUP` or `POST /v1/reload`.
 func (m *Manager) SetVault(v *secrets.Vault) {
 	m.mu.Lock()
 	m.vault = v
@@ -50,7 +62,12 @@ func (m *Manager) SetVault(v *secrets.Vault) {
 	m.mu.Unlock()
 }
 
-// HeaderProvider returns a transport.HeaderProvider for an OAuth-configured upstream.
+// HeaderProvider returns a [transport.HeaderProvider] closure that injects a
+// freshly minted or cached `Authorization: Bearer <token>` header for an
+// OAuth-configured upstream, or `nil` when OAuth is not configured.
+//
+// Called by `internal/daemon` inside its `TransportFactory` and registered on
+// [transport.StreamableHTTPTransport] via `SetHeaderProvider`.
 func (m *Manager) HeaderProvider(upstream string, uCfg config.UpstreamConfig) transport.HeaderProvider {
 	if uCfg.OAuth == nil || uCfg.OAuth.TokenURL == "" {
 		return nil
@@ -64,6 +81,15 @@ func (m *Manager) HeaderProvider(upstream string, uCfg config.UpstreamConfig) tr
 	}
 }
 
+// GetToken returns a cached OAuth 2.1 access token for upstream when valid (with
+// at least 10 seconds remaining before expiry) or mints a new token from
+// `uCfg.OAuth.TokenURL`.
+//
+// Called by [Manager.HeaderProvider] on each outbound `StreamableHTTPTransport.Send`
+// and directly in tests. Resolves `secret://` references via [secrets.Vault],
+// enforces `https://` (unless `uCfg.AllowLoopback` is set), dials via
+// [transport.NewSafeDialer] and [transport.BuildTLSConfig], caps cached TTL at
+// 5 minutes, and runs HTTP calls outside `m.mu`.
 func (m *Manager) GetToken(ctx context.Context, upstream string, uCfg config.UpstreamConfig) (string, error) {
 	if uCfg.OAuth == nil || uCfg.OAuth.TokenURL == "" {
 		return "", errors.New("oauth config missing token_url")
