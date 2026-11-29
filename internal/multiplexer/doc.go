@@ -32,15 +32,18 @@
 //   - `tools/list`: fans out across all configured upstreams in parallel, runs
 //     `ToolGuard.InspectDiscoveredTools` (sanitization, risk compilation, TOFU
 //     pinning), hides quarantined tools, filters per-client access with
-//     [interceptor.EvaluatePolicyWithTier], and namespaces each tool as
-//     `<upstream>__<tool>`.
+//     [interceptor.EvaluatePolicyWithTier], namespaces each tool as
+//     `<upstream>__<tool>`, and returns tools sorted deterministically by name.
 //   - `tools/call`: parses `<upstream>__<tool>`, resolves IFC trust/sensitivity
 //     lattice labels, lazily syncs `ToolGuard` if needed, blocks quarantined TOFU
 //     pins ([core.ErrCodeTOFURugPull]), runs `Pipeline.RunRequest`, yields on
 //     [core.ActionSuspend] via [ApprovalWaiter], replays validated
-//     `idempotency_cached_result` hits, forwards unprefixed calls with `45s`
-//     timeout (re-initializing once on [transport.ErrSessionExpired]), and runs
-//     `Pipeline.RunResponse`.
+//     `idempotency_cached_result` hits, forwards unprefixed calls with any
+//     pipeline-mutated `callCtx.Arguments` and a `45s` timeout (re-initializing
+//     once on [transport.ErrSessionExpired]), and runs `Pipeline.RunResponse`.
+//     All denial and error reasons are scrubbed via the registered reason
+//     scrubber before reaching either [audit.Logger] or the client JSON-RPC
+//     error payload.
 //
 // # Upstream session isolation & concurrency
 //
