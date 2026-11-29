@@ -20,6 +20,9 @@ type Guard struct {
 	tofu     *tofu.Store
 }
 
+// Compile-time check that *Guard satisfies multiplexer.ToolGuard.
+var _ multiplexer.ToolGuard = (*Guard)(nil)
+
 // NewGuard constructs a [Guard] backed by reg and optional TOFU store.
 //
 // If reg is nil, a fresh [compiler.Registry] is created. Passing a nil store
@@ -45,6 +48,10 @@ func NewGuard(reg *compiler.Registry, store *tofu.Store) *Guard {
 // [multiplexer.Multiplexer] to hide the tool from `tools/list` and fail-close
 // calls until approved by an operator.
 func (g *Guard) InspectDiscoveredTools(upstream string, uCfg config.UpstreamConfig, tools []multiplexer.MCPTool) ([]multiplexer.MCPTool, map[string]multiplexer.ToolMeta) {
+	if g == nil {
+		return nil, map[string]multiplexer.ToolMeta{}
+	}
+
 	sanitized := make([]multiplexer.MCPTool, 0, len(tools))
 	metas := make(map[string]multiplexer.ToolMeta, len(tools))
 
@@ -58,7 +65,9 @@ func (g *Guard) InspectDiscoveredTools(upstream string, uCfg config.UpstreamConf
 		t.Annotations = cleanAnn
 
 		manifest := compiler.CompileTool(upstream, uCfg, t.Name, cleanDesc, cleanSchema, cleanAnn)
-		g.registry.Put(manifest)
+		if g.registry != nil {
+			g.registry.Put(manifest)
+		}
 
 		meta := multiplexer.ToolMeta{
 			Tier:      manifest.Tier,
@@ -94,9 +103,14 @@ func (g *Guard) InspectDiscoveredTools(upstream string, uCfg config.UpstreamConf
 // quarantine status for `<upstream>__<tool>`.
 //
 // Called by [multiplexer.Multiplexer] on every `tools/call`; when this method
-// returns `(ToolMeta{}, false)`, the multiplexer re-synchronizes the upstream's
-// `tools/list` before allowing execution.
+// returns `(ToolMeta{}, false)` (including when TOFU is enabled but no pin
+// exists yet, e.g. after a TOFU reset), the multiplexer re-synchronizes the
+// upstream's `tools/list` before allowing execution.
 func (g *Guard) LookupTool(upstream, tool string) (multiplexer.ToolMeta, bool) {
+	if g == nil || g.registry == nil {
+		return multiplexer.ToolMeta{}, false
+	}
+
 	manifest, ok := g.registry.Get(upstream, tool)
 	if !ok {
 		return multiplexer.ToolMeta{}, false
@@ -108,7 +122,11 @@ func (g *Guard) LookupTool(upstream, tool string) (multiplexer.ToolMeta, bool) {
 		LyingHint: manifest.LyingHint,
 	}
 	if g.tofu != nil {
-		if rec, ok := g.tofu.Get(upstream + "__" + tool); ok && rec.Status == tofu.StatusQuarantined {
+		rec, pinned := g.tofu.Get(upstream + "__" + tool)
+		if !pinned {
+			return multiplexer.ToolMeta{}, false
+		}
+		if rec.Status == tofu.StatusQuarantined {
 			meta.Quarantined = true
 			meta.QuarantineReason = rec.QuarantineReason
 		}
@@ -122,5 +140,8 @@ func (g *Guard) LookupTool(upstream, tool string) (multiplexer.ToolMeta, bool) {
 // `notifications/tools/list_changed` notification so subsequent calls re-run
 // [Guard.InspectDiscoveredTools].
 func (g *Guard) InvalidateUpstream(upstream string) {
+	if g == nil || g.registry == nil {
+		return
+	}
 	g.registry.InvalidateUpstream(upstream)
 }
