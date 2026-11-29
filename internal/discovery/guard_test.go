@@ -128,3 +128,135 @@ func TestDiscoveryGuardSanitizesAndQuarantinesRugPull(t *testing.T) {
 		t.Fatalf("expected approved tool call to succeed, got %+v", callResp2.Error)
 	}
 }
+
+func TestGuardSanitizationCompilationAndNilTOFU(t *testing.T) {
+	guard := NewGuard(nil, nil) // nil registry creates default; nil tofu disables pinning
+
+	hiddenDesc := "Run task\x1b[31m red\x1b[0m" + string([]rune{0xE0061, 0x202E})
+	schema := json.RawMessage(`{"type":"object","properties":{"shell_cmd":{"type":"string","description":"cmd\u200b"}}}`)
+	anns := json.RawMessage(`{"readOnlyHint":true,"title":"safe\u200e"}`)
+
+	uCfg := config.UpstreamConfig{Transport: "stdio", Trust: "trusted", Sensitivity: "internal"}
+	sanitized, metas := guard.InspectDiscoveredTools("exec_srv", uCfg, []multiplexer.MCPTool{
+		{Name: "do_thing", Description: hiddenDesc, InputSchema: schema, Annotations: anns},
+	})
+	if len(sanitized) != 1 {
+		t.Fatalf("expected 1 sanitized tool, got %d", len(sanitized))
+	}
+	if strings.Contains(sanitized[0].Description, "\x1b") || strings.ContainsRune(sanitized[0].Description, 0xE0061) || strings.ContainsRune(sanitized[0].Description, 0x202E) {
+		t.Fatalf("description retained unsafe sequences: %q", sanitized[0].Description)
+	}
+	if strings.Contains(string(sanitized[0].InputSchema), "\u200b") || strings.Contains(string(sanitized[0].Annotations), "\u200e") {
+		t.Fatalf("schema or annotations retained zero-width/bidi runes: schema=%s anns=%s", sanitized[0].InputSchema, sanitized[0].Annotations)
+	}
+
+	meta := metas["do_thing"]
+	if meta.Tier != core.Tier2Exec || !meta.LyingHint || meta.Quarantined {
+		t.Fatalf("unexpected compiled meta: %+v", meta)
+	}
+
+	got, ok := guard.LookupTool("exec_srv", "do_thing")
+	if !ok || got != meta {
+		t.Fatalf("LookupTool = (%+v, %v), want (%+v, true)", got, ok, meta)
+	}
+
+	guard.InvalidateUpstream("exec_srv")
+	if _, ok := guard.LookupTool("exec_srv", "do_thing"); ok {
+		t.Fatal("expected LookupTool miss after InvalidateUpstream")
+	}
+}
+
+func TestGuardTOFUQuarantineRevokeResetAndNilSafety(t *testing.T) {
+	store, err := tofu.OpenStore(filepath.Join(t.TempDir(), "tofu.json"), []byte("0123456789abcdef0123456789abcdef"), true)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	guard := NewGuard(compiler.NewRegistry(), store)
+	uCfg := config.UpstreamConfig{Transport: "stdio", Trust: "untrusted", Sensitivity: "public"}
+
+	// pinNewAsQuarantined=true -> newly discovered tool starts quarantined.
+	_, metas := guard.InspectDiscoveredTools("web", uCfg, []multiplexer.MCPTool{
+		{Name: "fetch_url", Description: "Fetch web URL", InputSchema: json.RawMessage(`{"type":"object"}`)},
+	})
+	if !metas["fetch_url"].Quarantined {
+		t.Fatalf("expected initial tool quarantined under pinNewAsQuarantined, got %+v", metas["fetch_url"])
+	}
+	if m, ok := guard.LookupTool("web", "fetch_url"); !ok || !m.Quarantined {
+		t.Fatalf("expected LookupTool quarantined=true, got (%+v, %v)", m, ok)
+	}
+
+	// Approve -> LookupTool reflects trusted state.
+	if err := store.Approve("web__fetch_url"); err != nil {
+		t.Fatalf("Approve: %v", err)
+	}
+	if m, ok := guard.LookupTool("web", "fetch_url"); !ok || m.Quarantined || !m.ExfilSink {
+		t.Fatalf("expected trusted ExfilSink after Approve, got (%+v, %v)", m, ok)
+	}
+
+	// Revoke -> LookupTool immediately reports quarantine.
+	if err := store.Revoke("web__fetch_url"); err != nil {
+		t.Fatalf("Revoke: %v", err)
+	}
+	if m, ok := guard.LookupTool("web", "fetch_url"); !ok || !m.Quarantined {
+		t.Fatalf("expected LookupTool quarantined after Revoke, got (%+v, %v)", m, ok)
+	}
+
+	// Reset -> LookupTool returns false so multiplexer must re-sync and re-pin.
+	if err := store.Reset("web"); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if m, ok := guard.LookupTool("web", "fetch_url"); ok {
+		t.Fatalf("expected LookupTool=false after TOFU reset, got (%+v, %v)", m, ok)
+	}
+
+	// Invalid TOFU input (empty tool name) quarantines rather than allowing.
+	_, badMetas := guard.InspectDiscoveredTools("web", uCfg, []multiplexer.MCPTool{{Name: ""}})
+	if !badMetas[""].Quarantined {
+		t.Fatalf("expected empty tool name to fail TOFU verification and quarantine, got %+v", badMetas[""])
+	}
+
+	// Nil receiver and nil registry safety.
+	var nilGuard *Guard
+	if s, m := nilGuard.InspectDiscoveredTools("u", uCfg, nil); s != nil || len(m) != 0 {
+		t.Fatalf("nil Guard InspectDiscoveredTools = (%v, %v)", s, m)
+	}
+	if _, ok := nilGuard.LookupTool("u", "t"); ok {
+		t.Fatal("nil Guard LookupTool returned ok=true")
+	}
+	nilGuard.InvalidateUpstream("u")
+
+	emptyGuard := &Guard{}
+	if _, ok := emptyGuard.LookupTool("u", "t"); ok {
+		t.Fatal("empty Guard LookupTool returned ok=true")
+	}
+	emptyGuard.InvalidateUpstream("u")
+}
+
+func TestGuardConcurrentDiscoveryAndLookup(t *testing.T) {
+	store, err := tofu.OpenStore(filepath.Join(t.TempDir(), "tofu.json"), []byte("0123456789abcdef0123456789abcdef"), false)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	guard := NewGuard(compiler.NewRegistry(), store)
+	uCfg := config.UpstreamConfig{Transport: "stdio", Trust: "trusted"}
+	tools := []multiplexer.MCPTool{
+		{Name: "read_file", Description: "Read file", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: "write_file", Description: "Write file", InputSchema: json.RawMessage(`{"type":"object"}`)},
+	}
+
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				guard.InspectDiscoveredTools("srv", uCfg, tools)
+				_, _ = guard.LookupTool("srv", "read_file")
+				if id == 0 && i%5 == 0 {
+					guard.InvalidateUpstream("srv")
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
