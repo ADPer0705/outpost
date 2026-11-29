@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,16 +20,42 @@ import (
 )
 
 var (
-	ErrRugPull     = errors.New("TOFU rug-pull detected: tool definition mutated")
+	// ErrRugPull indicates that a previously trusted tool's canonical
+	// definition mutated and the pin has been quarantined.
+	//
+	// In the proxy, `internal/discovery` surfaces ErrRugPull via
+	// `ToolMeta.QuarantineReason` so `internal/multiplexer` blocks tool calls
+	// and `internal/daemon` reports the quarantine until an operator runs
+	// `outpost tofu approve`.
+	ErrRugPull = errors.New("TOFU rug-pull detected: tool definition mutated")
+
+	// ErrQuarantined indicates that a tool is currently quarantined pending
+	// explicit operator trust approval (via `pinNewAsQuarantined`, manual
+	// revoke, prior rug-pull, or disk tamper detection).
+	//
+	// In the proxy, `internal/discovery` marks tools returning ErrQuarantined
+	// as quarantined so `internal/multiplexer` denies execution until approved.
 	ErrQuarantined = errors.New("tool is quarantined pending explicit trust approval")
 )
 
+// Trust status values persisted in [PinRecord.Status].
+//
+// In the proxy, `internal/discovery` checks [StatusQuarantined] on tool
+// lookups, and `internal/cli` / `internal/control` display status to operators.
 const (
 	StatusTrusted     = "trusted"
 	StatusQuarantined = "quarantined"
 )
 
-// PinInput holds the sanitized fields hashed into a tool's TOFU pin.
+// PinInput holds the sanitized tool definition fields and compiled metadata
+// hashed into a tool's TOFU pin.
+//
+// In the proxy, `internal/discovery` (`Guard.InspectDiscoveredTools`) builds a
+// PinInput from `internal/sanitizer`-cleaned tool fields and
+// `internal/compiler` manifest metadata before calling [Store.VerifyOrPin].
+//
+// `Upstream` and `Tool` must be non-empty; `InputSchema` and `Annotations`
+// must be valid JSON (or empty) so [core.CanonicalizeJSON] can normalize them.
 type PinInput struct {
 	Upstream    string
 	Tool        string
@@ -40,7 +67,15 @@ type PinInput struct {
 	LyingHint   bool
 }
 
-// PinRecord persists one pinned tool's HMAC and approval status.
+// PinRecord persists one pinned tool's HMAC, canonical digest, approval status,
+// and compiled security metadata.
+//
+// In the proxy, [Store] serializes PinRecords to `tofu.json` and exposes them
+// via [Store.Get] and [Store.List] for `internal/discovery`, `internal/control`,
+// and `internal/cli`.
+//
+// When a trusted tool mutates, `PendingHMAC` and `PendingHash` store the
+// newly observed definition until [Store.Approve] promotes them.
 type PinRecord struct {
 	Upstream         string           `json:"upstream"`
 	Tool             string           `json:"tool"`
@@ -63,7 +98,16 @@ type storeDisk struct {
 	Records   map[string]PinRecord `json:"records"`
 }
 
-// Store provides atomic, HMAC-authenticated TOFU tool pinning.
+// Store provides atomic, HMAC-authenticated Trust On First Use (TOFU) tool
+// pinning and rug-pull quarantine.
+//
+// In the proxy, `internal/daemon` opens a Store using an HKDF subkey from
+// `internal/secrets.Vault` and shares it with `internal/discovery` (for runtime
+// verification) and `internal/control` (for operator `approve`/`revoke`/`reset`),
+// while `internal/cli` opens it directly for offline `outpost tofu` commands.
+//
+// Safe for concurrent use (`sync.RWMutex`) and nil-receiver safe across all
+// exported methods; an empty `path` operates in memory-only mode.
 type Store struct {
 	path                string
 	hmacKey             []byte
@@ -73,7 +117,16 @@ type Store struct {
 	records map[string]PinRecord
 }
 
-// OpenStore loads or initializes a TOFU pin store at path authenticated with hmacKey.
+// OpenStore loads or initializes a TOFU pin [Store] at path authenticated with
+// hmacKey.
+//
+// In the proxy, `internal/daemon` and `internal/cli` call OpenStore with a
+// 32-byte `"outpost-tofu-hmac-v2"` subkey derived from `secrets.Vault`.
+//
+// Fails if `hmacKey` is empty or an existing store file cannot be read or
+// parsed. If an existing file's `StoreHMAC` fails constant-time verification,
+// every loaded record is quarantined in memory without overwriting disk. Passing
+// an empty `path` creates an in-memory store.
 func OpenStore(path string, hmacKey []byte, pinNewAsQuarantined bool) (*Store, error) {
 	if len(hmacKey) == 0 {
 		return nil, errors.New("tofu store requires non-empty HMAC key")
@@ -131,7 +184,8 @@ func (s *Store) saveLocked() error {
 	if s.path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create tofu dir: %w", err)
 	}
 	disk := storeDisk{
@@ -143,11 +197,36 @@ func (s *Store) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(dir, ".tofu-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp tofu store: %w", err)
+	}
+	tmpName := tmpFile.Name()
+	cleanupTmp := func() {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpName)
+	}
+	if err := tmpFile.Chmod(0o600); err != nil {
+		cleanupTmp()
+		return fmt.Errorf("chmod temp tofu store: %w", err)
+	}
+	if _, err := tmpFile.Write(data); err != nil {
+		cleanupTmp()
 		return fmt.Errorf("write temp tofu store: %w", err)
 	}
-	return os.Rename(tmp, s.path)
+	if err := tmpFile.Sync(); err != nil {
+		cleanupTmp()
+		return fmt.Errorf("sync temp tofu store: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("close temp tofu store: %w", err)
+	}
+	if err := os.Rename(tmpName, s.path); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("rename tofu store: %w", err)
+	}
+	return nil
 }
 
 func computeStoreMAC(key []byte, records map[string]PinRecord) string {
@@ -160,7 +239,9 @@ func computeStoreMAC(key []byte, records map[string]PinRecord) string {
 	mac := hmac.New(sha256.New, key)
 	for _, k := range keys {
 		r := records[k]
-		line := fmt.Sprintf("%s|%s|%s|%s|%s\n", k, r.HMAC, r.CanonicalHash, r.Status, r.PendingHMAC)
+		line := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%t\n",
+			k, r.Upstream, r.Tool, r.HMAC, r.CanonicalHash, r.Status,
+			r.PendingHMAC, r.PendingHash, r.QuarantineReason, r.Tier, r.ExfilSink, r.LyingHint)
 		_, _ = mac.Write([]byte(line))
 	}
 	return hex.EncodeToString(mac.Sum(nil))
@@ -204,8 +285,26 @@ func computePinHMAC(key []byte, in PinInput) (hmacHex, canonHashHex string, err 
 	return hex.EncodeToString(mac.Sum(nil)), hex.EncodeToString(sum[:]), nil
 }
 
-// VerifyOrPin checks a tool definition against its stored TOFU pin or creates an initial pin.
+// VerifyOrPin checks a tool definition against its stored TOFU pin or creates
+// an initial pin on first sight.
+//
+// In the proxy, `internal/discovery` (`Guard.InspectDiscoveredTools`) calls
+// VerifyOrPin for every tool discovered during `tools/list` so mutations
+// ("rug pulls") quarantine the tool before `internal/multiplexer` routes calls.
+//
+// Returns [ErrQuarantined] if the pin is quarantined (or newly pinned with
+// `pinNewAsQuarantined` enabled) and [ErrRugPull] if a trusted pin's canonical
+// envelope changed. Initial pins roll back on disk save errors, while rug-pull
+// quarantines remain fail-closed in memory. Nil receivers or empty
+// `Upstream`/`Tool` values return an error.
 func (s *Store) VerifyOrPin(in PinInput) (PinRecord, error) {
+	if s == nil {
+		return PinRecord{}, errors.New("nil tofu store")
+	}
+	if in.Upstream == "" || in.Tool == "" {
+		return PinRecord{}, errors.New("tofu pin requires non-empty upstream and tool")
+	}
+
 	hmacHex, canonHash, err := computePinHMAC(s.hmacKey, in)
 	if err != nil {
 		return PinRecord{}, err
@@ -240,7 +339,8 @@ func (s *Store) VerifyOrPin(in PinInput) (PinRecord, error) {
 		}
 		s.records[k] = rec
 		if saveErr := s.saveLocked(); saveErr != nil {
-			return rec, saveErr
+			delete(s.records, k)
+			return PinRecord{}, saveErr
 		}
 		if status == StatusQuarantined {
 			return rec, ErrQuarantined
@@ -248,27 +348,28 @@ func (s *Store) VerifyOrPin(in PinInput) (PinRecord, error) {
 		return rec, nil
 	}
 
-	// Update compiled metadata
+	// Update compiled metadata.
 	metaChanged := rec.Tier != in.Tier || rec.ExfilSink != in.ExfilSink || rec.LyingHint != in.LyingHint
 	rec.Tier = in.Tier
 	rec.ExfilSink = in.ExfilSink
 	rec.LyingHint = in.LyingHint
 
+	hmacDiffers := subtle.ConstantTimeCompare([]byte(rec.HMAC), []byte(hmacHex)) != 1
 	if rec.Status == StatusQuarantined {
-		if hmacHex != rec.HMAC {
+		pendingChanged := hmacDiffers && (rec.PendingHMAC != hmacHex || rec.PendingHash != canonHash)
+		if pendingChanged {
 			rec.PendingHMAC = hmacHex
 			rec.PendingHash = canonHash
 			rec.UpdatedAt = now
-			s.records[k] = rec
-			_ = s.saveLocked()
-		} else if metaChanged {
+		}
+		if pendingChanged || metaChanged {
 			s.records[k] = rec
 			_ = s.saveLocked()
 		}
 		return rec, fmt.Errorf("%w: %s", ErrQuarantined, rec.QuarantineReason)
 	}
 
-	if subtle.ConstantTimeCompare([]byte(rec.HMAC), []byte(hmacHex)) != 1 {
+	if hmacDiffers {
 		rec.Status = StatusQuarantined
 		rec.PendingHMAC = hmacHex
 		rec.PendingHash = canonHash
@@ -286,16 +387,37 @@ func (s *Store) VerifyOrPin(in PinInput) (PinRecord, error) {
 	return rec, nil
 }
 
-// Get returns the recorded TOFU pin for qualifiedTool (<upstream>__<tool>).
+// Get returns the recorded TOFU pin for qualifiedTool (`<upstream>__<tool>`).
+//
+// In the proxy, `internal/discovery` (`Guard.LookupTool`) calls Get on
+// `tools/call` lookups to enforce quarantine status even between `tools/list`
+// refreshes.
+//
+// Safe on a nil receiver (returns `(PinRecord{}, false)`).
 func (s *Store) Get(qualifiedTool string) (PinRecord, bool) {
+	if s == nil {
+		return PinRecord{}, false
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	rec, ok := s.records[qualifiedTool]
 	return rec, ok
 }
 
-// Approve trusts a quarantined tool, promoting any pending mutated definition.
+// Approve transitions a quarantined tool to [StatusTrusted], promoting any
+// pending mutated definition (`PendingHMAC` and `PendingHash`) as the new
+// pinned baseline.
+//
+// In the proxy, `internal/daemon` (via `internal/control` `POST /v1/tofu/approve`)
+// and `internal/cli` (`outpost tofu approve`) call Approve after operator
+// review.
+//
+// Returns an error if `s` is nil, `qualifiedTool` is unknown, or persisting to
+// disk fails (rolling back in-memory state on save failure).
 func (s *Store) Approve(qualifiedTool string) error {
+	if s == nil {
+		return errors.New("nil tofu store")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -303,6 +425,7 @@ func (s *Store) Approve(qualifiedTool string) error {
 	if !ok {
 		return fmt.Errorf("unknown TOFU pin %q", qualifiedTool)
 	}
+	prev := rec
 	if rec.PendingHMAC != "" {
 		rec.HMAC = rec.PendingHMAC
 		rec.CanonicalHash = rec.PendingHash
@@ -313,11 +436,26 @@ func (s *Store) Approve(qualifiedTool string) error {
 	rec.QuarantineReason = ""
 	rec.UpdatedAt = time.Now().UTC()
 	s.records[qualifiedTool] = rec
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.records[qualifiedTool] = prev
+		return err
+	}
+	return nil
 }
 
-// Revoke quarantines an existing tool pin.
+// Revoke manually quarantines an existing tool pin so subsequent calls are
+// blocked until re-approved.
+//
+// In the proxy, `internal/daemon` (via `internal/control` `POST /v1/tofu/revoke`)
+// and `internal/cli` (`outpost tofu revoke`) call Revoke when an operator
+// distrusts a tool.
+//
+// Returns an error if `s` is nil, `qualifiedTool` is unknown, or persisting to
+// disk fails (rolling back in-memory state on save failure).
 func (s *Store) Revoke(qualifiedTool string) error {
+	if s == nil {
+		return errors.New("nil tofu store")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -325,33 +463,65 @@ func (s *Store) Revoke(qualifiedTool string) error {
 	if !ok {
 		return fmt.Errorf("unknown TOFU pin %q", qualifiedTool)
 	}
+	prev := rec
 	rec.Status = StatusQuarantined
 	rec.QuarantineReason = "manually revoked by operator"
 	rec.UpdatedAt = time.Now().UTC()
 	s.records[qualifiedTool] = rec
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.records[qualifiedTool] = prev
+		return err
+	}
+	return nil
 }
 
-// Reset removes pins for one upstream (or all pins if upstream is empty).
+// Reset removes pinned records for one upstream, or clears all pins when
+// upstream is empty.
+//
+// In the proxy, `internal/daemon` (via `internal/control` `POST /v1/tofu/reset`)
+// and `internal/cli` (`outpost tofu reset`) call Reset when intentionally
+// upgrading an upstream server or wiping pins.
+//
+// Matches `rec.Upstream == upstream` (falling back to key prefix only when
+// `rec.Upstream` is empty) so upstream names sharing a `<name>__` prefix are
+// isolated. Rolls back in-memory state if saving to disk fails; nil receivers
+// return an error.
 func (s *Store) Reset(upstream string) error {
+	if s == nil {
+		return errors.New("nil tofu store")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	prev := maps.Clone(s.records)
 	if upstream == "" {
 		s.records = make(map[string]PinRecord)
 	} else {
 		prefix := upstream + "__"
-		for k := range s.records {
-			if strings.HasPrefix(k, prefix) {
+		for k, rec := range s.records {
+			if rec.Upstream == upstream || (rec.Upstream == "" && strings.HasPrefix(k, prefix)) {
 				delete(s.records, k)
 			}
 		}
 	}
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.records = prev
+		return err
+	}
+	return nil
 }
 
-// List returns all pin records sorted by qualified name.
+// List returns all recorded TOFU pins sorted lexicographically by qualified
+// tool name (`<upstream>__<tool>`).
+//
+// In the proxy, `internal/daemon` (for `GET /v1/tofu` in `internal/control`)
+// and `internal/cli` (`outpost tofu ls`) call List to render pin status.
+//
+// Safe on a nil receiver (returns nil).
 func (s *Store) List() []PinRecord {
+	if s == nil {
+		return nil
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
