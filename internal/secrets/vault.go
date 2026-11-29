@@ -11,10 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -26,6 +27,10 @@ import (
 // Used by ResolveMap and documented in outpost.yaml upstream Env/Headers
 // fields so credentials are not stored in plaintext config files.
 const SecretPrefix = "secret://"
+
+// validSecretNameRe restricts vault secret names to the character set matched
+// by inlineSecretRefRe so every stored secret can also be referenced inline.
+var validSecretNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 // encryptedEnvelope is the on-disk JSON representation of the vault file.
 // Both Nonce and Ciphertext are hex-encoded; Ciphertext includes the GCM
@@ -86,12 +91,13 @@ func (v *Vault) withWriteLock(fn func() error) error {
 }
 
 // GenerateMasterKey creates a new 32-byte (256-bit) cryptographically random,
-// hex-encoded master key at path with 0600 permissions (creating parent
-// directories with 0700 if needed).
+// hex-encoded master key atomically at path with 0600 permissions (creating
+// parent directories with 0700 if needed).
 //
 // Used by `outpost init` (and `outpost init --force`) to provision master.key.
 func GenerateMasterKey(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	raw := make([]byte, 32)
@@ -99,7 +105,31 @@ func GenerateMasterKey(path string) error {
 		return err
 	}
 	encoded := []byte(hex.EncodeToString(raw) + "\n")
-	return os.WriteFile(path, encoded, 0o600)
+
+	tmp, err := os.CreateTemp(dir, ".master.key-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(encoded); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // OpenVault reads and validates the 32-byte hex-encoded master key from
@@ -155,6 +185,9 @@ func (v *Vault) loadMap() (map[string]string, error) {
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
 		return nil, err
+	}
+	if len(nonce) != gcm.NonceSize() {
+		return nil, fmt.Errorf("invalid vault nonce length %d", len(nonce))
 	}
 
 	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
@@ -234,8 +267,12 @@ func (v *Vault) InitEmpty() error {
 // Set stores or updates the secret under name with value and persists the
 // encrypted vault atomically under the vault write lock.
 //
-// Used by `outpost secret set` to add or rotate credentials.
+// Used by `outpost secret set` to add or rotate credentials. Rejects names that
+// do not match [A-Za-z0-9_.-]+ so every stored key can be referenced inline.
 func (v *Vault) Set(name, value string) error {
+	if !validSecretNameRe.MatchString(name) {
+		return fmt.Errorf("invalid secret name %q: must match [A-Za-z0-9_.-]+", name)
+	}
 	return v.withWriteLock(func() error {
 		m, err := v.loadMap()
 		if err != nil {
@@ -292,12 +329,7 @@ func (v *Vault) List() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys, nil
+	return slices.Sorted(maps.Keys(m)), nil
 }
 
 // inlineSecretRefRe matches inline secret:// references (e.g., inside
@@ -368,6 +400,10 @@ func resolveStringWithMap(fieldName, rawVal string, m map[string]string) (string
 		return val, nil
 	}
 
+	if strings.Count(rawVal, SecretPrefix) != len(inlineSecretRefRe.FindAllStringIndex(rawVal, -1)) {
+		return "", fmt.Errorf("malformed secret reference in key %q", fieldName)
+	}
+
 	var resolveErr error
 	replaced := inlineSecretRefRe.ReplaceAllStringFunc(rawVal, func(match string) string {
 		if resolveErr != nil {
@@ -393,15 +429,7 @@ func resolveStringWithMap(fieldName, rawVal string, m map[string]string) (string
 // Used by internal/dlp to build an in-memory redaction matcher against live
 // vault secrets.
 func (v *Vault) Snapshot() (map[string]string, error) {
-	m, err := v.loadMap()
-	if err != nil {
-		return nil, err
-	}
-	cp := make(map[string]string, len(m))
-	for k, val := range m {
-		cp[k] = val
-	}
-	return cp, nil
+	return v.loadMap()
 }
 
 // DeriveSubkey derives a domain-separated key of length bytes from the vault's

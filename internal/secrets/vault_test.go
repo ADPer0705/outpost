@@ -167,3 +167,86 @@ func TestVaultConcurrentWrites(t *testing.T) {
 		t.Fatalf("expected no leftover .tmp file, stat err=%v", err)
 	}
 }
+
+func TestVaultHardeningAndErrorPaths(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "master.key")
+	vaultPath := filepath.Join(dir, "secrets.enc")
+
+	// Pre-create keyPath with overly permissive 0644 mode; GenerateMasterKey
+	// must atomically replace it with 0600 permissions.
+	if err := os.WriteFile(keyPath, []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := GenerateMasterKey(keyPath); err != nil {
+		t.Fatalf("GenerateMasterKey overwrite: %v", err)
+	}
+	info, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatalf("Stat master.key: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 perms after overwrite, got %o", info.Mode().Perm())
+	}
+
+	v, err := OpenVault(keyPath, vaultPath)
+	if err != nil {
+		t.Fatalf("OpenVault: %v", err)
+	}
+
+	// Secret name validation in Set.
+	for _, badName := range []string{"", "has space", "bad/slash"} {
+		if err := v.Set(badName, "val"); err == nil {
+			t.Errorf("Set(%q) succeeded, want validation error", badName)
+		}
+	}
+	if err := v.Delete("missing"); err == nil {
+		t.Fatal("Delete(missing) succeeded, want error")
+	}
+
+	if err := v.Set("api_tok", "tok_123"); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+
+	// ResolveValue paths: literal (no decrypt), standalone, inline, malformed.
+	if got, err := v.ResolveValue("plain-literal"); err != nil || got != "plain-literal" {
+		t.Fatalf("ResolveValue literal = (%q, %v)", got, err)
+	}
+	if got, err := v.ResolveValue("secret://api_tok"); err != nil || got != "tok_123" {
+		t.Fatalf("ResolveValue standalone = (%q, %v)", got, err)
+	}
+	if got, err := v.ResolveValue("Bearer secret://api_tok"); err != nil || got != "Bearer tok_123" {
+		t.Fatalf("ResolveValue inline = (%q, %v)", got, err)
+	}
+	for _, malformed := range []string{"Bearer secret://", "Bearer secret://bad name", "secret://api_tok secret://"} {
+		if _, err := v.ResolveValue(malformed); err == nil {
+			t.Errorf("ResolveValue(%q) succeeded, want malformed reference error", malformed)
+		}
+	}
+
+	// Wrong master key must fail cleanly.
+	otherKeyPath := filepath.Join(dir, "other.key")
+	if err := GenerateMasterKey(otherKeyPath); err != nil {
+		t.Fatal(err)
+	}
+	vWrong, err := OpenVault(otherKeyPath, vaultPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vWrong.Get("api_tok"); err == nil {
+		t.Fatal("expected decrypt failure with wrong master key")
+	}
+
+	// Corrupted short nonce must return an error without panicking in gcm.Open.
+	corruptPath := filepath.Join(dir, "corrupt.enc")
+	if err := os.WriteFile(corruptPath, []byte(`{"nonce":"0011","ciphertext":"aabb"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vCorrupt, err := OpenVault(keyPath, corruptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vCorrupt.Get("anything"); err == nil {
+		t.Fatal("expected error for invalid nonce length, got nil")
+	}
+}
