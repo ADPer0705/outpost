@@ -7,7 +7,17 @@ import (
 	"strings"
 )
 
-// ValidateHostAndOrigin guards against DNS rebinding and cross-origin browser requests.
+// ValidateHostAndOrigin guards against DNS rebinding and cross-origin browser
+// requests on MCP HTTP ingress endpoints.
+//
+// Called by [HTTPHandler] on both `GET /mcp` and `POST /mcp`. A request passes
+// only when:
+//   - `r.Host` is non-empty and matches either an entry in allowedHosts
+//     (case-insensitive) or a loopback host (`localhost`, `127.0.0.1`, `::1`)
+//     whose port (if present in both `r.Host` and listenAddr) matches listenAddr;
+//   - any supplied `Origin` header matches an exact case-insensitive entry (or
+//     `"*"`) in allowedOrigins. Requests omitting `Origin` (e.g., CLI/native
+//     MCP clients) are allowed.
 func ValidateHostAndOrigin(r *http.Request, listenAddr string, allowedHosts, allowedOrigins []string) error {
 	host := strings.TrimSpace(r.Host)
 	if host == "" {

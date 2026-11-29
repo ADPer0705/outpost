@@ -9,9 +9,15 @@ import (
 	"github.com/ADPer0705/outpost/internal/core"
 )
 
-// ParseStrictJSONRPC parses and validates a single JSON-RPC 2.0 frame,
-// rejecting batch arrays, missing jsonrpc=="2.0", invalid ID types, or
-// empty methods on requests.
+// ParseStrictJSONRPC parses and validates a single JSON-RPC 2.0 request or
+// notification frame from raw.
+//
+// Used by [HTTPHandler] (`POST /mcp`). Rejects empty payloads, batch arrays
+// (`[...]`), non-object JSON, malformed JSON (`-32700` / [core.ErrCodeParse]),
+// `jsonrpc != "2.0"`, non-scalar or float/exponential IDs (allowing only strings,
+// ints, or null), and empty `method` values (`-32600` /
+// [core.ErrCodeInvalidRequest]). On failure it returns a ready-to-serialize
+// JSON-RPC error response preserving any valid scalar ID from the request.
 func ParseStrictJSONRPC(raw []byte) (core.JSONRPCMessage, *core.JSONRPCMessage) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {

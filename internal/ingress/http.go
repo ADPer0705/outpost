@@ -29,8 +29,13 @@ type activeSession struct {
 	lastSeen time.Time
 }
 
-// HTTPHandler serves MCP Streamable HTTP ingress with host/origin protection,
-// strict JSON-RPC validation, bearer authentication, and client-bound sessions.
+// HTTPHandler serves MCP Streamable HTTP ingress with Host/Origin protection,
+// constant-time bearer authentication, hard body ceilings, strict scalar
+// JSON-RPC validation, client-bound `Mcp-Session-Id` sessions, and W3C
+// Traceparent correlation.
+//
+// Constructed by `internal/daemon` via [NewHTTPHandler] and safe for
+// concurrent use by `net/http` server goroutines.
 type HTTPHandler struct {
 	getConfig interceptor.ConfigProvider
 	mux       *multiplexer.Multiplexer
@@ -39,6 +44,8 @@ type HTTPHandler struct {
 	sessions map[string]*activeSession
 }
 
+// NewHTTPHandler constructs an [HTTPHandler] using getConfig for live hot-reloaded
+// server/auth settings and mux to process validated MCP JSON-RPC requests.
 func NewHTTPHandler(getConfig interceptor.ConfigProvider, mux *multiplexer.Multiplexer) *HTTPHandler {
 	return &HTTPHandler{
 		getConfig: getConfig,
@@ -47,6 +54,9 @@ func NewHTTPHandler(getConfig interceptor.ConfigProvider, mux *multiplexer.Multi
 	}
 }
 
+// Register mounts `GET /healthz`, `GET /mcp`, and `POST /mcp` onto serveMux.
+//
+// Called by `internal/daemon` when wiring the Streamable HTTP server.
 func (h *HTTPHandler) Register(serveMux *http.ServeMux) {
 	serveMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
