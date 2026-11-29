@@ -26,12 +26,12 @@ import (
 	"github.com/ADPer0705/outpost/internal/inspector"
 	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/ADPer0705/outpost/internal/multiplexer"
+	"github.com/ADPer0705/outpost/internal/preflight"
 	"github.com/ADPer0705/outpost/internal/ratelimit"
 	"github.com/ADPer0705/outpost/internal/sandbox"
 	"github.com/ADPer0705/outpost/internal/sanitizer"
 	"github.com/ADPer0705/outpost/internal/secrets"
 	"github.com/ADPer0705/outpost/internal/session"
-	"github.com/ADPer0705/outpost/internal/staticaudit"
 	"github.com/ADPer0705/outpost/internal/supervisor"
 	"github.com/ADPer0705/outpost/internal/taint"
 	"github.com/ADPer0705/outpost/internal/tofu"
@@ -66,11 +66,11 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 		return nil, err
 	}
 	if cfg.Security.StrictAuditBoot {
-		findings := staticaudit.AuditConfig(cfg)
-		if staticaudit.HasCritical(findings) {
+		findings := preflight.CheckConfig(cfg)
+		if preflight.HasCritical(findings) {
 			var msgs []string
 			for _, f := range findings {
-				if f.Severity == staticaudit.SeverityCritical {
+				if f.Severity == preflight.SeverityCritical {
 					msgs = append(msgs, fmt.Sprintf("%s (%s): %s", f.Code, f.Target, f.Message))
 				}
 			}

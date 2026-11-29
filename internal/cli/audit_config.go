@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ADPer0705/outpost/internal/config"
-	"github.com/ADPer0705/outpost/internal/staticaudit"
+	"github.com/ADPer0705/outpost/internal/preflight"
 	"github.com/spf13/cobra"
 )
 
@@ -22,9 +22,9 @@ func newAuditConfigCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			findings := staticaudit.AuditConfig(cfg)
+			findings := preflight.CheckConfig(cfg)
 			if mcpJSON != "" {
-				mcpFindings, err := staticaudit.AuditMCPJSON(mcpJSON)
+				mcpFindings, err := preflight.CheckMCPJSON(mcpJSON)
 				if err != nil {
 					return err
 				}
@@ -33,7 +33,7 @@ func newAuditConfigCmd() *cobra.Command {
 
 			if GlobalOpts.JSON {
 				if err := PrintJSON(map[string]any{
-					"critical": staticaudit.HasCritical(findings),
+					"critical": preflight.HasCritical(findings),
 					"count":    len(findings),
 					"findings": findings,
 				}); err != nil {
@@ -47,7 +47,7 @@ func newAuditConfigCmd() *cobra.Command {
 				}
 			}
 
-			if strict && staticaudit.HasCritical(findings) {
+			if strict && preflight.HasCritical(findings) {
 				return fmt.Errorf("strict audit failed: critical security findings detected")
 			}
 			return nil

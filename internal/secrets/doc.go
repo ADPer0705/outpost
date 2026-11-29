@@ -10,7 +10,7 @@
 //     `secret://` references in upstream Env/Headers
 //   - internal/broker for resolving OAuth credentials
 //   - internal/dlp for snapshotting secret values to redact from responses
-//   - internal/hitl & internal/staticaudit for domain-separated subkey derivation
+//   - internal/hitl & internal/preflight for domain-separated subkey derivation
 //     and secret-reference auditing
 //
 // # Storage & security model

@@ -13,7 +13,7 @@
 //     session requirements
 //   - internal/interceptor evaluates client auth mappings and [PolicyProfile]
 //     rules with optional `max_tier` caps
-//   - internal/staticaudit inspects [Config] pre-boot for insecure settings
+//   - internal/preflight inspects [Config] pre-boot for insecure settings
 //   - internal/supervisor, internal/transport, internal/sandbox, and
 //     internal/broker consume [UpstreamConfig], [TLSConfig], [OAuthConfig],
 //     [SandboxConfig], and [LifecycleConfig]
@@ -47,5 +47,5 @@
 //     (`0600`) inside a `0700` directory and atomically replaces the target via
 //     `os.Rename`. Secrets must not be stored in plaintext in `outpost.yaml`;
 //     use `secret://<name>` references resolved by `internal/secrets.Vault` and
-//     checked by `internal/staticaudit`.
+//     checked by `internal/preflight`.
 package config
