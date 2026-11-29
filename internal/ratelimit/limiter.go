@@ -17,10 +17,18 @@ import (
 const (
 	maxLoopEntries   = 8192
 	maxBucketEntries = 4096
+	maxCacheEntries  = 2048
+
+	defaultRequestsPerSec = 20
+	defaultBurst          = 40
+	defaultLoopThreshold  = 3
+	defaultLoopWindow     = 10 * time.Second
+	defaultIdempotencyTTL = 60 * time.Second
 )
 
 type cacheEntry struct {
 	payload   string
+	argHash   string
 	expiresAt time.Time
 }
 
@@ -52,8 +60,7 @@ type Limiter struct {
 // In the proxy, `internal/daemon` calls NewLimiter during startup as the first
 // interceptor registered in [interceptor.Pipeline].
 //
-// getConfig must be non-nil and return a non-nil [*config.Config] when
-// [Limiter.OnRequest] or [Limiter.OnResponse] runs.
+// getConfig may be nil or return nil, in which case default limits apply.
 func NewLimiter(getConfig func() *config.Config) *Limiter {
 	return &Limiter{
 		getConfig: getConfig,
@@ -64,6 +71,45 @@ func NewLimiter(getConfig func() *config.Config) *Limiter {
 	}
 }
 
+func (l *Limiter) rateLimitConfig() config.RateLimitConfig {
+	if l == nil || l.getConfig == nil {
+		return config.RateLimitConfig{}
+	}
+	if cfg := l.getConfig(); cfg != nil {
+		return cfg.Security.RateLimit
+	}
+	return config.RateLimitConfig{}
+}
+
+func (l *Limiter) currentTime() time.Time {
+	if l != nil && l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
+
+func parsePositiveDuration(raw string, fallback time.Duration) time.Duration {
+	if raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d
+		}
+	}
+	return fallback
+}
+
+func canonicalArgHash(args json.RawMessage) string {
+	canonArgs, err := core.CanonicalizeJSON(args)
+	if err != nil {
+		canonArgs = args
+	}
+	sum := sha256.Sum256(canonArgs)
+	return hex.EncodeToString(sum[:])
+}
+
+func idempotencyCacheKey(call *core.CallContext, idemKey string) string {
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%s", call.ClientID, call.UpstreamName, call.ToolName, idemKey)
+}
+
 // Name returns the interceptor identifier `"ratelimit"`.
 //
 // In the proxy, [interceptor.Pipeline] uses Name for logging, audit
@@ -72,70 +118,52 @@ func NewLimiter(getConfig func() *config.Config) *Limiter {
 // This value is constant and does not allocate.
 func (l *Limiter) Name() string { return "ratelimit" }
 
-// OnRequest checks the TIER_1_WRITE+ idempotency cache, enforces the
-// per-(client, upstream, tool) token bucket, and runs the canonical-argument
-// sliding-window loop breaker on `tools/call` requests.
+// OnRequest enforces the per-(client, upstream, tool) token bucket, checks the
+// TIER_1_WRITE+ idempotency cache (validating canonical argument parity), and
+// runs the canonical-argument sliding-window loop breaker on `tools/call`
+// requests.
 //
 // In the proxy, OnRequest runs first in the forward pass of
-// [interceptor.Pipeline], short-circuiting idempotent retries via
-// `call.Labels["idempotency_cached_result"]` for `internal/multiplexer` or
-// denying rate/loop violations with [core.ActionDeny] and
+// [interceptor.Pipeline], short-circuiting valid idempotent retries via
+// `call.Labels["idempotency_cached_result"]` for `internal/multiplexer`,
+// denying idempotency key argument mismatches with [core.ErrCodeInvalidParams]
+// (-32602), and denying rate/loop violations with [core.ActionDeny] and
 // [core.ErrCodeRateOrLoop] (-32014).
 //
-// Non-`tools/call` methods, nil calls, and disabled rate-limit configs pass
-// through with [core.ActionAllow]. Defaults when config fields are `<= 0`:
-// 20 req/s, burst 40, loop threshold 3, and loop window 10s.
+// Non-`tools/call` methods, nil receivers/calls, and disabled rate-limit
+// configs pass through with [core.ActionAllow]. Defaults when config fields
+// are `<= 0`: 20 req/s, burst 40, loop threshold 3, and loop window 10s.
 func (l *Limiter) OnRequest(_ context.Context, call *core.CallContext) core.Decision {
-	if call == nil || call.Method != "tools/call" {
+	if l == nil || call == nil || call.Method != "tools/call" {
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	cfg := l.getConfig()
-	rlCfg := cfg.Security.RateLimit
+	rlCfg := l.rateLimitConfig()
 	if !config.BoolVal(rlCfg.Enabled, true) {
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	now := l.now()
+	now := l.currentTime()
 	rps := rlCfg.RequestsPerSec
 	if rps <= 0 {
-		rps = 20
+		rps = defaultRequestsPerSec
 	}
 	burst := rlCfg.Burst
 	if burst <= 0 {
-		burst = 40
+		burst = defaultBurst
 	}
 	loopThreshold := rlCfg.LoopThreshold
 	if loopThreshold <= 0 {
-		loopThreshold = 3
+		loopThreshold = defaultLoopThreshold
 	}
-	loopWindow := 10 * time.Second
-	if rlCfg.LoopWindow != "" {
-		if d, err := time.ParseDuration(rlCfg.LoopWindow); err == nil && d > 0 {
-			loopWindow = d
-		}
-	}
+	loopWindow := parsePositiveDuration(rlCfg.LoopWindow, defaultLoopWindow)
 
-	// 1. Check idempotency cache first for retried TIER_1+ mutations.
-	if idemKey := call.Labels["idempotency_key"]; idemKey != "" && call.CompiledTier.Rank() >= core.Tier1Write.Rank() {
-		ck := fmt.Sprintf("%s\x00%s\x00%s\x00%s", call.ClientID, call.UpstreamName, call.ToolName, idemKey)
-		l.mu.Lock()
-		entry, ok := l.cache[ck]
-		if ok && now.After(entry.expiresAt) {
-			delete(l.cache, ck)
-			ok = false
-		}
-		l.mu.Unlock()
-		if ok {
-			call.Labels["idempotency_cached_result"] = entry.payload
-			call.Labels["idempotency_cache_hit"] = "true"
-			return core.Decision{Action: core.ActionAllow}
-		}
-	}
-
-	// 2. Per-(client, upstream, tool) token bucket
+	// 1. Per-(client, upstream, tool) token bucket
 	bKey := fmt.Sprintf("%s\x00%s\x00%s", call.ClientID, call.UpstreamName, call.ToolName)
 	l.mu.Lock()
+	if l.buckets == nil {
+		l.buckets = make(map[string]*rate.Limiter)
+	}
 	lim, exists := l.buckets[bKey]
 	if !exists {
 		if len(l.buckets) >= maxBucketEntries {
@@ -159,18 +187,47 @@ func (l *Limiter) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 			Reason: fmt.Sprintf("rate limit exceeded for %s__%s", call.UpstreamName, call.ToolName),
 		}
 	}
+	l.mu.Unlock()
+
+	// Canonicalize and hash outside l.mu to avoid holding the global lock during CPU work.
+	argHash := canonicalArgHash(call.Arguments)
+
+	l.mu.Lock()
+
+	// 2. Check idempotency cache for retried TIER_1+ mutations.
+	if idemKey := call.Labels["idempotency_key"]; idemKey != "" && call.CompiledTier.Rank() >= core.Tier1Write.Rank() {
+		ck := idempotencyCacheKey(call, idemKey)
+		entry, ok := l.cache[ck]
+		if ok && now.After(entry.expiresAt) {
+			delete(l.cache, ck)
+			ok = false
+		}
+		if ok {
+			l.mu.Unlock()
+			if entry.argHash != argHash {
+				return core.Decision{
+					Action: core.ActionDeny,
+					Code:   core.ErrCodeInvalidParams,
+					Reason: "idempotency key reused with different arguments",
+				}
+			}
+			call.Labels["idempotency_cached_result"] = entry.payload
+			call.Labels["idempotency_cache_hit"] = "true"
+			return core.Decision{Action: core.ActionAllow}
+		}
+	}
 
 	// 3. Sliding-window loop breaker on canonical arguments
-	canonArgs, err := core.CanonicalizeJSON(call.Arguments)
-	if err != nil {
-		canonArgs = call.Arguments
+	if l.loops == nil {
+		l.loops = make(map[string][]time.Time)
 	}
-	argSum := sha256.Sum256(canonArgs)
-	loopKey := fmt.Sprintf("%s\x00%s\x00%s\x00%s", call.SessionKey(), call.UpstreamName, call.ToolName, hex.EncodeToString(argSum[:]))
-
+	loopKey := fmt.Sprintf("%s\x00%s\x00%s\x00%s", call.SessionKey(), call.UpstreamName, call.ToolName, argHash)
 	cutoff := now.Add(-loopWindow)
 	if len(l.loops) >= maxLoopEntries {
 		l.pruneExpiredLoopsLocked(cutoff)
+		if _, exists := l.loops[loopKey]; !exists && len(l.loops) >= maxLoopEntries {
+			clear(l.loops)
+		}
 	}
 	kept := filterAfter(l.loops[loopKey], cutoff)
 	if len(kept) >= loopThreshold {
@@ -217,11 +274,12 @@ func (l *Limiter) pruneExpiredLoopsLocked(cutoff time.Time) {
 // cached payloads already reflect sanitized and DLP-redacted output when
 // replayed by `internal/multiplexer`.
 //
-// Always returns [core.ActionAllow]. Nil calls/responses, error responses,
-// cache-hit replays, and calls below [core.Tier1Write] are not cached;
-// `IdempotencyTTL` defaults to 60s when omitted or invalid.
+// Always returns [core.ActionAllow]. Nil receivers/calls/responses, disabled
+// rate-limit configs, error responses, cache-hit replays, and calls below
+// [core.Tier1Write] are not cached; `IdempotencyTTL` defaults to 60s when
+// omitted or invalid, and `cache` is bounded at `maxCacheEntries` (2048).
 func (l *Limiter) OnResponse(_ context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
-	if call == nil || resp == nil || resp.Error != nil {
+	if l == nil || call == nil || resp == nil || resp.Error != nil {
 		return core.Decision{Action: core.ActionAllow}
 	}
 	if call.Labels["idempotency_cache_hit"] == "true" {
@@ -232,29 +290,48 @@ func (l *Limiter) OnResponse(_ context.Context, call *core.CallContext, resp *co
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	cfg := l.getConfig()
-	ttl := 60 * time.Second
-	if cfg.Security.RateLimit.IdempotencyTTL != "" {
-		if d, err := time.ParseDuration(cfg.Security.RateLimit.IdempotencyTTL); err == nil && d > 0 {
-			ttl = d
-		}
+	rlCfg := l.rateLimitConfig()
+	if !config.BoolVal(rlCfg.Enabled, true) {
+		return core.Decision{Action: core.ActionAllow}
 	}
+	ttl := parsePositiveDuration(rlCfg.IdempotencyTTL, defaultIdempotencyTTL)
 
 	raw, err := json.Marshal(resp)
 	if err != nil {
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	ck := fmt.Sprintf("%s\x00%s\x00%s\x00%s", call.ClientID, call.UpstreamName, call.ToolName, idemKey)
-	now := l.now()
+	argHash := canonicalArgHash(call.Arguments)
+	ck := idempotencyCacheKey(call, idemKey)
+	now := l.currentTime()
 
 	l.mu.Lock()
-	for k, e := range l.cache {
-		if now.After(e.expiresAt) {
-			delete(l.cache, k)
+	if l.cache == nil {
+		l.cache = make(map[string]cacheEntry)
+	}
+	if len(l.cache) >= maxCacheEntries {
+		for k, e := range l.cache {
+			if now.After(e.expiresAt) {
+				delete(l.cache, k)
+			}
+		}
+		if _, exists := l.cache[ck]; !exists && len(l.cache) >= maxCacheEntries {
+			var oldestKey string
+			var oldestExp time.Time
+			first := true
+			for k, e := range l.cache {
+				if first || e.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = e.expiresAt
+					first = false
+				}
+			}
+			if !first {
+				delete(l.cache, oldestKey)
+			}
 		}
 	}
-	l.cache[ck] = cacheEntry{payload: string(raw), expiresAt: now.Add(ttl)}
+	l.cache[ck] = cacheEntry{payload: string(raw), argHash: argHash, expiresAt: now.Add(ttl)}
 	l.mu.Unlock()
 
 	return core.Decision{Action: core.ActionAllow}

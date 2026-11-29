@@ -9,9 +9,9 @@
 // sessionFSM` on requests; `sanitizer -> dlpRedactor -> sessionFSM -> taint ->
 // rateLimit` on responses), as wired by `internal/daemon`:
 //   - [Limiter.OnRequest] runs first on inbound `tools/call` requests,
-//     short-circuiting idempotent retries or failing closed with
-//     [core.ActionDeny] and [core.ErrCodeRateOrLoop] (-32014) before policy,
-//     argument inspection, or upstream execution.
+//     enforcing token-bucket limits, short-circuiting validated idempotent
+//     retries, or failing closed with [core.ActionDeny] and
+//     [core.ErrCodeRateOrLoop] (-32014) / [core.ErrCodeInvalidParams] (-32602).
 //   - [Limiter.OnResponse] runs last on outbound responses (after sanitization
 //     and DLP redaction) so cached responses for `TIER_1_WRITE`+ retries
 //     already reflect scrubbed payloads.
@@ -29,36 +29,42 @@
 //
 // When enabled (`Enabled` defaults to `true`), [Limiter.OnRequest] applies
 // three stages in order:
-//  1. Retry idempotency cache: If `call.Labels["idempotency_key"]` is set and
-//     `call.CompiledTier` is at least [core.Tier1Write], looks up
-//     `(ClientID, UpstreamName, ToolName, idempotency_key)`. Expired entries
-//     are evicted on lookup; cache hits return [core.ActionAllow] immediately
-//     without consuming rate-limit tokens or advancing loop counters.
-//  2. Token-bucket rate limiter: Maintains a `rate.Limiter` per
+//  1. Token-bucket rate limiter: Maintains a `rate.Limiter` per
 //     `(ClientID, UpstreamName, ToolName)` (default 20 req/s, burst 40).
 //     Existing buckets dynamically apply updated `RequestsPerSec` and `Burst`
 //     values. To bound memory, `buckets` is cleared if it reaches
-//     `maxBucketEntries` (4096).
+//     `maxBucketEntries` (4096). Checked before idempotency replay so cached
+//     keys cannot be used to flood the pipeline.
+//  2. Retry idempotency cache: If `call.Labels["idempotency_key"]` is set and
+//     `call.CompiledTier` is at least [core.Tier1Write], looks up
+//     `(ClientID, UpstreamName, ToolName, idempotency_key)` and compares the
+//     canonical argument SHA-256 hash. Expired entries are evicted on lookup;
+//     matching retries return [core.ActionAllow] immediately without advancing
+//     loop counters, whereas reusing a live key with different arguments is
+//     denied with [core.ErrCodeInvalidParams] (-32602).
 //  3. Sliding-window loop breaker: Canonicalizes `call.Arguments` via
 //     [core.CanonicalizeJSON] (falling back to raw bytes on error), hashes with
-//     SHA-256, and tracks call timestamps per `(SessionKey, UpstreamName,
-//     ToolName, argHash)` over `LoopWindow` (default 10s). If at least
-//     `LoopThreshold` (default 3) prior calls exist in the window, the call is
-//     denied with [core.ErrCodeRateOrLoop] (-32014). Expired keys are swept
-//     when `loops` reaches `maxLoopEntries` (8192).
+//     SHA-256 outside `l.mu`, and tracks call timestamps per `(SessionKey,
+//     UpstreamName, ToolName, argHash)` over `LoopWindow` (default 10s). If at
+//     least `LoopThreshold` (default 3) prior calls exist in the window, the
+//     call is denied with [core.ErrCodeRateOrLoop] (-32014). Expired keys are
+//     swept when `loops` reaches `maxLoopEntries` (8192), clearing `loops` if
+//     unexpired churn still exceeds the cap.
 //
-// On non-error, non-cache-hit responses for `TIER_1_WRITE`+ calls with an
-// `idempotency_key`, [Limiter.OnResponse] sweeps expired cache entries and
-// stores the marshaled [core.JSONRPCMessage] for `IdempotencyTTL` (default
-// 60s).
+// When enabled, on non-error, non-cache-hit responses for `TIER_1_WRITE`+ calls
+// with an `idempotency_key`, [Limiter.OnResponse] stores the marshaled
+// [core.JSONRPCMessage] and canonical argument hash for `IdempotencyTTL`
+// (default 60s), bounding `cache` at `maxCacheEntries` (2048) by sweeping
+// expired entries and evicting the soonest-expiring entry when full.
 //
 // # Concurrency and contributor notes
 //
-// [Limiter] is safe for concurrent use: `buckets`, `loops`, and `cache` are
-// protected by a single `sync.Mutex`, and `now` (`time.Now` by default) can be
+// [Limiter] is nil-safe and safe for concurrent use: `buckets`, `loops`, and
+// `cache` are protected by a single `sync.Mutex` (canonicalization and JSON
+// marshaling run lock-free), and `now` (`time.Now` by default) can be
 // overridden in tests for deterministic clock control.
 //
-// Non-`tools/call` or `nil` calls pass through [Limiter.OnRequest] with
-// [core.ActionAllow]. [Limiter.OnResponse] always returns [core.ActionAllow].
-// Callers must ensure `getConfig()` returns a non-nil [*config.Config].
+// Non-`tools/call`, nil calls, and disabled configs pass through
+// [Limiter.OnRequest] with [core.ActionAllow]. [Limiter.OnResponse] always
+// returns [core.ActionAllow].
 package ratelimit
