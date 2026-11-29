@@ -18,13 +18,28 @@ type acNode struct {
 	out  []patternTag
 }
 
-// Matcher implements a linear-time Aho-Corasick multi-pattern redactor.
+// Matcher implements a linear-time Aho-Corasick multi-pattern redactor for
+// vault secret values.
+//
+// In the proxy, [Redactor] holds an immutable Matcher compiled from
+// [secrets.Vault] and swaps it on reload so outbound JSON-RPC responses and
+// plain-text reason strings can be scrubbed in a single pass.
+//
+// Matcher is read-only after construction and safe for concurrent use by
+// multiple goroutines without locking; a nil or single-node Matcher is a no-op.
 type Matcher struct {
 	nodes []acNode
 }
 
 // BuildMatcher compiles an Aho-Corasick automaton covering every secret value
-// (plus its Base64, Base64URL, and URL-escaped encodings).
+// in entries along with its Base64, Base64URL, and URL-escaped encodings.
+//
+// In the proxy, [NewRedactor] and [Redactor.ReloadFromVault] call BuildMatcher
+// with the map returned by `Vault.Snapshot()` at startup and on config reload.
+//
+// Entries shorter than 6 bytes are skipped to prevent noisy false positives,
+// keys are processed in sorted order for deterministic automaton construction,
+// and failure links are built via BFS so matching runs in O(n + matches) time.
 func BuildMatcher(entries map[string]string) *Matcher {
 	nodes := []acNode{{next: make(map[byte]int)}}
 
@@ -101,7 +116,17 @@ type spanMatch struct {
 	key   string
 }
 
-// Redact replaces all matched vault secret variants in s with [REDACTED:vault:<key>].
+// Redact replaces all matched vault secret variants in s with
+// `[REDACTED:vault:<key>]` and returns the scrubbed string along with a sorted,
+// deduplicated slice of matched vault keys.
+//
+// In the proxy, `redactString` invokes Redact as the first redaction stage for
+// both JSON-RPC response strings ([Redactor.OnResponse]) and plain-text error
+// or denial reasons ([Redactor.RedactText]).
+//
+// Overlapping matches are resolved by earliest start index and then longest
+// span. If m is nil, empty, or s is shorter than 6 bytes, Redact returns
+// `(s, nil)` without allocating.
 func (m *Matcher) Redact(s string) (string, []string) {
 	if m == nil || len(m.nodes) <= 1 || len(s) < 6 {
 		return s, nil

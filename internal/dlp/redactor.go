@@ -38,8 +38,16 @@ var credentialRegexes = []regexRule{
 var hexOnlyRe = regexp.MustCompile(`^[0-9a-fA-F]+$`)
 var uuidRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// Redactor enforces outbound response size ceilings and redacts Vault secrets,
-// standard API keys/PEMs/JWTs, and high-entropy credential strings.
+// Redactor enforces outbound response size ceilings and redacts vault secrets,
+// standard credential patterns, and high-entropy strings.
+//
+// In the proxy, Redactor implements [core.Interceptor] on the response path of
+// [interceptor.Pipeline] (`internal/daemon`) and supplies [Redactor.RedactText]
+// as a reason scrubber to `internal/hitl` and `internal/multiplexer`.
+//
+// Redactor is safe for concurrent use: it reads dynamic settings via
+// `getConfig()` on each response and guards its immutable [*Matcher] pointer
+// with a `sync.RWMutex`.
 type Redactor struct {
 	getConfig func() *config.Config
 
@@ -47,6 +55,15 @@ type Redactor struct {
 	matcher *Matcher
 }
 
+// NewRedactor creates a Redactor using getConfig for runtime DLP settings and
+// optionally compiles an initial vault [Matcher] if vault is non-nil.
+//
+// In the proxy, `internal/daemon` calls NewRedactor during server startup
+// before registering the interceptor pipeline and reason scrubbers.
+//
+// If vault is non-nil and `vault.Snapshot()` fails, NewRedactor returns the
+// error and aborts startup; passing a nil vault leaves vault matching disabled
+// until [Redactor.ReloadFromVault] succeeds.
 func NewRedactor(getConfig func() *config.Config, vault *secrets.Vault) (*Redactor, error) {
 	r := &Redactor{getConfig: getConfig}
 	if vault != nil {
@@ -57,6 +74,14 @@ func NewRedactor(getConfig func() *config.Config, vault *secrets.Vault) (*Redact
 	return r, nil
 }
 
+// ReloadFromVault snapshots all secrets from vault, compiles a new
+// Aho-Corasick [Matcher], and atomically swaps it onto r.
+//
+// In the proxy, `internal/daemon` calls ReloadFromVault on config/SIGHUP reload
+// so newly added or rotated vault secrets are redacted without restarting.
+//
+// A nil vault is a no-op returning nil. If `vault.Snapshot()` fails, the
+// existing matcher remains active and the error is returned.
 func (r *Redactor) ReloadFromVault(vault *secrets.Vault) error {
 	if vault == nil {
 		return nil
@@ -72,12 +97,37 @@ func (r *Redactor) ReloadFromVault(vault *secrets.Vault) error {
 	return nil
 }
 
+// Name returns the interceptor identifier `"dlp"`.
+//
+// In the proxy, [interceptor.Pipeline] uses Name for logging, audit
+// attribution, and diagnostics.
+//
+// This value is constant and does not allocate.
 func (r *Redactor) Name() string { return "dlp" }
 
+// OnRequest is a pass-through that always returns [core.ActionAllow].
+//
+// In the proxy, DLP inspects outbound tool responses rather than inbound
+// requests, so this satisfies [core.Interceptor] on the forward pipeline pass.
+//
+// Inbound argument inspection and secret-reference checks are handled by
+// `internal/inspector` and `internal/taint`.
 func (r *Redactor) OnRequest(_ context.Context, _ *core.CallContext) core.Decision {
 	return core.Decision{Action: core.ActionAllow}
 }
 
+// OnResponse enforces `MaxResponseBytes` and recursively redacts vault
+// secrets, credential regexes, and high-entropy tokens in `resp.Result`.
+//
+// In the proxy, OnResponse runs in the reverse pass of [interceptor.Pipeline]
+// after `internal/sanitizer` and before `internal/session` and `internal/taint`,
+// allowing downstream interceptors to observe `call.DynamicSensitivity` and
+// `call.Labels["dlp_redacted"]`.
+//
+// Oversized payloads return [core.ActionDeny] with [core.ErrCodeResponseBlocked]
+// (-32004). Disabled config, empty results, or non-JSON / multi-value payloads
+// fail open with [core.ActionAllow]. JSON numbers are preserved via `UseNumber`
+// and HTML escaping is disabled when re-encoding mutated results.
 func (r *Redactor) OnResponse(_ context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
 	if resp == nil || len(resp.Result) == 0 {
 		return core.Decision{Action: core.ActionAllow}
@@ -152,7 +202,15 @@ func (r *Redactor) OnResponse(_ context.Context, call *core.CallContext, resp *c
 	}
 }
 
-// RedactText applies Vault Aho-Corasick and credential regex redaction to a plain string.
+// RedactText applies vault Aho-Corasick, credential regex, and high-entropy
+// token redaction to a plain string.
+//
+// In the proxy, `internal/daemon` passes RedactText as a scrubber callback to
+// `internal/hitl` and `internal/multiplexer` so error and denial reasons do not
+// expose secrets to clients or audit logs.
+//
+// RedactText is safe to call on a nil receiver or empty string and uses a
+// fixed entropy threshold of 4.5 bits/char without reading `getConfig`.
 func (r *Redactor) RedactText(s string) string {
 	if r == nil || s == "" {
 		return s
