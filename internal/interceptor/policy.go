@@ -10,12 +10,26 @@ import (
 	"github.com/ADPer0705/outpost/internal/core"
 )
 
-// EvaluatePolicy resolves whether a client can invoke a specific upstream tool.
+// EvaluatePolicy resolves whether clientID may invoke tool on upstream
+// under the loaded [config.Config] without enforcing a compiled `max_tier` cap.
+//
+// Used by `internal/cli` (`outpost policy check`) for offline policy dry-runs;
+// runtime enforcement paths call [EvaluatePolicyWithTier] so compiled
+// [core.BlastRadius] limits are checked.
 func EvaluatePolicy(cfg *config.Config, clientID, upstream, tool string) control.PolicyCheckResponse {
 	return EvaluatePolicyWithTier(cfg, clientID, upstream, tool, "")
 }
 
-// EvaluatePolicyWithTier resolves access policy including optional compiled BlastRadius limits.
+// EvaluatePolicyWithTier resolves access policy for `(clientID, upstream, tool)`
+// while enforcing optional compiled [core.BlastRadius] `max_tier` limits.
+//
+// Called online by [PolicyInterceptor.OnRequest] (on `tools/call`) and by
+// `internal/multiplexer` (`tools/list` capability filtering). Evaluates
+// `profile.Rules` in declaration order using glob matching on `Upstream` and
+// `Tools`, fails closed on unknown clients, undefined profiles, or invalid
+// `max_tier` strings, and falls back to `profile.Default` (`"deny"` if
+// unrecognized). Note: `PolicyCheckResponse.Allowed` is `true` for both
+// `"allow"` and `"ask"` actions; inspect `Action` to distinguish HITL gating.
 func EvaluatePolicyWithTier(cfg *config.Config, clientID, upstream, tool string, compiledTier core.BlastRadius) control.PolicyCheckResponse {
 	var profileName string
 	for _, c := range cfg.Auth.Clients {
