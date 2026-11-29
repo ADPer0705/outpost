@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -37,29 +38,52 @@ func GenerateTOTPSecret() (string, error) {
 
 // FormatOTPAuthURI returns an `otpauth://totp/...` provisioning URI (SHA-1,
 // 6 digits, 30s period, issuer `"Outpost"`) suitable for authenticator apps or
-// QR enrollment. Defaults empty account to `"admin"`.
+// QR enrollment. Defaults blank account to `"admin"` and escapes both account
+// and secret for URI safety.
 //
 // Called by `internal/cli` (`outpost totp init`).
 func FormatOTPAuthURI(secret, account string) string {
+	account = strings.TrimSpace(account)
 	if account == "" {
 		account = "admin"
 	}
-	return fmt.Sprintf("otpauth://totp/Outpost:%s?secret=%s&issuer=Outpost&algorithm=SHA1&digits=6&period=30", account, secret)
+	return fmt.Sprintf(
+		"otpauth://totp/Outpost:%s?secret=%s&issuer=Outpost&algorithm=SHA1&digits=6&period=30",
+		url.PathEscape(account),
+		url.QueryEscape(strings.TrimSpace(secret)),
+	)
 }
 
-// ComputeCode computes the 6-digit RFC 6238 SHA-1 TOTP code for the Base32
-// secret at timestamp now.
+// ComputeCode computes the 6-digit RFC 6238 SHA-1 TOTP code for the non-empty
+// Base32 secret at timestamp now (must not be before the Unix epoch).
 //
 // Primarily used in tests and verification helpers.
 func ComputeCode(secret string, now time.Time) (string, error) {
-	clean := strings.ToUpper(strings.TrimSpace(secret))
-	clean = strings.TrimRight(clean, "=")
-	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(clean)
+	if now.Unix() < 0 {
+		return "", errors.New("TOTP timestamp before Unix epoch")
+	}
+	key, err := decodeBase32Secret(secret)
 	if err != nil {
-		return "", fmt.Errorf("invalid base32 TOTP secret: %w", err)
+		return "", err
 	}
 	counter := uint64(now.Unix() / int64(totpPeriod.Seconds()))
 	return hotp(key, counter), nil
+}
+
+func decodeBase32Secret(secret string) ([]byte, error) {
+	clean := strings.ToUpper(strings.TrimSpace(secret))
+	clean = strings.TrimRight(clean, "=")
+	if clean == "" {
+		return nil, errors.New("TOTP secret is empty")
+	}
+	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(clean)
+	if err != nil {
+		return nil, fmt.Errorf("invalid base32 TOTP secret: %w", err)
+	}
+	if len(key) == 0 {
+		return nil, errors.New("TOTP secret is empty")
+	}
+	return key, nil
 }
 
 func hotp(key []byte, counter uint64) string {
@@ -82,7 +106,7 @@ func hotp(key []byte, counter uint64) string {
 // already accepted for the same time step.
 //
 // Constructed via [NewTOTPVerifier] and owned by [Gate] for second-factor
-// verification in [Gate.Decide]. Safe for concurrent use.
+// verification in [Gate.Decide]. Safe for concurrent use and zero-value safe.
 type ReplayProtectedVerifier struct {
 	mu   sync.Mutex
 	used map[string]int64
@@ -95,28 +119,35 @@ func NewTOTPVerifier() *ReplayProtectedVerifier {
 	return &ReplayProtectedVerifier{used: make(map[string]int64)}
 }
 
-// Verify validates that code is a 6-digit TOTP token matching Base32 secret
-// within `+-1` 30-second step of now, using constant-time comparison and
-// recording accepted `(step, code)` pairs to block replay attacks. Expired
-// replay entries older than 5 steps are pruned on each call.
+// Verify validates that code is a 6-ASCII-digit TOTP token matching non-empty
+// Base32 secret within `+-1` 30-second step of now, using constant-time
+// comparison and recording accepted `(step, code)` pairs to block replay
+// attacks. Expired replay entries older than 5 steps are pruned on each call.
 //
 // Called by [Gate.Decide] when approving a `RequiresOTP` suspension.
 func (v *ReplayProtectedVerifier) Verify(secret, code string, now time.Time) error {
+	if v == nil {
+		return errors.New("TOTP verifier is nil")
+	}
 	code = strings.TrimSpace(code)
-	if len(code) != 6 {
+	if !isSixDigits(code) {
 		return errors.New("TOTP code must be 6 digits")
 	}
-	clean := strings.ToUpper(strings.TrimSpace(secret))
-	clean = strings.TrimRight(clean, "=")
-	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(clean)
+	if now.Unix() < 0 {
+		return errors.New("TOTP timestamp before Unix epoch")
+	}
+	key, err := decodeBase32Secret(secret)
 	if err != nil {
-		return fmt.Errorf("invalid base32 TOTP secret: %w", err)
+		return err
 	}
 
 	curStep := now.Unix() / int64(totpPeriod.Seconds())
 
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.used == nil {
+		v.used = make(map[string]int64)
+	}
 	for k, step := range v.used {
 		if step < curStep-5 {
 			delete(v.used, k)
@@ -139,4 +170,16 @@ func (v *ReplayProtectedVerifier) Verify(secret, code string, now time.Time) err
 		}
 	}
 	return errors.New("invalid TOTP code")
+}
+
+func isSixDigits(s string) bool {
+	if len(s) != 6 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

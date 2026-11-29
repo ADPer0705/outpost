@@ -27,26 +27,31 @@
 // # Yield-and-resume lifecycle & TOTP verification
 //
 // When [Gate.WaitApproval] suspends a call:
-//  1. It scrubs and truncates (1024-byte cap) the call arguments, records a
-//     `"SUSPEND"` [audit.Event] when `auditLog` is configured, registers a
-//     [control.PendingApprovalView] keyed by a random `apr_<12-hex>` ID, and
-//     optionally spawns `notify-send` (`HITLConfig.NotifyDesktop`).
+//  1. It scrubs both arguments and `reason` (when a scrubber is configured),
+//     truncates arguments on a UTF-8 boundary (1024-byte cap), enforces a
+//     256-entry pending approval cap (failing closed), records a `"SUSPEND"`
+//     [audit.Event] when `auditLog` is configured, registers a
+//     [control.PendingApprovalView] keyed by a unique random `apr_<12-hex>` ID,
+//     and optionally spawns `notify-send` (`HITLConfig.NotifyDesktop`).
 //  2. It blocks waiting on one of three outcomes: an operator decision from
 //     [Gate.Decide], expiration of `HITLConfig.Timeout` (default `120s`), or
 //     caller `ctx` cancellation (timeout/cancel fail closed with
 //     [core.ErrCodeHITLRejected]).
 //
 // When `requiresOTP && cfg.Security.HITL.RequireTOTPForDestructive` is true,
-// approving via [Gate.Decide] verifies a 6-digit RFC 6238 SHA-1 TOTP code
-// against [VaultTOTPKey] in [secrets.Vault] using [ReplayProtectedVerifier]
-// (`+-1` 30-second step skew, single-use replay rejection). Denying an
-// approval never requires a TOTP code so operators can immediately abort
-// suspicious calls.
+// approving via [Gate.Decide] verifies a 6-ASCII-digit RFC 6238 SHA-1 TOTP
+// code against a non-empty [VaultTOTPKey] secret in [secrets.Vault] using
+// [ReplayProtectedVerifier] (`+-1` 30-second step skew, single-use replay
+// rejection). Denying an approval never requires a TOTP code so operators can
+// immediately abort suspicious calls.
 //
 // # Concurrency and contributor notes
 //
-// [Gate] and [ReplayProtectedVerifier] are safe for concurrent use across
-// request goroutines and control-plane handlers. `Gate.now` (`time.Now` by
-// default) can be overridden in tests for deterministic expiry and TOTP step
-// verification.
+// [Gate] and [ReplayProtectedVerifier] are nil-safe, zero-value safe, and safe
+// for concurrent use across request goroutines and control-plane handlers.
+// Resolution state (`resolved`) is synchronized under `Gate.mu` so concurrent
+// [Gate.Decide] calls and [Gate.WaitApproval] timeouts/cancellations never
+// split-brain on whether a call was approved or rejected. `Gate.now`
+// (`time.Now` by default) can be overridden in tests for deterministic expiry
+// and TOTP step verification.
 package hitl

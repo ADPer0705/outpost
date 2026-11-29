@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sort"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ADPer0705/outpost/internal/audit"
 	"github.com/ADPer0705/outpost/internal/config"
@@ -17,14 +19,21 @@ import (
 	"github.com/ADPer0705/outpost/internal/secrets"
 )
 
+const (
+	defaultHITLTimeout   = 120 * time.Second
+	maxPendingApprovals  = 256
+	maxRedactedArgsBytes = 1024
+)
+
 type approvalResult struct {
 	approved bool
 	reason   string
 }
 
 type pendingEntry struct {
-	view control.PendingApprovalView
-	ch   chan approvalResult
+	view     control.PendingApprovalView
+	ch       chan approvalResult
+	resolved bool
 }
 
 // Gate implements the Human-In-The-Loop (HITL) "Yield & Resume" circuit
@@ -33,8 +42,8 @@ type pendingEntry struct {
 // Constructed by `internal/daemon` (`daemon.New`) via [NewGate], attached to
 // `internal/multiplexer` (`Multiplexer.SetSecurityHooks`), and queried/resolved
 // over `internal/control` (`GET /v1/approvals` and
-// `POST /v1/approvals/{id}/decide`). Safe for concurrent use across request
-// goroutines and control-plane handlers.
+// `POST /v1/approvals/{id}/decide`). Safe for concurrent use and nil-receiver /
+// zero-value safe.
 type Gate struct {
 	getConfig func() *config.Config
 	vault     *secrets.Vault
@@ -42,6 +51,7 @@ type Gate struct {
 	scrubber  func(string) string
 	verifier  *ReplayProtectedVerifier
 	now       func() time.Time
+	notifyFn  func(control.PendingApprovalView)
 
 	mu      sync.Mutex
 	pending map[string]*pendingEntry
@@ -50,7 +60,8 @@ type Gate struct {
 // NewGate constructs a [Gate] using getConfig for live [config.HITLConfig]
 // lookups, vault for [VaultTOTPKey] retrieval, auditLog for recording
 // `"SUSPEND"` events, and an optional scrubber (such as `dlp.Redactor.RedactText`)
-// to redact sensitive arguments before exposing them to operators.
+// to redact sensitive arguments and suspension reasons before exposing them to
+// operators.
 //
 // Called by `internal/daemon.New` at startup.
 func NewGate(getConfig func() *config.Config, vault *secrets.Vault, auditLog *audit.Logger, scrubber func(string) string) *Gate {
@@ -61,15 +72,42 @@ func NewGate(getConfig func() *config.Config, vault *secrets.Vault, auditLog *au
 		scrubber:  scrubber,
 		verifier:  NewTOTPVerifier(),
 		now:       time.Now,
+		notifyFn:  sendDesktopNotification,
 		pending:   make(map[string]*pendingEntry),
 	}
 }
 
+func (g *Gate) nowFn() time.Time {
+	if g != nil && g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
+func (g *Gate) configOrDefault() *config.Config {
+	if g != nil && g.getConfig != nil {
+		if cfg := g.getConfig(); cfg != nil {
+			return cfg
+		}
+	}
+	return &config.Config{}
+}
+
+func (g *Gate) verifierLocked() *ReplayProtectedVerifier {
+	if g.verifier == nil {
+		g.verifier = NewTOTPVerifier()
+	}
+	return g.verifier
+}
+
 // SetVault replaces the [secrets.Vault] used to fetch [VaultTOTPKey] during
-// [Gate.Decide].
+// [Gate.Decide]. Nil-receiver safe.
 //
 // Called by `internal/daemon` (`Daemon.Reload`) on `SIGHUP` or `POST /v1/reload`.
 func (g *Gate) SetVault(v *secrets.Vault) {
+	if g == nil {
+		return
+	}
 	g.mu.Lock()
 	g.vault = v
 	g.mu.Unlock()
@@ -81,13 +119,33 @@ func (g *Gate) SetVault(v *secrets.Vault) {
 //
 // Implements `multiplexer.ApprovalWaiter` and is called by
 // `internal/multiplexer` when `interceptor.Pipeline.RunRequest` returns
-// [core.ActionSuspend]. Records a `"SUSPEND"` [audit.Event], optionally sends a
-// desktop notification via `notify-send`, and returns [core.ActionAllow] on
-// approval or [core.ActionDeny] ([core.ErrCodeHITLRejected]) on rejection,
-// timeout, or caller disconnect.
+// [core.ActionSuspend]. It scrubs both arguments and reason when a scrubber is
+// configured, truncates arguments on a UTF-8 boundary (1024 bytes), caps
+// concurrent pending requests at 256 (failing closed), records a `"SUSPEND"`
+// [audit.Event], optionally sends a desktop notification via `notify-send`,
+// and synchronizes resolution with [Gate.Decide] under `g.mu` so concurrent
+// decisions and timeouts never disagree.
 func (g *Gate) WaitApproval(ctx context.Context, call *core.CallContext, reason string, requiresOTP bool) core.Decision {
-	cfg := g.getConfig()
-	timeout := 120 * time.Second
+	if g == nil {
+		return core.Decision{
+			Action: core.ActionDeny,
+			Code:   core.ErrCodeHITLRejected,
+			Reason: "HITL gate unavailable",
+		}
+	}
+	if call == nil {
+		return core.Decision{
+			Action: core.ActionDeny,
+			Code:   core.ErrCodeHITLRejected,
+			Reason: "HITL approval rejected: missing call context",
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	cfg := g.configOrDefault()
+	timeout := defaultHITLTimeout
 	if cfg.Security.HITL.Timeout != "" {
 		if d, err := time.ParseDuration(cfg.Security.HITL.Timeout); err == nil && d > 0 {
 			timeout = d
@@ -95,16 +153,40 @@ func (g *Gate) WaitApproval(ctx context.Context, call *core.CallContext, reason 
 	}
 
 	rawArgs := string(call.Arguments)
-	if g.scrubber != nil && rawArgs != "" {
-		rawArgs = g.scrubber(rawArgs)
+	scrubbedReason := reason
+	if g.scrubber != nil {
+		if rawArgs != "" {
+			rawArgs = g.scrubber(rawArgs)
+		}
+		if scrubbedReason != "" {
+			scrubbedReason = g.scrubber(scrubbedReason)
+		}
 	}
-	if len(rawArgs) > 1024 {
-		rawArgs = rawArgs[:1024] + "..."
-	}
+	rawArgs = truncateUTF8(rawArgs, maxRedactedArgsBytes)
 
-	now := g.now().UTC()
-	id := newApprovalID()
-	entry := &pendingEntry{
+	now := g.nowFn().UTC()
+	var id string
+	var entry *pendingEntry
+
+	g.mu.Lock()
+	if g.pending == nil {
+		g.pending = make(map[string]*pendingEntry)
+	}
+	if len(g.pending) >= maxPendingApprovals {
+		g.mu.Unlock()
+		return core.Decision{
+			Action: core.ActionDeny,
+			Code:   core.ErrCodeHITLRejected,
+			Reason: "too many pending HITL approvals",
+		}
+	}
+	for {
+		id = newApprovalID()
+		if _, exists := g.pending[id]; !exists {
+			break
+		}
+	}
+	entry = &pendingEntry{
 		view: control.PendingApprovalView{
 			ID:           id,
 			TraceID:      call.TraceID,
@@ -114,21 +196,22 @@ func (g *Gate) WaitApproval(ctx context.Context, call *core.CallContext, reason 
 			Tool:         call.ToolName,
 			RedactedArgs: rawArgs,
 			Tier:         string(call.CompiledTier),
-			Reason:       reason,
+			Reason:       scrubbedReason,
 			RequiresOTP:  requiresOTP && cfg.Security.HITL.RequireTOTPForDestructive,
 			CreatedAt:    now,
 			ExpiresAt:    now.Add(timeout),
 		},
 		ch: make(chan approvalResult, 1),
 	}
-
-	g.mu.Lock()
 	g.pending[id] = entry
 	g.mu.Unlock()
 
 	defer func() {
 		g.mu.Lock()
-		delete(g.pending, id)
+		if !entry.resolved {
+			entry.resolved = true
+			delete(g.pending, id)
+		}
 		g.mu.Unlock()
 	}()
 
@@ -144,12 +227,16 @@ func (g *Gate) WaitApproval(ctx context.Context, call *core.CallContext, reason 
 			Tool:      call.ToolName,
 			Tier:      string(call.CompiledTier),
 			Verdict:   "SUSPEND",
-			Reason:    fmt.Sprintf("awaiting HITL approval id=%s: %s", id, reason),
+			Reason:    fmt.Sprintf("awaiting HITL approval id=%s: %s", id, scrubbedReason),
 		})
 	}
 
 	if cfg.Security.HITL.NotifyDesktop {
-		go sendDesktopNotification(entry.view)
+		notify := g.notifyFn
+		if notify == nil {
+			notify = sendDesktopNotification
+		}
+		go notify(entry.view)
 	}
 
 	timer := time.NewTimer(timeout)
@@ -157,21 +244,32 @@ func (g *Gate) WaitApproval(ctx context.Context, call *core.CallContext, reason 
 
 	select {
 	case res := <-entry.ch:
-		if res.approved {
-			return core.Decision{Action: core.ActionAllow, Reason: "HITL approved: " + id}
-		}
-		denyMsg := "HITL rejected"
-		if res.reason != "" {
-			denyMsg += ": " + res.reason
-		}
-		return core.Decision{Action: core.ActionDeny, Code: core.ErrCodeHITLRejected, Reason: denyMsg}
+		return decisionFromResult(id, res)
 	case <-timer.C:
+		g.mu.Lock()
+		if entry.resolved {
+			g.mu.Unlock()
+			res := <-entry.ch
+			return decisionFromResult(id, res)
+		}
+		entry.resolved = true
+		delete(g.pending, id)
+		g.mu.Unlock()
 		return core.Decision{
 			Action: core.ActionDeny,
 			Code:   core.ErrCodeHITLRejected,
 			Reason: fmt.Sprintf("HITL approval %s timed out after %s", id, timeout),
 		}
 	case <-ctx.Done():
+		g.mu.Lock()
+		if entry.resolved {
+			g.mu.Unlock()
+			res := <-entry.ch
+			return decisionFromResult(id, res)
+		}
+		entry.resolved = true
+		delete(g.pending, id)
+		g.mu.Unlock()
 		return core.Decision{
 			Action: core.ActionDeny,
 			Code:   core.ErrCodeHITLRejected,
@@ -180,26 +278,47 @@ func (g *Gate) WaitApproval(ctx context.Context, call *core.CallContext, reason 
 	}
 }
 
+func decisionFromResult(id string, res approvalResult) core.Decision {
+	if res.approved {
+		return core.Decision{Action: core.ActionAllow, Reason: "HITL approved: " + id}
+	}
+	denyMsg := "HITL rejected"
+	if res.reason != "" {
+		denyMsg += ": " + res.reason
+	}
+	return core.Decision{Action: core.ActionDeny, Code: core.ErrCodeHITLRejected, Reason: denyMsg}
+}
+
 // List returns redacted snapshots of all currently suspended tool calls sorted
-// oldest-first by creation timestamp.
+// oldest-first by creation timestamp (with approval ID as a deterministic
+// tie-breaker). Nil-receiver safe.
 //
 // Called by `internal/daemon` (`Daemon.ListApprovals`) to serve
 // `GET /v1/approvals` (`outpost approvals ls`).
 func (g *Gate) List() []control.PendingApprovalView {
+	if g == nil {
+		return nil
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	out := make([]control.PendingApprovalView, 0, len(g.pending))
 	for _, p := range g.pending {
-		out = append(out, p.view)
+		if !p.resolved {
+			out = append(out, p.view)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].ID < out[j].ID
+		}
 		return out[i].CreatedAt.Before(out[j].CreatedAt)
 	})
 	return out
 }
 
 // Decide resolves a pending approval request identified by id, unblocking the
-// corresponding [Gate.WaitApproval] goroutine.
+// corresponding [Gate.WaitApproval] goroutine atomically under `g.mu` so a
+// timed-out or cancelled request is never reported as resolved.
 //
 // Called by `internal/daemon` (`Daemon.DecideApproval`) to serve
 // `POST /v1/approvals/{id}/decide` (`outpost approve` and `outpost deny`).
@@ -207,15 +326,22 @@ func (g *Gate) List() []control.PendingApprovalView {
 // is verified against [VaultTOTPKey] via [ReplayProtectedVerifier.Verify] before
 // resolving. Denials (`approve == false`) do not require an OTP code.
 func (g *Gate) Decide(id string, approve bool, otpCode, reason string) error {
-	g.mu.Lock()
-	entry, ok := g.pending[id]
-	vault := g.vault
-	g.mu.Unlock()
-	if !ok {
-		return fmt.Errorf("approval %q not found or already resolved", id)
+	if g == nil {
+		return errors.New("HITL gate unavailable")
 	}
 
-	if approve && entry.view.RequiresOTP {
+	g.mu.Lock()
+	entry, ok := g.pending[id]
+	if !ok || entry.resolved {
+		g.mu.Unlock()
+		return fmt.Errorf("approval %q not found or already resolved", id)
+	}
+	vault := g.vault
+	requiresOTP := entry.view.RequiresOTP
+	verifier := g.verifierLocked()
+	g.mu.Unlock()
+
+	if approve && requiresOTP {
 		if vault == nil {
 			return fmt.Errorf("TOTP required for %s but vault is unavailable", id)
 		}
@@ -223,17 +349,33 @@ func (g *Gate) Decide(id string, approve bool, otpCode, reason string) error {
 		if err != nil {
 			return fmt.Errorf("TOTP required for %s: secret not initialized (run `outpost totp init`)", id)
 		}
-		if err := g.verifier.Verify(secret, otpCode, g.now()); err != nil {
+		if err := verifier.Verify(secret, otpCode, g.nowFn()); err != nil {
 			return fmt.Errorf("TOTP verification failed: %w", err)
 		}
 	}
 
-	select {
-	case entry.ch <- approvalResult{approved: approve, reason: reason}:
-	default:
-		return fmt.Errorf("approval %q already decided", id)
+	g.mu.Lock()
+	cur, ok := g.pending[id]
+	if !ok || cur != entry || entry.resolved {
+		g.mu.Unlock()
+		return fmt.Errorf("approval %q not found or already resolved", id)
 	}
+	entry.resolved = true
+	delete(g.pending, id)
+	entry.ch <- approvalResult{approved: approve, reason: reason}
+	g.mu.Unlock()
 	return nil
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 func sendDesktopNotification(v control.PendingApprovalView) {
@@ -250,7 +392,7 @@ func sendDesktopNotification(v control.PendingApprovalView) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_ = exec.CommandContext(ctx, bin, "-u", "critical", title, body).Run()
+	_ = exec.CommandContext(ctx, bin, "-u", "critical", "--", title, body).Run()
 }
 
 func newApprovalID() string {
