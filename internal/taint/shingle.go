@@ -1,10 +1,14 @@
 package taint
 
 import (
-	"hash/fnv"
 	"regexp"
 	"strings"
 	"unicode"
+)
+
+const (
+	fnvOffset64 = 14695981039346656037
+	fnvPrime64  = 1099511628211
 )
 
 var (
@@ -96,7 +100,7 @@ func ExtractShingles(s string) []uint64 {
 	}
 
 	// 2. Sliding 24-char shingles (step 4 for compact memory while guaranteeing
-	//    containment hit on any >=28-char verbatim excerpt).
+	//    containment hit on any >=39-char verbatim excerpt).
 	if len(norm) >= 24 {
 		charHashes := make([]uint64, 0, (len(norm)-24)/4+1)
 		for i := 0; i <= len(norm)-24; i += 4 {
@@ -157,14 +161,18 @@ func winnow(hashes []uint64, w int) []uint64 {
 }
 
 func fnv64a(s string) uint64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(s))
-	return h.Sum64()
+	h := uint64(fnvOffset64)
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= fnvPrime64
+	}
+	return h
 }
 
 // ExtractEntities pulls deduplicated sensitive structured literals (prefixed API
-// tokens, `key=value` secret assignments, emails, and RFC 1918 private IPv4
-// addresses with compact length >= 10) from s after stripping DLP placeholders.
+// tokens, `key=value` secret assignments with trailing sentence punctuation
+// trimmed, emails, and RFC 1918 private IPv4 addresses with compact length
+// >= 10) from s after stripping DLP placeholders.
 //
 // Called by [Store.OnResponse] to seed Tier-1 exact, Base64, and Salami
 // entity tracking.
@@ -189,7 +197,7 @@ func ExtractEntities(s string) []string {
 	}
 	for _, sub := range keyValRe.FindAllStringSubmatch(clean, -1) {
 		if len(sub) > 1 {
-			add(sub[1])
+			add(strings.TrimRight(sub[1], ".,;:"))
 		}
 	}
 	for _, m := range emailRe.FindAllString(clean, -1) {

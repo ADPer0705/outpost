@@ -54,7 +54,8 @@ func SplitClauses(s string) []string {
 }
 
 // AsymmetricMaxSim returns the maximum pairwise cosine similarity across all
-// query clause vectors and stored document clause vectors (`max_{q,d} cos(q, d)`).
+// query clause vectors and stored document clause vectors (`max_{q,d} cos(q, d)`),
+// returning 0 when vectors are empty, mismatched in length, or contain NaN/Inf.
 //
 // Used in Tier-2 semantic exfiltration detection on `ExfilSink` tool calls.
 func AsymmetricMaxSim(queries, docs [][]float32) float64 {
@@ -85,15 +86,28 @@ func cosine(a, b []float32) float64 {
 	if na == 0 || nb == 0 {
 		return 0
 	}
-	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+	sim := dot / (math.Sqrt(na) * math.Sqrt(nb))
+	if math.IsNaN(sim) || math.IsInf(sim, 0) {
+		return 0
+	}
+	return sim
 }
 
 func evaluateSemanticMaxSim(ctx context.Context, emb SemanticEmbedder, outboundTexts []string, docVecs [][]float32, tCfg config.TaintConfig) core.Decision {
 	var queryClauses []string
+	seenClauses := make(map[string]struct{})
 	for _, txt := range outboundTexts {
-		queryClauses = append(queryClauses, SplitClauses(txt)...)
+		for _, cl := range SplitClauses(txt) {
+			if _, dup := seenClauses[cl]; dup {
+				continue
+			}
+			seenClauses[cl] = struct{}{}
+			queryClauses = append(queryClauses, cl)
+			if len(queryClauses) >= maxClausesPerCall {
+				break
+			}
+		}
 		if len(queryClauses) >= maxClausesPerCall {
-			queryClauses = queryClauses[:maxClausesPerCall]
 			break
 		}
 	}

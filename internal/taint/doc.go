@@ -17,7 +17,7 @@
 //     to extract raw and recursively decoded argument variants (URL, Base64,
 //     Hex, HTML entities, nested JSON) before matching.
 //   - `internal/session`: reuses [ExtractJSONText] to flatten MCP JSON-RPC
-//     results into readable prose.
+//     results into deterministically ordered prose.
 //   - `internal/config` & `internal/core`: reads [config.TaintConfig]
 //     (`Enabled`, `SemanticSuspendThreshold`, `SemanticBlockThreshold`) per
 //     call via `getConfig()` and returns [core.Decision] ([core.ActionAllow],
@@ -32,27 +32,35 @@
 // via [ExtractEntities], and—when effective sensitivity (`max(UpstreamSensitivity,
 // DynamicSensitivity)`) is at least [core.SensitivityConfidential]—ingests
 // Winnowing shingles ([ExtractShingles], 5-word and stride-4 24-byte windows
-// with window `w=4`) and optional Tier-2 clause embeddings ([SplitClauses]).
+// with window `w=4`, monotonic sensitivity tracking) and optional Tier-2
+// clause embeddings ([SplitClauses]).
 //
 // Egress ([Store.OnRequest]): evaluates `tools/call` requests whenever
 // `call.ExfilSink` is true or `call.CompiledTier >= core.Tier1Write`:
-//  1. Tier-1 entities, Base64, and Salami buffers (`< 1 ms`): matches
-//     normalized, separator-stripped compact (`>= 10` chars), and Base64
-//     variants of tracked entities against both individual argument variants
-//     and per-upstream cumulative Salami drip buffers (`64 KiB` bounded).
+//  1. Tier-1 entities, Base64, and Salami buffers (`< 1 ms`): matches normalized,
+//     separator-stripped compact (`>= 10` chars), and unpadded standard/URL
+//     Base64 (`RawStdEncoding` / `RawURLEncoding`) variants of tracked entities
+//     against precomputed argument variants and per-upstream cumulative Salami
+//     drip buffers (`64 KiB` UTF-8-bounded). Cumulative buffers are committed
+//     only when Tier-1 checks allow the call so denied attempts never poison
+//     subsequent benign calls.
 //  2. Tier-1 Winnowing shingle containment: blocks on `>= 2` matching
 //     fingerprints, or `>= 1` fingerprint sourced from [core.SensitivitySecret].
 //  3. Tier-2 clause-window [AsymmetricMaxSim]: runs only on `ExfilSink` calls
-//     when [SemanticEmbedder] is configured and healthy; cosine similarity
+//     when [SemanticEmbedder] is configured and healthy (deduplicating query
+//     clauses across variants before the 64-clause cap); cosine similarity
 //     `>= 0.88` returns [core.ActionDeny] and `>= 0.80` returns
 //     [core.ActionSuspend] for HITL operator approval.
 //
 // # Bounds, concurrency, and contributor notes
 //
-// Per-session state is bounded at 512 entities, 4096 shingles, 64 KiB per
-// upstream Salami buffer (`sinkStream`, `compactSink`), 256 semantic vectors
-// (FIFO eviction), and a 30-minute idle session TTL.
+// State is bounded at 1024 active sessions, 512 entities per session, 4096
+// shingles per session, 64 KiB per upstream Salami buffer (`sinkStream`,
+// `compactSink`), 256 semantic vectors (FIFO eviction), and a 30-minute idle
+// session TTL enforced across both [Store.OnRequest] and [Store.OnResponse].
 //
-// [Store] guards `sessions` and `embedder` with a `sync.Mutex` while running
-// [SemanticEmbedder.EmbedClauses] calls lock-free.
+// [Store] is nil-safe and safe for concurrent use: normalization, compacting,
+// query shingling, and [SemanticEmbedder.EmbedClauses] calls run outside
+// `s.mu`, and async Tier-2 embedding writes check session pointer identity so
+// cleared sessions are never resurrected after [Store.ResetSession].
 package taint
