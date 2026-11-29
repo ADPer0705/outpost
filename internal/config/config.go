@@ -12,7 +12,7 @@ import (
 // Config is the root configuration structure mapped from `outpost.yaml`.
 //
 // Used by internal/daemon (at startup and live reload via a `func() *Config`
-// provider), internal/staticaudit (pre-boot security checks), internal/cli
+// provider), internal/preflight (pre-boot security checks), internal/cli
 // commands (`init`, `client`, `policy`, `secret`, `tofu`, `doctor`, `audit`,
 // `audit-config`), and runtime pipeline stages (`ingress`, `interceptor`,
 // `ratelimit`, `inspector`, `taint`, `session`, `dlp`, `hitl`, `multiplexer`).
@@ -34,11 +34,11 @@ type Config struct {
 //
 // Used by internal/ingress ([HTTPHandler] host/origin validation, request size
 // ceiling, and session enforcement), internal/daemon (binding the HTTP server
-// and control socket), and internal/staticaudit.
+// and control socket), and internal/preflight.
 //
 // Security note: if `Listen` binds to a non-loopback address (anything other
 // than `127.0.0.1`, `localhost`, or `::1`) without at least one entry in
-// `AllowedHosts`, `internal/staticaudit` emits a `HIGH` `NON_LOOPBACK_INGRESS`
+// `AllowedHosts`, `internal/preflight` emits a `HIGH` `NON_LOOPBACK_INGRESS`
 // finding. `MaxBodyBytes` falls back to 4 MiB in `internal/ingress` when <= 0.
 type ServerConfig struct {
 	Listen           string   `yaml:"listen"`
@@ -91,7 +91,7 @@ type ClientConfig struct {
 // `secret://` references in `Env`/`Headers`), internal/transport, internal/sandbox,
 // internal/compiler & internal/discovery (tool risk compilation),
 // internal/multiplexer (lattice taint tracking), internal/broker (OAuth), and
-// internal/staticaudit.
+// internal/preflight.
 //
 // Reader notes:
 //   - `Trust` (`"trusted"` | `"semi_trusted"` | `"untrusted"`) and
@@ -154,12 +154,12 @@ type OAuthConfig struct {
 //
 // Used by internal/sandbox (`Manager.PrepareCommand`), internal/compiler
 // (determining network-exfiltration posture), internal/inspector (checking
-// `ROBinds`/`RWBinds` path containment), and internal/staticaudit.
+// `ROBinds`/`RWBinds` path containment), and internal/preflight.
 //
 // Reader notes:
 //   - `Seccomp` and `Landlock` are `*bool` defaulting to `true` via [BoolVal]
 //     when omitted (`Landlock` activates when the kernel supports Landlock ABI).
-//   - `internal/staticaudit` raises `CRITICAL` findings for `stdio` upstreams
+//   - `internal/preflight` raises `CRITICAL` findings for `stdio` upstreams
 //     with `Enabled: false` (`UNSANDBOXED_STDIO`), interpreter commands with
 //     unrestricted network (`TOXIC_EXEC_NETWORK_COMBO`), or broad/sensitive
 //     `RWBinds` (`BROAD_RW_BIND`).
@@ -193,10 +193,10 @@ type LifecycleConfig struct {
 // before falling back to `Default` (`"allow"` | `"deny"` | `"ask"`).
 //
 // Used by internal/interceptor ([EvaluatePolicyWithTier]), internal/cli
-// (`policy check`), and internal/staticaudit (flags `"allow"` defaults as
+// (`policy check`), and internal/preflight (flags `"allow"` defaults as
 // `HIGH` `DEFAULT_ALLOW_POLICY`).
 type PolicyProfile struct {
-	Default string       `yaml:"default"` // "allow" | "deny"
+	Default string       `yaml:"default"` // "allow" | "deny" | "ask"
 	Rules   []PolicyRule `yaml:"rules"`
 }
 
@@ -231,7 +231,7 @@ type ObservabilityConfig struct {
 // Used by internal/daemon (boot gating and subsystem wiring) and individual
 // security packages (`tofu`, `dlp`, `taint`, `detector`, `hitl`, `ratelimit`,
 // `audit`). When `StrictAuditBoot` is `true`, `daemon.New` aborts startup if
-// `staticaudit.AuditConfig` reports any `CRITICAL` finding.
+// `preflight.CheckConfig` reports any `CRITICAL` finding.
 type SecurityConfig struct {
 	StrictAuditBoot bool            `yaml:"strict_audit_boot,omitempty"`
 	TOFU            TOFUConfig      `yaml:"tofu,omitempty"`
@@ -361,21 +361,26 @@ func BoolVal(b *bool, def bool) bool {
 	return *b
 }
 
-// ExpandPath expands a leading `~/` to the current user's home directory, or
-// expands `$VAR`/`${VAR}` environment references via `os.ExpandEnv` otherwise.
-// Empty strings are returned unchanged.
+// ExpandPath expands a leading `~` or `~/` to the current user's home
+// directory and expands `$VAR`/`${VAR}` environment references via
+// `os.ExpandEnv`. Empty strings are returned unchanged.
 //
 // Used throughout Outpost (`config.Load`, `config.Save`, `daemon`, `cli`,
-// `transport`, `sandbox`, `detector`, `inspector`, `staticaudit`) because
-// [Load] preserves raw YAML paths verbatim. Note that if a path starts with
-// `~/`, environment variables inside the remainder are not expanded.
+// `transport`, `sandbox`, `detector`, `inspector`, `preflight`) because
+// [Load] preserves raw YAML paths verbatim.
 func ExpandPath(p string) string {
 	if p == "" {
 		return p
 	}
+	if p == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+		return p
+	}
 	if strings.HasPrefix(p, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, p[2:])
+			return filepath.Join(home, os.ExpandEnv(p[2:]))
 		}
 	}
 	return os.ExpandEnv(p)
@@ -408,7 +413,7 @@ func Load(path string) (*Config, error) {
 }
 
 // Save marshals cfg to YAML and writes it atomically to path (after
-// [ExpandPath]) via a `0600` temporary file (`<target>.tmp`) and `os.Rename`,
+// [ExpandPath]) via a `0600` temporary file (`os.CreateTemp`) and `os.Rename`,
 // creating parent directories with `0700` permissions if needed.
 //
 // Used by internal/cli (`outpost init`, `outpost client add`, `outpost client
@@ -416,18 +421,38 @@ func Load(path string) (*Config, error) {
 // against the same `outpost.yaml`.
 func Save(path string, cfg *Config) error {
 	target := ExpandPath(path)
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return fmt.Errorf("marshal config yaml: %w", err)
 	}
-	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	tmp, err := os.CreateTemp(dir, ".outpost-config-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp config: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
 		return fmt.Errorf("write temp config: %w", err)
 	}
-	return os.Rename(tmp, target)
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp config: %w", err)
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		return fmt.Errorf("rename temp config: %w", err)
+	}
+	cleanup = false
+	return nil
 }
 
 // DefaultConfig constructs a hardened starter [Config] using configDir (for
