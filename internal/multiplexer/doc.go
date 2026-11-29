@@ -1,8 +1,52 @@
-// Package multiplexer routes MCP JSON-RPC requests across supervised upstream
-// servers and orchestrates security verification, discovery pinning, and HITL.
+// Package multiplexer routes MCP JSON-RPC 2.0 requests across supervised
+// upstream servers and orchestrates discovery pinning, security pipeline
+// interception, HITL yield-and-resume approvals, and signed audit logging.
 //
-// Multiplexer handles initialize, ping, tools/list, and tools/call, applies
-// discovery sanitization/compilation/TOFU verification, executes the pipeline,
-// suspends ActionSuspend calls on HITL approval, isolates and denies unsolicited
-// server-initiated RPCs, and writes signed audit records.
+// # Architecture role
+//
+// [Multiplexer] sits at the center of Outpost's request/response data plane:
+//   - `internal/daemon`: constructs one [Multiplexer] via [New], attaches
+//     `discovery.Guard` ([ToolGuard]), `hitl.Gate` ([ApprovalWaiter]), and
+//     `dlp.Redactor.RedactText` ([Multiplexer.SetReasonScrubber]), and wires it
+//     into `ingress.HTTPHandler`.
+//   - `internal/ingress`: forwards every authenticated JSON-RPC request and
+//     notification into [Multiplexer.HandleMessage].
+//   - [supervisor.Supervisor]: supplies healthy/auto-started
+//     [transport.UpstreamTransport] instances via `GetTransport`, lists
+//     configured upstreams via `UpstreamNames`, updates tool counts via
+//     `SetToolCount`, and forwards notifications via `BroadcastNotification`.
+//   - [interceptor.Pipeline]: evaluates pre-execution (`RunRequest`) and
+//     post-execution (`RunResponse`) security stages around every `tools/call`.
+//   - `internal/discovery` & `internal/hitl`: implement [ToolGuard] and
+//     [ApprovalWaiter] without introducing import cycles.
+//   - [audit.Logger]: records `ALLOW`, `DENY`, and `ERROR` [audit.Event]
+//     entries on discovery quarantines, tool calls, and rogue server-initiated
+//     RPC rejections.
+//
+// # Request routing, discovery, and security flow
+//
+// [Multiplexer.HandleMessage] handles:
+//   - `initialize` and `ping`: answered directly by the gateway (`2024-11-05`).
+//   - Notifications (no ID): non-empty methods other than
+//     `notifications/initialized` are broadcast via `Supervisor`.
+//   - `tools/list`: fans out across all configured upstreams in parallel, runs
+//     `ToolGuard.InspectDiscoveredTools` (sanitization, risk compilation, TOFU
+//     pinning), hides quarantined tools, filters per-client access with
+//     [interceptor.EvaluatePolicyWithTier], and namespaces each tool as
+//     `<upstream>__<tool>`.
+//   - `tools/call`: parses `<upstream>__<tool>`, resolves IFC trust/sensitivity
+//     lattice labels, lazily syncs `ToolGuard` if needed, blocks quarantined TOFU
+//     pins ([core.ErrCodeTOFURugPull]), runs `Pipeline.RunRequest`, yields on
+//     [core.ActionSuspend] via [ApprovalWaiter], replays validated
+//     `idempotency_cached_result` hits, forwards unprefixed calls with `45s`
+//     timeout (re-initializing once on [transport.ErrSessionExpired]), and runs
+//     `Pipeline.RunResponse`.
+//
+// # Upstream session isolation & concurrency
+//
+// Each active [transport.UpstreamTransport] gets an `upstreamSession` running
+// a dedicated `readLoop` that correlates integer JSON-RPC IDs (`atomic.Int64`),
+// invalidates `ToolGuard` on `notifications/tools/list_changed`, and strictly
+// rejects server-initiated RPC requests (`-32015`) out-of-band so a rogue
+// upstream cannot spoof responses onto in-flight client call IDs.
 package multiplexer

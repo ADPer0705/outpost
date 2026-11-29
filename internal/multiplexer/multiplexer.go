@@ -27,7 +27,11 @@ const (
 	defaultCallTimeout = 45 * time.Second
 )
 
-// MCPTool represents a tool definition exposed over MCP tools/list.
+// MCPTool represents an MCP tool definition exposed in `tools/list` results.
+//
+// Produced during upstream discovery, sanitized/pinned by [ToolGuard],
+// namespaced as `<upstream>__<tool>` by [Multiplexer], and returned to MCP
+// clients.
 type MCPTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
@@ -35,7 +39,13 @@ type MCPTool struct {
 	Annotations json.RawMessage `json:"annotations,omitempty"`
 }
 
-// ToolMeta holds compiled security metadata for one discovered upstream tool.
+// ToolMeta holds compiled security metadata and TOFU status for one discovered
+// upstream tool.
+//
+// Returned by [ToolGuard.InspectDiscoveredTools] and [ToolGuard.LookupTool]
+// (`internal/discovery.Guard`) so [Multiplexer] can block quarantined tools
+// and populate `CompiledTier`, `ExfilSink`, and `lying_hint` on
+// [core.CallContext].
 type ToolMeta struct {
 	Tier             core.BlastRadius
 	ExfilSink        bool
@@ -44,18 +54,36 @@ type ToolMeta struct {
 	LyingHint        bool
 }
 
-// ToolGuard sanitizes, pins (TOFU), and compiles discovered tools.
+// ToolGuard sanitizes, pins (TOFU), and compiles discovered MCP tools for
+// [Multiplexer].
+//
+// Implemented by `internal/discovery.Guard` and attached via
+// [Multiplexer.SetSecurityHooks].
 type ToolGuard interface {
+	// InspectDiscoveredTools sanitizes, compiles, and TOFU-verifies tools for upstream.
 	InspectDiscoveredTools(upstream string, uCfg config.UpstreamConfig, tools []MCPTool) (sanitized []MCPTool, metas map[string]ToolMeta)
+	// LookupTool returns cached compiled metadata and current TOFU quarantine status.
 	LookupTool(upstream, tool string) (ToolMeta, bool)
+	// InvalidateUpstream clears cached tool manifests when tools/list_changed arrives.
 	InvalidateUpstream(upstream string)
 }
 
-// ApprovalWaiter resolves ActionSuspend decisions via HITL before upstream execution.
+// ApprovalWaiter resolves [core.ActionSuspend] decisions via HITL before
+// upstream tool execution proceeds.
+//
+// Implemented by `internal/hitl.Gate` (`Gate.WaitApproval`) and attached via
+// [Multiplexer.SetSecurityHooks].
 type ApprovalWaiter interface {
+	// WaitApproval blocks until an operator approves/denies, the timeout expires, or ctx cancels.
 	WaitApproval(ctx context.Context, call *core.CallContext, reason string, requiresOTP bool) core.Decision
 }
 
+// Multiplexer routes MCP JSON-RPC 2.0 requests and notifications across
+// [supervisor.Supervisor]-managed upstreams while enforcing discovery pinning,
+// [interceptor.Pipeline] checks, HITL approvals, and audit logging.
+//
+// Constructed by `internal/daemon` (`daemon.New`) via [New] and invoked by
+// `internal/ingress` via [Multiplexer.HandleMessage]. Safe for concurrent use.
 type Multiplexer struct {
 	version    string
 	supervisor *supervisor.Supervisor
@@ -96,6 +124,11 @@ type toolCallParams struct {
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 }
 
+// New constructs a [Multiplexer] wired to sup for upstream transport lifecycle,
+// pipeline for pre/post security interception, getConfig for live config
+// lookups, and auditLog for signed audit persistence (may be nil in tests).
+//
+// Called by `internal/daemon.New` at startup.
 func New(version string, sup *supervisor.Supervisor, pipeline *interceptor.Pipeline, getConfig interceptor.ConfigProvider, auditLog *audit.Logger) *Multiplexer {
 	return &Multiplexer{
 		version:    version,
@@ -107,17 +140,30 @@ func New(version string, sup *supervisor.Supervisor, pipeline *interceptor.Pipel
 	}
 }
 
-// SetSecurityHooks attaches optional discovery/TOFU and HITL approval guards.
+// SetSecurityHooks attaches optional discovery/TOFU ([ToolGuard]) and HITL
+// approval ([ApprovalWaiter]) guards.
+//
+// Called by `internal/daemon.New` after constructing `discovery.Guard` and
+// `hitl.Gate`.
 func (m *Multiplexer) SetSecurityHooks(tg ToolGuard, aw ApprovalWaiter) {
 	m.toolGuard = tg
 	m.approvals = aw
 }
 
-// SetReasonScrubber registers a DLP text scrubber applied to audit reasons.
+// SetReasonScrubber registers a DLP text scrubber applied to denial/audit
+// reasons so secrets are redacted before surfacing in logs or responses.
+//
+// Called by `internal/daemon.New` with `dlp.Redactor.RedactText`.
 func (m *Multiplexer) SetReasonScrubber(fn func(string) string) {
 	m.reasonScrubber = fn
 }
 
+// HandleMessage parses and dispatches one MCP JSON-RPC 2.0 frame for clientID.
+//
+// Called by `internal/ingress` (`HTTPHandler`) on `POST /mcp`. Handles
+// notifications (broadcasting non-`notifications/initialized` frames),
+// `initialize`, `ping`, `tools/list`, and `tools/call`, returning a
+// [core.JSONRPCMessage] response (or `(nil, nil)` for notifications).
 func (m *Multiplexer) HandleMessage(ctx context.Context, clientID string, raw json.RawMessage) (*core.JSONRPCMessage, error) {
 	var msg core.JSONRPCMessage
 	if err := json.Unmarshal(raw, &msg); err != nil {
