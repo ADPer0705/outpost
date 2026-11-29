@@ -30,6 +30,12 @@ type managedUpstream struct {
 	lastUsedAt    time.Time
 }
 
+// Supervisor manages the process/transport lifecycle, crash recovery circuit
+// breakers, idle reaping, and status snapshots for all configured MCP upstreams.
+//
+// Constructed by `internal/daemon` (`daemon.New`) via [New], queried on the
+// request path by `internal/multiplexer`, and controlled by operators via
+// `internal/control` (`outpost upstream`). Safe for concurrent use.
 type Supervisor struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -39,6 +45,14 @@ type Supervisor struct {
 	factory   transport.TransportFactory
 }
 
+// New constructs a [Supervisor] initialized with all upstreams from cfg in
+// [core.StateStopped], storing vault for resolving `secret://` credentials and
+// factory for instantiating [transport.UpstreamTransport] implementations, and
+// starts the background `15s` idle-reaper goroutine.
+//
+// Called by `internal/daemon.New` (and multiplexer/ingress/discovery tests).
+// Callers should invoke [Supervisor.StopAll] on shutdown to stop the reaper
+// and close active transports.
 func New(cfg *config.Config, vault *secrets.Vault, factory transport.TransportFactory) *Supervisor {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Supervisor{
@@ -59,6 +73,10 @@ func New(cfg *config.Config, vault *secrets.Vault, factory transport.TransportFa
 	return s
 }
 
+// StartEager starts every upstream whose `Lifecycle.Mode` is `"eager"`.
+//
+// Called by `internal/daemon` (`Daemon.Run`) on startup; launch failures
+// record `StateFailed` and `LastError` per upstream rather than aborting boot.
 func (s *Supervisor) StartEager(ctx context.Context) {
 	s.mu.RLock()
 	var eager []string
@@ -74,6 +92,13 @@ func (s *Supervisor) StartEager(ctx context.Context) {
 	}
 }
 
+// StartUpstream launches the named upstream if stopped, degraded, or failed,
+// resetting any prior circuit-breaker failure history when recovering from
+// [core.StateFailed].
+//
+// Called by [Supervisor.StartEager], [Supervisor.GetTransport],
+// [Supervisor.RestartUpstream], and `internal/daemon` (`StartUpstream` for
+// `POST /v1/upstreams/{name}/start`).
 func (s *Supervisor) StartUpstream(parentCtx context.Context, name string) error {
 	s.mu.Lock()
 	u, ok := s.upstreams[name]
@@ -224,6 +249,12 @@ func (s *Supervisor) watchExit(name string, tr transport.UpstreamTransport) {
 	}
 }
 
+// StopUpstream intentionally stops the named upstream, cancelling its runtime
+// context, closing its transport, resetting `ToolCount` to 0, and moving it to
+// [core.StateStopped] without triggering crash recovery.
+//
+// Called by [Supervisor.StopAll], [Supervisor.RestartUpstream], the idle reaper,
+// and `internal/daemon` (`StopUpstream` for `POST /v1/upstreams/{name}/stop`).
 func (s *Supervisor) StopUpstream(name string) error {
 	s.mu.Lock()
 	u, ok := s.upstreams[name]
@@ -249,6 +280,11 @@ func (s *Supervisor) StopUpstream(name string) error {
 	return nil
 }
 
+// RestartUpstream stops the named upstream, clears its circuit-breaker
+// failure history, increments `RestartCount`, and starts it again.
+//
+// Called by `internal/daemon` (`RestartUpstream` for
+// `POST /v1/upstreams/{name}/restart`).
 func (s *Supervisor) RestartUpstream(ctx context.Context, name string) error {
 	if err := s.StopUpstream(name); err != nil {
 		return err
@@ -262,6 +298,11 @@ func (s *Supervisor) RestartUpstream(ctx context.Context, name string) error {
 	return s.StartUpstream(ctx, name)
 }
 
+// StopAll cancels the supervisor background context (stopping the idle reaper
+// and retry timers) and stops every managed upstream transport.
+//
+// Called by `internal/daemon` (`Daemon.Run`) during graceful shutdown and in
+// test cleanups.
 func (s *Supervisor) StopAll() {
 	s.cancel()
 	s.mu.RLock()
@@ -276,6 +317,12 @@ func (s *Supervisor) StopAll() {
 	}
 }
 
+// Reload updates the active [secrets.Vault] and reconciles the managed
+// upstream map against cfg: removed upstreams are stopped and deleted,
+// existing upstreams receive updated configs for subsequent launches, and new
+// upstreams are registered in [core.StateStopped].
+//
+// Called by `internal/daemon` (`Daemon.Reload`) on `SIGHUP` or `POST /v1/reload`.
 func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -308,6 +355,12 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 	}
 }
 
+// GetTransport returns an active [transport.UpstreamTransport] for name,
+// updating its `lastUsedAt` timestamp for idle reaping and auto-starting
+// `on_demand` upstreams when stopped.
+//
+// Called by `internal/multiplexer` on `tools/list` and `tools/call`. Fails if
+// name is unknown or in [core.StateFailed].
 func (s *Supervisor) GetTransport(ctx context.Context, name string) (transport.UpstreamTransport, error) {
 	s.mu.Lock()
 	u, ok := s.upstreams[name]
@@ -344,6 +397,12 @@ func (s *Supervisor) GetTransport(ctx context.Context, name string) (transport.U
 	return nil, fmt.Errorf("upstream %q unavailable (state=%s)", name, state)
 }
 
+// Snapshot returns a name-sorted slice of [control.UpstreamStatus] describing
+// every configured upstream's transport, state, PID, tool count, restart
+// count, and health/error metadata.
+//
+// Called by `internal/daemon` (`Daemon.Status` and `Daemon.Upstreams`) to
+// serve `GET /v1/status` and `GET /v1/upstreams`.
 func (s *Supervisor) Snapshot() []control.UpstreamStatus {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -384,6 +443,10 @@ func (s *Supervisor) setFailed(name string, err error) {
 	}
 }
 
+// UpstreamNames returns a sorted slice of all currently configured upstream
+// names.
+//
+// Called by `internal/multiplexer` when handling `tools/list`.
 func (s *Supervisor) UpstreamNames() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -396,6 +459,10 @@ func (s *Supervisor) UpstreamNames() []string {
 	return names
 }
 
+// SetToolCount records the latest discovered tool count for name so it
+// appears in [Supervisor.Snapshot].
+//
+// Called by `internal/multiplexer` after syncing `tools/list` from an upstream.
 func (s *Supervisor) SetToolCount(name string, count int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -449,7 +516,12 @@ func (s *Supervisor) reapIdleOnce() {
 	}
 }
 
-// BroadcastNotification forwards gateway-level JSON-RPC notifications to currently HEALTHY upstreams.
+// BroadcastNotification forwards gateway-level JSON-RPC notifications (such
+// as `notifications/cancelled` or `notifications/roots/list_changed`) to all
+// currently [core.StateHealthy] upstreams.
+//
+// Called by `internal/multiplexer` (`HandleMessage`) on inbound client
+// notifications.
 func (s *Supervisor) BroadcastNotification(ctx context.Context, raw json.RawMessage) {
 	s.mu.RLock()
 	active := make([]transport.UpstreamTransport, 0, len(s.upstreams))
