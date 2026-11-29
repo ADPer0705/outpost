@@ -19,9 +19,10 @@
 //     (custom root CA / mTLS) for token-endpoint HTTPS requests.
 //   - `internal/secrets` & `internal/config`: [Manager.GetToken] resolves
 //     `secret://` references in [config.OAuthConfig.ClientSecret] and
-//     [config.OAuthConfig.SubjectToken] via [secrets.Vault.ResolveValue].
-//     `internal/preflight` verifies those fields reference vault entries rather
-//     than plaintext credentials.
+//     [config.OAuthConfig.SubjectToken] via [secrets.Vault.ResolveValue],
+//     failing closed if a `secret://` reference is configured without an
+//     initialized vault. `internal/preflight` verifies those fields reference
+//     vault entries rather than plaintext credentials.
 //
 // # Supported grants and caching
 //
@@ -33,30 +34,40 @@
 //     with `subject_token_type=urn:ietf:params:oauth:token-type:access_token`)
 //
 // Requests include `resource` (RFC 8707 audience binding) and space-delimited
-// `scope` values when configured. Minted tokens are cached in memory for up to
-// 5 minutes (`maxCachedTokenTTL`), bounded by `expires_in`, and refreshed when
-// within 10 seconds of expiry.
+// `scope` values when configured. Cache keys incorporate `(upstream, tokenURL,
+// grantType, clientID, resource, scopes)`. Minted tokens are cached in memory
+// for up to 5 minutes (`maxCachedTokenTTL`), bounded by `expires_in` without
+// integer overflow, and refreshed when within 10 seconds of expiry (`tokenRefreshSkew`);
+// tokens with `expires_in` <= 10 seconds are returned without caching, and
+// expired entries are swept on cache writes (bounded at 256 entries).
 //
 // # Security model and reload caveats
 //
 // Outpost never passes inbound MCP client tokens through to upstreams. Token
-// requests require `https://` on [config.OAuthConfig.TokenURL] unless
-// [config.UpstreamConfig.AllowLoopback] is enabled for local development/tests,
-// use an explicit `http.Transport` backed by [transport.NewSafeDialer] (without
-// `HTTP_PROXY`/`HTTPS_PROXY` env inheritance) and [transport.BuildTLSConfig],
-// cap token responses at 256 KiB, and apply a 10-second request timeout.
+// requests enforce:
+//   - `https://` on [config.OAuthConfig.TokenURL] with a non-empty host
+//     (`http://` is permitted only when [config.UpstreamConfig.AllowLoopback] is
+//     true AND the host is loopback: `localhost`, `127.0.0.0/8`, or `::1`).
+//   - Redirect rejection via `http.Client.CheckRedirect` so 3xx responses cannot
+//     downgrade schemes or leak `client_secret` / `subject_token` cross-origin.
+//   - Explicit `http.Transport` backed by [transport.NewSafeDialer] (without
+//     `HTTP_PROXY`/`HTTPS_PROXY` env inheritance) and [transport.BuildTLSConfig].
+//   - Response validation: 256 KiB read cap, 512-byte HTTP error snippet cap,
+//     non-empty `access_token` free of `\r`/`\n`, and Bearer-only `token_type`
+//     (empty or case-insensitive `"bearer"`).
 //
-// Reload nuance: [Manager.SetVault] immediately clears cached tokens and swaps
-// the vault so subsequent `Send` calls re-resolve `secret://` values, whereas
-// [config.OAuthConfig] structural fields (`TokenURL`, `ClientID`, `Resource`,
-// `Scopes`) captured by [Manager.HeaderProvider] when the transport was built
-// remain active until the upstream is restarted (`outpost upstream restart`).
+// Reload nuance: [Manager.SetVault] increments an internal vault generation
+// counter and clears cached tokens so in-flight pre-reload token fetches cannot
+// repopulate the cache with stale credentials, whereas [config.OAuthConfig]
+// structural fields (`TokenURL`, `ClientID`, `Resource`, `Scopes`) snapshotted
+// by [Manager.HeaderProvider] when the transport was built remain active until
+// the upstream is restarted (`outpost upstream restart`).
 //
 // # Concurrency and contributor notes
 //
-// [Manager] is safe for concurrent use across goroutines. Token endpoint HTTP
-// requests run outside `m.mu` so slow IdP round-trips do not block other
-// upstreams (concurrent cache misses for the same key may issue parallel
-// refreshes). `m.now` (`time.Now` by default) can be overridden in tests for
-// deterministic TTL and expiry testing.
+// [Manager] is nil-safe, zero-value safe, and safe for concurrent use across
+// goroutines. Token endpoint HTTP requests run outside `m.mu` so slow IdP
+// round-trips do not block other upstreams (concurrent cache misses for the
+// same key may issue parallel refreshes). `m.now` (`time.Now` by default) can
+// be overridden in tests for deterministic TTL and expiry testing.
 package broker
