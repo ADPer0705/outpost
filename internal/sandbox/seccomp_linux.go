@@ -18,6 +18,7 @@ const (
 	bpfABS = 0x20
 	bpfJMP = 0x05
 	bpfJEQ = 0x10
+	bpfJGE = 0x30
 	bpfK   = 0x00
 	bpfRET = 0x06
 
@@ -27,6 +28,7 @@ const (
 
 	auditArchX86_64  = 0xc000003e
 	auditArchAarch64 = 0xc00000b7
+	x32SyscallBit    = 0x40000000
 )
 
 func expectedAuditArch() (uint32, error) {
@@ -43,19 +45,25 @@ func expectedAuditArch() (uint32, error) {
 func blockedSyscallNumbers() []uint32 {
 	return []uint32{
 		unix.SYS_PTRACE,
+		unix.SYS_PROCESS_VM_READV,
+		unix.SYS_PROCESS_VM_WRITEV,
 		unix.SYS_MOUNT,
 		unix.SYS_UMOUNT2,
 		unix.SYS_PIVOT_ROOT,
 		unix.SYS_BPF,
 		unix.SYS_USERFAULTFD,
 		unix.SYS_KEXEC_LOAD,
+		unix.SYS_KEXEC_FILE_LOAD,
 		unix.SYS_PERF_EVENT_OPEN,
 		unix.SYS_KEYCTL,
 		unix.SYS_ADD_KEY,
 		unix.SYS_REQUEST_KEY,
 		unix.SYS_INIT_MODULE,
 		unix.SYS_FINIT_MODULE,
+		unix.SYS_DELETE_MODULE,
 		unix.SYS_IO_URING_SETUP,
+		unix.SYS_IO_URING_ENTER,
+		unix.SYS_IO_URING_REGISTER,
 	}
 }
 
@@ -63,10 +71,12 @@ func blockedSyscallNumbers() []uint32 {
 // program for the current Linux architecture (`amd64` or `arm64`).
 //
 // Called by [NewSeccompPipe] and unit tests. The filter kills processes with a
-// mismatched `AUDIT_ARCH` and returns `EPERM` for dangerous escape/kernel
-// syscalls (`ptrace`, `mount`, `umount2`, `pivot_root`, `bpf`, `userfaultfd`,
-// `kexec_load`, `perf_event_open`, keyring syscalls, module loading, and
-// `io_uring_setup`) as well as `socket(AF_PACKET, ...)`.
+// mismatched `AUDIT_ARCH` or x32 ABI syscall numbers (`nr >= 0x40000000` on
+// `amd64`) and returns `EPERM` for dangerous escape/kernel syscalls (`ptrace`,
+// `process_vm_readv`/`writev`, `mount`, `umount2`, `pivot_root`, `bpf`,
+// `userfaultfd`, `kexec_load`/`kexec_file_load`, `perf_event_open`, keyring
+// syscalls, module loading/unloading, and `io_uring_*`) as well as
+// `socket(AF_PACKET, ...)`.
 func BuildSeccompBPF() ([]byte, error) {
 	arch, err := expectedAuditArch()
 	if err != nil {
@@ -81,13 +91,14 @@ func BuildSeccompBPF() ([]byte, error) {
 	//   [1] JEQ arch -> ok (jt=1, jf=0)
 	//   [2] RET KILL_PROCESS
 	//   [3] LD nr (offset 0)
-	//   [4 .. 4+N-1] JEQ blocked[i] -> jump to EPERM return
-	//   [4+N] JEQ SYS_SOCKET -> check AF_PACKET, else ALLOW
-	//   [4+N+1] RET ALLOW
-	//   [4+N+2] LD arg0 (offset 16)
-	//   [4+N+3] JEQ AF_PACKET -> EPERM, else ALLOW
-	//   [4+N+4] RET ALLOW
-	//   [4+N+5] RET EPERM
+	//   (on amd64: [4] JGE x32SyscallBit -> [5] RET KILL_PROCESS, else baseIdx)
+	//   [baseIdx .. baseIdx+N-1] JEQ blocked[i] -> jump to EPERM return
+	//   [baseIdx+N]   JEQ SYS_SOCKET -> check AF_PACKET, else ALLOW
+	//   [baseIdx+N+1] RET ALLOW
+	//   [baseIdx+N+2] LD arg0 (offset 16)
+	//   [baseIdx+N+3] JEQ AF_PACKET -> EPERM, else ALLOW
+	//   [baseIdx+N+4] RET ALLOW
+	//   [baseIdx+N+5] RET EPERM
 	var insns []unix.SockFilter
 	stmt := func(code uint16, k uint32) unix.SockFilter {
 		return unix.SockFilter{Code: code, K: k}
@@ -102,15 +113,23 @@ func BuildSeccompBPF() ([]byte, error) {
 		stmt(bpfRET|bpfK, seccompRetKillProcess),
 		stmt(bpfLD|bpfW|bpfABS, 0), // seccomp_data.nr
 	)
+	if arch == auditArchX86_64 {
+		insns = append(insns,
+			jump(bpfJMP|bpfJGE|bpfK, x32SyscallBit, 0, 1),
+			stmt(bpfRET|bpfK, seccompRetKillProcess),
+		)
+	}
 
+	baseIdx := len(insns)
 	n := len(blocked)
-	// Index of final RET EPERM instruction relative to current index idx:
-	// final EPERM is at index 4 + n + 5.
-	epermIdx := 4 + n + 5
+	epermIdx := baseIdx + n + 5
 	for i, sysNr := range blocked {
-		curIdx := 4 + i
-		jt := uint8(epermIdx - curIdx - 1)
-		insns = append(insns, jump(bpfJMP|bpfJEQ|bpfK, sysNr, jt, 0))
+		curIdx := baseIdx + i
+		delta := epermIdx - curIdx - 1
+		if delta < 0 || delta > 255 {
+			return nil, fmt.Errorf("seccomp bpf jump offset out of range: %d", delta)
+		}
+		insns = append(insns, jump(bpfJMP|bpfJEQ|bpfK, sysNr, uint8(delta), 0))
 	}
 
 	// Check SYS_SOCKET arg0 == AF_PACKET

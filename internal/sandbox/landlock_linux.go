@@ -32,7 +32,8 @@ func LandlockABIVersion() int {
 
 // ApplyLandlock restricts the current process across all OS threads so
 // read/execute filesystem access is confined to roPaths and read/write/create/
-// remove (plus truncate on ABI >= 3) access is confined to rwPaths.
+// remove (plus cross-directory rename/link control on ABI >= 2 and truncate on
+// ABI >= 3) access is confined to rwPaths.
 //
 // Called by [RunShim] inside `bwrap` before executing the target MCP upstream.
 // Returns `nil` when [LandlockABIVersion] is 0; non-existent paths in roPaths
@@ -58,6 +59,9 @@ func ApplyLandlock(roPaths, rwPaths []string) error {
 		unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK |
 		unix.LANDLOCK_ACCESS_FS_MAKE_SYM)
 
+	if abi >= 2 {
+		writeBits |= uint64(unix.LANDLOCK_ACCESS_FS_REFER)
+	}
 	if abi >= 3 {
 		writeBits |= uint64(unix.LANDLOCK_ACCESS_FS_TRUNCATE)
 	}

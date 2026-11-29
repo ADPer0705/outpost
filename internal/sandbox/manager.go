@@ -3,17 +3,21 @@
 package sandbox
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
 	"github.com/ADPer0705/outpost/internal/config"
@@ -34,10 +38,14 @@ const (
 // execution, and `--unshare-net` UDS [EgressProxy] instances.
 //
 // Constructed by `internal/daemon` (`daemon.New`) via [NewManager] and attached
-// to `transport.StdioTransport` via `SetSandboxHook`.
+// to `transport.StdioTransport` via `SetSandboxHook`. Safe for concurrent use
+// and nil-receiver checks on [Manager.SetShimExecutable] and
+// [Manager.PrepareCommand].
 type Manager struct {
 	auditLog *audit.Logger
-	shimExe  string
+
+	mu      sync.RWMutex
+	shimExe string
 }
 
 // NewManager returns a [Manager] that records denied egress attempts to
@@ -59,7 +67,12 @@ func NewManager(auditLog *audit.Logger) *Manager {
 // Primarily used by tests (where the compiled test binary handles
 // `__sandbox-exec` in `TestMain`) instead of the `outpost` CLI binary.
 func (m *Manager) SetShimExecutable(exe string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
 	m.shimExe = exe
+	m.mu.Unlock()
 }
 
 // PrepareCommand constructs additional `bwrap` flags, inherited pipe files,
@@ -68,8 +81,10 @@ func (m *Manager) SetShimExecutable(exe string) {
 // sandboxed `stdio` upstream.
 //
 // Implements `transport.SandboxHook` and is called by `StdioTransport.Start` in
-// `internal/transport` before spawning `bwrap`. Callers must invoke cleanup if
-// `bwrap` startup fails or when the upstream transport closes.
+// `internal/transport` before spawning `bwrap`. Fails closed if Landlock,
+// egress proxying, or resource limits are requested while `shimExe` is empty.
+// Callers must invoke cleanup if `bwrap` startup fails or when the upstream
+// transport closes.
 func (m *Manager) PrepareCommand(upstream string, cfg config.UpstreamConfig) (
 	extraBwrapArgs []string,
 	extraFiles []*os.File,
@@ -78,6 +93,14 @@ func (m *Manager) PrepareCommand(upstream string, cfg config.UpstreamConfig) (
 	cleanup func(),
 	err error,
 ) {
+	if m == nil {
+		return nil, nil, nil, nil, nil, errors.New("sandbox manager is nil")
+	}
+
+	m.mu.RLock()
+	shimExe := m.shimExe
+	m.mu.RUnlock()
+
 	var cleanups []func()
 	cleanup = func() {
 		for _, fn := range cleanups {
@@ -85,14 +108,15 @@ func (m *Manager) PrepareCommand(upstream string, cfg config.UpstreamConfig) (
 		}
 	}
 
-	// 1. Attach seccomp-bpf filter via fd 3
+	// 1. Attach seccomp-bpf filter via next ExtraFiles fd (3 + len(extraFiles))
 	if config.BoolVal(cfg.Sandbox.Seccomp, true) {
 		seccompFile, sErr := NewSeccompPipe()
 		if sErr != nil {
 			return nil, nil, nil, nil, nil, fmt.Errorf("build seccomp bpf: %w", sErr)
 		}
+		seccompFD := strconv.Itoa(3 + len(extraFiles))
 		extraFiles = append(extraFiles, seccompFile)
-		extraBwrapArgs = append(extraBwrapArgs, "--seccomp", "3")
+		extraBwrapArgs = append(extraBwrapArgs, "--seccomp", seccompFD)
 	}
 
 	// 2. Start UDS egress proxy when network + allowed_domains are set
@@ -113,8 +137,15 @@ func (m *Manager) PrepareCommand(upstream string, cfg config.UpstreamConfig) (
 	useLandlock := config.BoolVal(cfg.Sandbox.Landlock, true) && LandlockABIVersion() > 0
 	hasLimits := cfg.Sandbox.MemoryMaxMB > 0 || cfg.Sandbox.MaxOpenFiles > 0
 
-	if m.shimExe != "" && (useLandlock || hasEgressProxy || hasLimits) {
-		extraBwrapArgs = append(extraBwrapArgs, "--ro-bind", m.shimExe, ContainerShimPath)
+	if useLandlock || hasEgressProxy || hasLimits {
+		if strings.TrimSpace(shimExe) == "" {
+			for _, f := range extraFiles {
+				_ = f.Close()
+			}
+			cleanup()
+			return nil, nil, nil, nil, nil, errors.New("sandbox shim executable path unavailable")
+		}
+		extraBwrapArgs = append(extraBwrapArgs, "--ro-bind", shimExe, ContainerShimPath)
 
 		var shimFlags []string
 		shimFlags = append(shimFlags, "__sandbox-exec")
@@ -122,12 +153,19 @@ func (m *Manager) PrepareCommand(upstream string, cfg config.UpstreamConfig) (
 			shimFlags = append(shimFlags, "--landlock")
 			for _, ro := range cfg.Sandbox.ROBinds {
 				expanded := config.ExpandPath(ro)
+				if expanded == "" {
+					continue
+				}
 				if _, stErr := os.Stat(expanded); stErr == nil {
 					shimFlags = append(shimFlags, "--ro", expanded)
 				}
 			}
 			for _, rw := range cfg.Sandbox.RWBinds {
-				shimFlags = append(shimFlags, "--rw", config.ExpandPath(rw))
+				expanded := config.ExpandPath(rw)
+				if expanded == "" {
+					continue
+				}
+				shimFlags = append(shimFlags, "--rw", expanded)
 			}
 		}
 		if hasEgressProxy {
@@ -165,11 +203,11 @@ func (s *stringListFlag) Set(v string) error {
 // `/.outpost-exec __sandbox-exec [flags] -- <cmd> [args...]`.
 //
 // Called by `internal/cli` (`outpost __sandbox-exec`) and test `TestMain`
-// harnesses. It disables core dumps (`RLIMIT_CORE=0`), applies optional
-// `--max-files` (`RLIMIT_NOFILE`) and `--mem-mb` (`RLIMIT_AS`) limits, applies
-// [ApplyLandlock] when `--landlock` is set, and either executes `<cmd>` via
-// `syscall.Exec` or launches a local loopback TCP bridge to `--egress-sock`
-// with `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` configured.
+// harnesses. It disables core dumps (`RLIMIT_CORE=0`), enforces optional
+// `--max-files` (`RLIMIT_NOFILE`) and `--mem-mb` (`RLIMIT_AS`) limits (clamped
+// to any tighter hard limit), applies [ApplyLandlock] when `--landlock` is set,
+// and either executes `<cmd>` via `syscall.Exec` or launches a local loopback
+// TCP bridge to `--egress-sock` with proxy environment variables replaced.
 func RunShim(args []string) error {
 	runtime.LockOSThread()
 	fs := flag.NewFlagSet("__sandbox-exec", flag.ContinueOnError)
@@ -197,14 +235,19 @@ func RunShim(args []string) error {
 	}
 
 	// Harden process limits (never dump core secrets).
-	_ = unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{Cur: 0, Max: 0})
+	_ = applyRlimit(unix.RLIMIT_CORE, 0)
 	if maxFiles > 0 {
-		lim := uint64(maxFiles)
-		_ = unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: lim, Max: lim})
+		if err := applyRlimit(unix.RLIMIT_NOFILE, uint64(maxFiles)); err != nil {
+			return fmt.Errorf("apply max-files rlimit: %w", err)
+		}
 	}
 	if memMB > 0 {
-		bytesLim := uint64(memMB) * 1024 * 1024
-		_ = unix.Setrlimit(unix.RLIMIT_AS, &unix.Rlimit{Cur: bytesLim, Max: bytesLim})
+		if uint64(memMB) > math.MaxUint64/(1024*1024) {
+			return fmt.Errorf("mem-mb value %d overflows address space limit", memMB)
+		}
+		if err := applyRlimit(unix.RLIMIT_AS, uint64(memMB)*1024*1024); err != nil {
+			return fmt.Errorf("apply mem-mb rlimit: %w", err)
+		}
 	}
 
 	// Enforce Landlock before spawning/execing target MCP binary.
@@ -229,6 +272,16 @@ func RunShim(args []string) error {
 	return syscall.Exec(binPath, target, os.Environ())
 }
 
+func applyRlimit(resource int, limit uint64) error {
+	var cur unix.Rlimit
+	if err := unix.Getrlimit(resource, &cur); err == nil {
+		if cur.Max != unix.RLIM_INFINITY && limit > cur.Max {
+			limit = cur.Max
+		}
+	}
+	return unix.Setrlimit(resource, &unix.Rlimit{Cur: limit, Max: limit})
+}
+
 func runWithLocalEgressBridge(egressSock, targetCmd string, targetArgs []string) error {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -245,7 +298,7 @@ func runWithLocalEgressBridge(egressSock, targetCmd string, targetArgs []string)
 			}
 			go func(client net.Conn) {
 				defer client.Close()
-				up, err := net.Dial("unix", egressSock)
+				up, err := net.DialTimeout("unix", egressSock, 5*time.Second)
 				if err != nil {
 					return
 				}
@@ -271,15 +324,7 @@ func runWithLocalEgressBridge(egressSock, targetCmd string, targetArgs []string)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	env := os.Environ()
-	env = append(env,
-		"HTTP_PROXY="+proxyURL,
-		"HTTPS_PROXY="+proxyURL,
-		"ALL_PROXY="+proxyURL,
-		"http_proxy="+proxyURL,
-		"https_proxy="+proxyURL,
-	)
-	cmd.Env = env
+	cmd.Env = buildBridgeEnv(os.Environ(), proxyURL)
 
 	if err := cmd.Start(); err != nil {
 		return err
@@ -299,4 +344,26 @@ func runWithLocalEgressBridge(egressSock, targetCmd string, targetArgs []string)
 	signal.Stop(sigCh)
 	close(sigCh)
 	return err
+}
+
+func buildBridgeEnv(base []string, proxyURL string) []string {
+	out := make([]string, 0, len(base)+6)
+	for _, entry := range base {
+		k, _, ok := strings.Cut(entry, "=")
+		if ok {
+			switch strings.ToUpper(k) {
+			case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	return append(out,
+		"HTTP_PROXY="+proxyURL,
+		"HTTPS_PROXY="+proxyURL,
+		"ALL_PROXY="+proxyURL,
+		"http_proxy="+proxyURL,
+		"https_proxy="+proxyURL,
+		"all_proxy="+proxyURL,
+	)
 }
