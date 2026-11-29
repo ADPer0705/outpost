@@ -42,7 +42,8 @@
 //
 // # Concurrency and contributor notes
 //
-// [Supervisor] protects its upstream map and per-upstream state with an
-// internal `sync.RWMutex`, running transport `Start`, `Close`, and `Send`
-// calls outside the lock.
+// [Supervisor] is nil-safe on exported methods and protects its upstream map,
+// vault pointer, and per-upstream state with an internal `sync.RWMutex`,
+// coalescing concurrent cold-start callers via per-upstream launch channels and
+// running transport `Start`, `Close`, and `Send` calls outside the lock.
 package supervisor

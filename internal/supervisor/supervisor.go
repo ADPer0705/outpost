@@ -3,8 +3,11 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +24,8 @@ type managedUpstream struct {
 	state         core.UpstreamState
 	transport     transport.UpstreamTransport
 	cancel        context.CancelFunc
+	startingCh    chan struct{}
+	launchErr     error
 	intentional   bool
 	toolCount     int
 	restartCount  int
@@ -35,7 +40,8 @@ type managedUpstream struct {
 //
 // Constructed by `internal/daemon` (`daemon.New`) via [New], queried on the
 // request path by `internal/multiplexer`, and controlled by operators via
-// `internal/control` (`outpost upstream`). Safe for concurrent use.
+// `internal/control` (`outpost upstream`). Safe for concurrent use and nil-safe
+// on exported methods.
 type Supervisor struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -55,14 +61,18 @@ type Supervisor struct {
 // and close active transports.
 func New(cfg *config.Config, vault *secrets.Vault, factory transport.TransportFactory) *Supervisor {
 	ctx, cancel := context.WithCancel(context.Background())
+	var upCfg map[string]config.UpstreamConfig
+	if cfg != nil {
+		upCfg = cfg.Upstreams
+	}
 	s := &Supervisor{
 		ctx:       ctx,
 		cancel:    cancel,
-		upstreams: make(map[string]*managedUpstream, len(cfg.Upstreams)),
+		upstreams: make(map[string]*managedUpstream, len(upCfg)),
 		vault:     vault,
 		factory:   factory,
 	}
-	for name, uCfg := range cfg.Upstreams {
+	for name, uCfg := range upCfg {
 		s.upstreams[name] = &managedUpstream{
 			name:  name,
 			cfg:   uCfg,
@@ -78,6 +88,9 @@ func New(cfg *config.Config, vault *secrets.Vault, factory transport.TransportFa
 // Called by `internal/daemon` (`Daemon.Run`) on startup; launch failures
 // record `StateFailed` and `LastError` per upstream rather than aborting boot.
 func (s *Supervisor) StartEager(ctx context.Context) {
+	if s == nil {
+		return
+	}
 	s.mu.RLock()
 	var eager []string
 	for name, u := range s.upstreams {
@@ -94,82 +107,175 @@ func (s *Supervisor) StartEager(ctx context.Context) {
 
 // StartUpstream launches the named upstream if stopped, degraded, or failed,
 // resetting any prior circuit-breaker failure history when recovering from
-// [core.StateFailed].
+// [core.StateFailed]. Concurrent callers racing on an in-flight start wait for
+// the active launch (respecting parentCtx) rather than returning prematurely.
 //
 // Called by [Supervisor.StartEager], [Supervisor.GetTransport],
 // [Supervisor.RestartUpstream], and `internal/daemon` (`StartUpstream` for
 // `POST /v1/upstreams/{name}/start`).
 func (s *Supervisor) StartUpstream(parentCtx context.Context, name string) error {
+	if s == nil {
+		return errors.New("supervisor is nil")
+	}
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+
 	s.mu.Lock()
+	if s.ctx != nil && s.ctx.Err() != nil {
+		s.mu.Unlock()
+		return s.ctx.Err()
+	}
 	u, ok := s.upstreams[name]
 	if !ok {
 		s.mu.Unlock()
 		return fmt.Errorf("unknown upstream %q", name)
 	}
-	if u.state == core.StateHealthy || u.state == core.StateConnecting {
+	if u.state == core.StateHealthy && u.transport != nil {
 		s.mu.Unlock()
 		return nil
 	}
+	if u.state == core.StateConnecting && u.startingCh != nil {
+		waitCh := u.startingCh
+		s.mu.Unlock()
+
+		var sDone <-chan struct{}
+		if s.ctx != nil {
+			sDone = s.ctx.Done()
+		}
+		select {
+		case <-waitCh:
+		case <-parentCtx.Done():
+			return parentCtx.Err()
+		case <-sDone:
+			return s.ctx.Err()
+		}
+
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		u, exists := s.upstreams[name]
+		if !exists {
+			return fmt.Errorf("unknown upstream %q", name)
+		}
+		if u.state == core.StateHealthy && u.transport != nil {
+			return nil
+		}
+		if u.launchErr != nil {
+			return u.launchErr
+		}
+		return fmt.Errorf("upstream %q unavailable (state=%s)", name, u.state)
+	}
+
 	// Reset circuit breaker history on explicit manual start
 	if u.state == core.StateFailed {
 		u.failureTimes = nil
 	}
+	ch := make(chan struct{})
 	u.state = core.StateConnecting
 	u.intentional = false
 	u.lastError = ""
+	u.launchErr = nil
+	u.startingCh = ch
 	uCfg := u.cfg
+	vault := s.vault
 	s.mu.Unlock()
 
-	return s.launch(name, uCfg)
+	return s.launch(name, uCfg, vault, ch)
 }
 
-func (s *Supervisor) launch(name string, uCfg config.UpstreamConfig) error {
-	resolvedEnv, err := s.vault.ResolveMap(uCfg.Env)
-	if err != nil {
-		s.setFailed(name, err)
+func (s *Supervisor) launch(name string, uCfg config.UpstreamConfig, vault *secrets.Vault, startingCh chan struct{}) error {
+	failStart := func(err error) error {
+		s.mu.Lock()
+		if u, ok := s.upstreams[name]; ok {
+			if !u.intentional {
+				u.state = core.StateFailed
+				u.lastError = err.Error()
+			}
+			u.launchErr = err
+			if u.startingCh == startingCh {
+				u.startingCh = nil
+			}
+		}
+		s.mu.Unlock()
+		close(startingCh)
 		return err
 	}
-	resolvedHeaders, err := s.vault.ResolveMap(uCfg.Headers)
+
+	resolvedEnv, err := resolveUpstreamMap(vault, uCfg.Env)
 	if err != nil {
-		s.setFailed(name, err)
-		return err
+		return failStart(err)
+	}
+	resolvedHeaders, err := resolveUpstreamMap(vault, uCfg.Headers)
+	if err != nil {
+		return failStart(err)
 	}
 
 	if s.factory == nil {
-		return fmt.Errorf("no transport factory configured")
+		return failStart(errors.New("no transport factory configured"))
 	}
 
 	tr, err := s.factory(name, resolvedEnv, resolvedHeaders)
 	if err != nil {
-		s.setFailed(name, err)
-		return err
+		return failStart(err)
 	}
 
-	ctx, cancel := context.WithCancel(s.ctx)
+	baseCtx := s.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(baseCtx)
 	if err := tr.Start(ctx); err != nil {
 		cancel()
-		s.setFailed(name, err)
-		return err
+		return failStart(err)
 	}
 
 	now := time.Now().UTC()
 	s.mu.Lock()
 	u, exists := s.upstreams[name]
-	if !exists {
+	stopped := !exists || u.intentional || (s.ctx != nil && s.ctx.Err() != nil)
+	if stopped {
+		stopErr := fmt.Errorf("upstream %q stopped during start", name)
+		if exists {
+			u.launchErr = stopErr
+			if u.startingCh == startingCh {
+				u.startingCh = nil
+			}
+		}
 		s.mu.Unlock()
+		close(startingCh)
 		cancel()
 		_ = tr.Close()
-		return fmt.Errorf("upstream %q removed during start", name)
+		return stopErr
 	}
 	u.transport = tr
 	u.cancel = cancel
 	u.state = core.StateHealthy
 	u.lastHealthyAt = &now
 	u.lastUsedAt = time.Now()
+	u.launchErr = nil
+	if u.startingCh == startingCh {
+		u.startingCh = nil
+	}
 	s.mu.Unlock()
+	close(startingCh)
 
 	go s.watchExit(name, tr)
 	return nil
+}
+
+func resolveUpstreamMap(vault *secrets.Vault, in map[string]string) (map[string]string, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if vault == nil {
+		for k, v := range in {
+			if strings.Contains(v, secrets.SecretPrefix) {
+				return nil, fmt.Errorf("secret reference in key %q requires an initialized vault", k)
+			}
+		}
+		return maps.Clone(in), nil
+	}
+	return vault.ResolveMap(in)
 }
 
 func (s *Supervisor) watchExit(name string, tr transport.UpstreamTransport) {
@@ -227,25 +333,45 @@ func (s *Supervisor) watchExit(name string, tr transport.UpstreamTransport) {
 	u.state = core.StateDegraded
 	u.restartCount++
 	attempt := len(u.failureTimes)
-	uCfg := u.cfg
 	s.mu.Unlock()
 
-	backoff := time.Duration(500*(1<<(attempt-1))) * time.Millisecond
+	shift := attempt - 1
+	if shift < 0 {
+		shift = 0
+	} else if shift > 5 {
+		shift = 5
+	}
+	backoff := time.Duration(500*(1<<shift)) * time.Millisecond
 	if backoff > 10*time.Second {
 		backoff = 10 * time.Second
 	}
 
+	var sDone <-chan struct{}
+	if s.ctx != nil {
+		sDone = s.ctx.Done()
+	}
+	timer := time.NewTimer(backoff)
+	defer timer.Stop()
+
 	select {
-	case <-s.ctx.Done():
+	case <-sDone:
 		return
-	case <-time.After(backoff):
-		s.mu.RLock()
+	case <-timer.C:
+		s.mu.Lock()
 		u, stillExists := s.upstreams[name]
-		shouldRetry := stillExists && u.state == core.StateDegraded && !u.intentional
-		s.mu.RUnlock()
-		if shouldRetry {
-			_ = s.launch(name, uCfg)
+		if !stillExists || u.state != core.StateDegraded || u.intentional || (s.ctx != nil && s.ctx.Err() != nil) {
+			s.mu.Unlock()
+			return
 		}
+		ch := make(chan struct{})
+		u.state = core.StateConnecting
+		u.launchErr = nil
+		u.startingCh = ch
+		uCfg := u.cfg
+		vault := s.vault
+		s.mu.Unlock()
+
+		_ = s.launch(name, uCfg, vault, ch)
 	}
 }
 
@@ -256,6 +382,9 @@ func (s *Supervisor) watchExit(name string, tr transport.UpstreamTransport) {
 // Called by [Supervisor.StopAll], [Supervisor.RestartUpstream], the idle reaper,
 // and `internal/daemon` (`StopUpstream` for `POST /v1/upstreams/{name}/stop`).
 func (s *Supervisor) StopUpstream(name string) error {
+	if s == nil {
+		return errors.New("supervisor is nil")
+	}
 	s.mu.Lock()
 	u, ok := s.upstreams[name]
 	if !ok {
@@ -286,6 +415,9 @@ func (s *Supervisor) StopUpstream(name string) error {
 // Called by `internal/daemon` (`RestartUpstream` for
 // `POST /v1/upstreams/{name}/restart`).
 func (s *Supervisor) RestartUpstream(ctx context.Context, name string) error {
+	if s == nil {
+		return errors.New("supervisor is nil")
+	}
 	if err := s.StopUpstream(name); err != nil {
 		return err
 	}
@@ -299,12 +431,17 @@ func (s *Supervisor) RestartUpstream(ctx context.Context, name string) error {
 }
 
 // StopAll cancels the supervisor background context (stopping the idle reaper
-// and retry timers) and stops every managed upstream transport.
+// and retry timers) and stops every managed upstream transport. Nil-receiver safe.
 //
 // Called by `internal/daemon` (`Daemon.Run`) during graceful shutdown and in
 // test cleanups.
 func (s *Supervisor) StopAll() {
-	s.cancel()
+	if s == nil {
+		return
+	}
+	if s.cancel != nil {
+		s.cancel()
+	}
 	s.mu.RLock()
 	names := make([]string, 0, len(s.upstreams))
 	for name := range s.upstreams {
@@ -318,25 +455,32 @@ func (s *Supervisor) StopAll() {
 }
 
 // Reload updates the active [secrets.Vault] and reconciles the managed
-// upstream map against cfg: removed upstreams are stopped and deleted,
-// existing upstreams receive updated configs for subsequent launches, and new
-// upstreams are registered in [core.StateStopped].
+// upstream map against cfg: removed upstreams are stopped (outside `s.mu`)
+// and deleted, existing upstreams receive updated configs for subsequent
+// launches, and new upstreams are registered in [core.StateStopped].
 //
 // Called by `internal/daemon` (`Daemon.Reload`) on `SIGHUP` or `POST /v1/reload`.
 func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s == nil || cfg == nil {
+		return
+	}
 
+	type closingResource struct {
+		cancel context.CancelFunc
+		tr     transport.UpstreamTransport
+	}
+	var toClose []closingResource
+
+	s.mu.Lock()
 	s.vault = vault
 
 	for name, u := range s.upstreams {
 		if _, exists := cfg.Upstreams[name]; !exists {
 			u.intentional = true
-			if u.cancel != nil {
-				u.cancel()
-			}
-			if u.transport != nil {
-				_ = u.transport.Close()
+			if u.cancel != nil || u.transport != nil {
+				toClose = append(toClose, closingResource{cancel: u.cancel, tr: u.transport})
+				u.cancel = nil
+				u.transport = nil
 			}
 			delete(s.upstreams, name)
 		}
@@ -353,6 +497,16 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 			}
 		}
 	}
+	s.mu.Unlock()
+
+	for _, res := range toClose {
+		if res.cancel != nil {
+			res.cancel()
+		}
+		if res.tr != nil {
+			_ = res.tr.Close()
+		}
+	}
 }
 
 // GetTransport returns an active [transport.UpstreamTransport] for name,
@@ -362,6 +516,13 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 // Called by `internal/multiplexer` on `tools/list` and `tools/call`. Fails if
 // name is unknown or in [core.StateFailed].
 func (s *Supervisor) GetTransport(ctx context.Context, name string) (transport.UpstreamTransport, error) {
+	if s == nil {
+		return nil, errors.New("supervisor is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	s.mu.Lock()
 	u, ok := s.upstreams[name]
 	if !ok {
@@ -382,14 +543,15 @@ func (s *Supervisor) GetTransport(ctx context.Context, name string) (transport.U
 		return nil, fmt.Errorf("upstream %q is in FAILED state (run `outpost upstream restart %s`)", name, name)
 	}
 
-	// Auto-start on_demand (or stopped) upstreams on first request
+	// Auto-start on_demand (or empty-mode) upstreams on first request
 	if mode == "" || mode == "on_demand" {
 		if err := s.StartUpstream(ctx, name); err != nil {
 			return nil, err
 		}
-		s.mu.RLock()
-		defer s.mu.RUnlock()
-		if u, ok := s.upstreams[name]; ok && u.transport != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if u, ok := s.upstreams[name]; ok && u.state == core.StateHealthy && u.transport != nil {
+			u.lastUsedAt = time.Now()
 			return u.transport, nil
 		}
 	}
@@ -404,6 +566,9 @@ func (s *Supervisor) GetTransport(ctx context.Context, name string) (transport.U
 // Called by `internal/daemon` (`Daemon.Status` and `Daemon.Upstreams`) to
 // serve `GET /v1/status` and `GET /v1/upstreams`.
 func (s *Supervisor) Snapshot() []control.UpstreamStatus {
+	if s == nil {
+		return nil
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -420,6 +585,11 @@ func (s *Supervisor) Snapshot() []control.UpstreamStatus {
 		if u.transport != nil {
 			pid = u.transport.PID()
 		}
+		var healthyCopy *time.Time
+		if u.lastHealthyAt != nil {
+			ts := *u.lastHealthyAt
+			healthyCopy = &ts
+		}
 		out = append(out, control.UpstreamStatus{
 			Name:          u.name,
 			Transport:     u.cfg.Transport,
@@ -428,19 +598,10 @@ func (s *Supervisor) Snapshot() []control.UpstreamStatus {
 			ToolCount:     u.toolCount,
 			RestartCount:  u.restartCount,
 			LastError:     u.lastError,
-			LastHealthyAt: u.lastHealthyAt,
+			LastHealthyAt: healthyCopy,
 		})
 	}
 	return out
-}
-
-func (s *Supervisor) setFailed(name string, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if u, ok := s.upstreams[name]; ok {
-		u.state = core.StateFailed
-		u.lastError = err.Error()
-	}
 }
 
 // UpstreamNames returns a sorted slice of all currently configured upstream
@@ -448,6 +609,9 @@ func (s *Supervisor) setFailed(name string, err error) {
 //
 // Called by `internal/multiplexer` when handling `tools/list`.
 func (s *Supervisor) UpstreamNames() []string {
+	if s == nil {
+		return nil
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -464,6 +628,9 @@ func (s *Supervisor) UpstreamNames() []string {
 //
 // Called by `internal/multiplexer` after syncing `tools/list` from an upstream.
 func (s *Supervisor) SetToolCount(name string, count int) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if u, ok := s.upstreams[name]; ok {
@@ -523,6 +690,12 @@ func (s *Supervisor) reapIdleOnce() {
 // Called by `internal/multiplexer` (`HandleMessage`) on inbound client
 // notifications.
 func (s *Supervisor) BroadcastNotification(ctx context.Context, raw json.RawMessage) {
+	if s == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.mu.RLock()
 	active := make([]transport.UpstreamTransport, 0, len(s.upstreams))
 	for _, u := range s.upstreams {
