@@ -22,9 +22,14 @@ const (
 	defaultSessionIdleTTL = 30 * time.Minute
 )
 
-// SemanticEmbedder provides optional Tier-2 clause embeddings (Phase 3 ONNX worker).
+// SemanticEmbedder provides optional Tier-2 clause embeddings (implemented in
+// production by `internal/detector.Service` via the ONNX worker sidecar).
+//
+// Attached to [Store] via [Store.SetEmbedder].
 type SemanticEmbedder interface {
+	// EmbedClauses computes L2-normalized embedding vectors for each clause in clauses.
 	EmbedClauses(ctx context.Context, clauses []string) ([][]float32, error)
+	// Healthy reports whether the underlying embedding backend is ready to serve requests.
 	Healthy() bool
 }
 
@@ -45,8 +50,12 @@ type sessionState struct {
 	compactSink map[string]string
 }
 
-// Store tracks Tier-1 deterministic entities/shingles/salami buffers and
-// Tier-2 semantic clause vectors across conversation turns per session.
+// Store implements `core.Interceptor` to track Tier-1 deterministic entities,
+// Winnowing shingles, and Salami drip buffers alongside Tier-2 semantic clause
+// vectors across conversation turns for each client session.
+//
+// Constructed by `internal/daemon` (`daemon.New`) via [NewStore] and safe for
+// concurrent use across request and response goroutines.
 type Store struct {
 	getConfig func() *config.Config
 	embedder  SemanticEmbedder
@@ -55,6 +64,10 @@ type Store struct {
 	sessions map[string]*sessionState
 }
 
+// NewStore returns a [Store] that reads dynamic [config.TaintConfig] settings
+// from getConfig on each request and response.
+//
+// Called by `internal/daemon.New` when wiring `interceptor.Pipeline`.
 func NewStore(getConfig func() *config.Config) *Store {
 	return &Store{
 		getConfig: getConfig,
@@ -62,12 +75,21 @@ func NewStore(getConfig func() *config.Config) *Store {
 	}
 }
 
+// SetEmbedder attaches or replaces the optional Tier-2 [SemanticEmbedder].
+//
+// Called by `internal/daemon.New` to connect `detector.Service`.
 func (s *Store) SetEmbedder(emb SemanticEmbedder) {
 	s.mu.Lock()
 	s.embedder = emb
 	s.mu.Unlock()
 }
 
+// ResetSession deletes all accumulated Tier-1 and Tier-2 taint state for
+// sessionKey.
+//
+// Registered as the reset callback on `internal/session.Manager` by
+// `internal/daemon` so `outpost session reset` clears both session risk state
+// and IFC taint state together.
 func (s *Store) ResetSession(sessionKey string) {
 	s.mu.Lock()
 	delete(s.sessions, sessionKey)
@@ -97,8 +119,17 @@ func (s *Store) getOrCreateLocked(sessionKey string) *sessionState {
 	return st
 }
 
+// Name returns the interceptor identifier `"taint"` used in pipeline audit and
+// diagnostic logs.
 func (s *Store) Name() string { return "taint" }
 
+// OnRequest inspects outbound `tools/call` arguments on `ExfilSink` or
+// `TIER_1_WRITE+` tools for Tier-1 entity/Base64/Salami/Winnowing-shingle
+// leaks and (for `ExfilSink` tools) Tier-2 semantic clause similarity.
+//
+// Called by `interceptor.Pipeline.EvalRequest` after `argInspector` and before
+// `sessionFSM`. Returns [core.ActionAllow], [core.ActionSuspend], or
+// [core.ActionDeny] ([core.ErrCodeTaintExfil]).
 func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Decision {
 	if call == nil || call.Method != "tools/call" {
 		return core.Decision{Action: core.ActionAllow}
@@ -210,6 +241,13 @@ func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Deci
 	return core.Decision{Action: core.ActionAllow}
 }
 
+// OnResponse ingests confidential entities, Winnowing shingles, and optional
+// Tier-2 semantic clause vectors from non-error tool responses into the
+// caller's session state.
+//
+// Called by `interceptor.Pipeline.EvalResponse` on the reverse pass after
+// `sanitizer`, `dlpRedactor`, and `sessionFSM` so DLP placeholders are stripped
+// prior to fingerprinting. Always returns [core.ActionAllow].
 func (s *Store) OnResponse(ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
 	if call == nil || resp == nil || resp.Error != nil || len(resp.Result) == 0 {
 		return core.Decision{Action: core.ActionAllow}
@@ -300,7 +338,11 @@ func appendBounded(cur, add string, maxBytes int) string {
 	return combined[len(combined)-maxBytes:]
 }
 
-// ExtractJSONText flattens all string fields of a JSON payload into readable prose.
+// ExtractJSONText flattens all non-whitespace string fields of a JSON-RPC
+// result payload into newline-joined prose, skipping MCP `type: "text"` marker
+// fields and stopping at recursion depth 16.
+//
+// Used by [Store.OnResponse] and `internal/session` (`Manager.OnResponse`).
 func ExtractJSONText(raw json.RawMessage) string {
 	var val any
 	if json.Unmarshal(raw, &val) != nil {

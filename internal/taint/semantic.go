@@ -11,8 +11,12 @@ import (
 
 const maxClausesPerCall = 64
 
-// SplitClauses segments text into sentence-level / <=36-word clauses so a single
-// paraphrased secret inside a large benign document is never diluted by pooling.
+// SplitClauses segments text on sentence boundaries into 4..36-word clauses
+// (sliding by 24 words for long sentences, capped at 64 clauses) so a single
+// paraphrased secret inside a large benign document is not diluted by pooling.
+//
+// Called by [Store.OnResponse] and Tier-2 [AsymmetricMaxSim] evaluation before
+// sending clauses to [SemanticEmbedder.EmbedClauses].
 func SplitClauses(s string) []string {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -49,8 +53,10 @@ func SplitClauses(s string) []string {
 	return clauses
 }
 
-// AsymmetricMaxSim computes max_{q in queries, d in docs} cosine(q, d) assuming
-// L2-normalized vectors (with dot-product fallback safety normalization).
+// AsymmetricMaxSim returns the maximum pairwise cosine similarity across all
+// query clause vectors and stored document clause vectors (`max_{q,d} cos(q, d)`).
+//
+// Used in Tier-2 semantic exfiltration detection on `ExfilSink` tool calls.
 func AsymmetricMaxSim(queries, docs [][]float32) float64 {
 	var best float64
 	for _, q := range queries {

@@ -15,13 +15,20 @@ var (
 	privateIPRe           = regexp.MustCompile(`\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b`)
 )
 
-// StripRedactedPlaceholders removes DLP redaction markers before taint extraction
-// so literal "[REDACTED:...]" placeholders do not pollute taint fingerprints.
+// StripRedactedPlaceholders replaces DLP redaction markers (`[REDACTED:...]`)
+// with spaces before taint extraction so literal placeholder strings do not
+// trigger false-positive taint matches.
+//
+// Used by [ExtractShingles], [ExtractEntities], and [Store.OnResponse].
 func StripRedactedPlaceholders(s string) string {
 	return redactedPlaceholderRe.ReplaceAllString(s, " ")
 }
 
-// NormalizeText lowercases, folds fullwidth ASCII, and collapses whitespace.
+// NormalizeText lowercases text, folds fullwidth ASCII characters (`U+FF01`..
+// `U+FF5E`), and collapses whitespace runs to single ASCII spaces.
+//
+// Used across [Store], [ExtractShingles], and [ExtractQueryShingles] so case,
+// spacing, or fullwidth obfuscation does not bypass Tier-1 matching.
 func NormalizeText(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -43,8 +50,11 @@ func NormalizeText(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// CompactStream removes spaces, hyphens, and underscores in lowercase to detect
-// character/separator-split salami exfiltration attempts.
+// CompactStream removes all whitespace, hyphens, and underscores after
+// fullwidth folding and lowercasing so separator-split Salami exfiltration
+// attempts collapse back to match tracked entity literals.
+//
+// Used by [Store.OnRequest], [Store.OnResponse], and [ExtractEntities].
 func CompactStream(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -60,8 +70,12 @@ func CompactStream(s string) string {
 	return b.String()
 }
 
-// ExtractShingles generates FNV-1a 64-bit hashes over normalized 5-word windows
-// and 24-char substrings (Winnowing-bounded when documents are large).
+// ExtractShingles strips DLP placeholders, normalizes s, and generates
+// Winnowing-selected (`w=4`) FNV-1a 64-bit fingerprints over 5-word windows and
+// stride-4 24-byte character windows.
+//
+// Called by [Store.OnResponse] when ingesting `SensitivityConfidential`+
+// responses.
 func ExtractShingles(s string) []uint64 {
 	norm := NormalizeText(StripRedactedPlaceholders(s))
 	if norm == "" {
@@ -94,8 +108,11 @@ func ExtractShingles(s string) []uint64 {
 	return hashes
 }
 
-// ExtractQueryShingles emits ALL 5-word and 24-char normalized shingles (stride 1)
-// from an outbound argument so any Winnowing-selected fingerprint matches.
+// ExtractQueryShingles emits all normalized 5-word and stride-1 24-byte
+// FNV-1a 64-bit hashes from an outbound argument string so any fingerprint
+// selected by Winnowing during [ExtractShingles] will match.
+//
+// Called by [Store.OnRequest] on each outbound argument variant.
 func ExtractQueryShingles(s string) []uint64 {
 	norm := NormalizeText(s)
 	if norm == "" {
@@ -145,7 +162,12 @@ func fnv64a(s string) uint64 {
 	return h.Sum64()
 }
 
-// ExtractEntities pulls sensitive structured literals from confidential text.
+// ExtractEntities pulls deduplicated sensitive structured literals (prefixed API
+// tokens, `key=value` secret assignments, emails, and RFC 1918 private IPv4
+// addresses with compact length >= 10) from s after stripping DLP placeholders.
+//
+// Called by [Store.OnResponse] to seed Tier-1 exact, Base64, and Salami
+// entity tracking.
 func ExtractEntities(s string) []string {
 	clean := StripRedactedPlaceholders(s)
 	seen := make(map[string]struct{})
