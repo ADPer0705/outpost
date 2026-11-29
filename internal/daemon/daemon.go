@@ -51,6 +51,7 @@ type Daemon struct {
 	startTime  time.Time
 
 	mu          sync.RWMutex
+	reloadMu    sync.Mutex
 	cfg         *config.Config
 	supervisor  *supervisor.Supervisor
 	ctrlServer  *control.Server
@@ -64,6 +65,26 @@ type Daemon struct {
 	detectorSvc *detector.Service
 	brokerMgr   *broker.Manager
 	sandboxMgr  *sandbox.Manager
+}
+
+// Compile-time check that *Daemon satisfies control.Controller.
+var _ control.Controller = (*Daemon)(nil)
+
+func checkStrictAuditBoot(cfg *config.Config) error {
+	if cfg == nil || !cfg.Security.StrictAuditBoot {
+		return nil
+	}
+	findings := preflight.CheckConfig(cfg)
+	if !preflight.HasCritical(findings) {
+		return nil
+	}
+	var msgs []string
+	for _, f := range findings {
+		if f.Severity == preflight.SeverityCritical {
+			msgs = append(msgs, fmt.Sprintf("%s (%s): %s", f.Code, f.Target, f.Message))
+		}
+	}
+	return fmt.Errorf("strict_audit_boot rejected insecure config:\n  - %s", strings.Join(msgs, "\n  - "))
 }
 
 // New initializes all Outpost subsystems from configPath and prepares (without
@@ -81,17 +102,8 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Security.StrictAuditBoot {
-		findings := preflight.CheckConfig(cfg)
-		if preflight.HasCritical(findings) {
-			var msgs []string
-			for _, f := range findings {
-				if f.Severity == preflight.SeverityCritical {
-					msgs = append(msgs, fmt.Sprintf("%s (%s): %s", f.Code, f.Target, f.Message))
-				}
-			}
-			return nil, fmt.Errorf("strict_audit_boot rejected insecure config:\n  - %s", strings.Join(msgs, "\n  - "))
-		}
+	if err := checkStrictAuditBoot(cfg); err != nil {
+		return nil, err
 	}
 
 	vault, err := secrets.OpenVault(
@@ -255,22 +267,28 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 // received, or the HTTP listener fails fatally, while handling `SIGHUP`
 // configuration reloads.
 //
-// Graceful shutdown stops supervised upstreams, closes [detector.Service],
-// shuts down the HTTP and Unix control servers within a 5-second timeout, and
-// flushes/closes [audit.Logger].
+// Both normal cancellation and HTTP listener startup/runtime errors run full
+// resource cleanup: draining the HTTP server, stopping supervised upstreams,
+// closing [detector.Service], shutting down the Unix control server, and
+// closing [audit.Logger].
 func (d *Daemon) Run(ctx context.Context) error {
-	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	runCtx, cancelRun := context.WithCancel(sigCtx)
+	defer cancelRun()
 
 	// Listen for SIGHUP to hot-reload outpost.yaml
 	sighup := make(chan os.Signal, 1)
 	signal.Notify(sighup, syscall.SIGHUP)
 	defer signal.Stop(sighup)
 
+	sighupDone := make(chan struct{})
 	go func() {
+		defer close(sighupDone)
 		for {
 			select {
-			case <-ctx.Done():
+			case <-runCtx.Done():
 				return
 			case <-sighup:
 				if err := d.Reload(); err != nil {
@@ -282,11 +300,27 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}()
 
+	closeResources := func(shutdownCtx context.Context) error {
+		cancelRun()
+		<-sighupDone
+		_ = d.mcpServer.Shutdown(shutdownCtx)
+		d.supervisor.StopAll()
+		if d.detectorSvc != nil {
+			_ = d.detectorSvc.Close()
+		}
+		ctrlErr := d.ctrlServer.Shutdown(shutdownCtx)
+		d.auditLog.Close()
+		return ctrlErr
+	}
+
 	if err := d.ctrlServer.Start(); err != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = closeResources(shutdownCtx)
 		return err
 	}
 
-	d.supervisor.StartEager(ctx)
+	d.supervisor.StartEager(runCtx)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -296,23 +330,21 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}()
 
+	var runErr error
 	select {
-	case <-ctx.Done():
+	case <-sigCtx.Done():
 		fmt.Println("\nShutting down Outpost...")
-	case err := <-errCh:
-		return err
+	case runErr = <-errCh:
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	d.supervisor.StopAll()
-	if d.detectorSvc != nil {
-		_ = d.detectorSvc.Close()
+	ctrlErr := closeResources(shutdownCtx)
+	if runErr != nil {
+		return runErr
 	}
-	_ = d.mcpServer.Shutdown(shutdownCtx)
-	d.auditLog.Close()
-	return d.ctrlServer.Shutdown(shutdownCtx)
+	return ctrlErr
 }
 
 // Status implements [control.Controller] by returning daemon version, PID,
@@ -467,12 +499,19 @@ func (d *Daemon) ResetSession(id string) error {
 	return nil
 }
 
-// Reload implements [control.Controller] by reloading `outpost.yaml` and the
-// secrets vault and applying updates to [dlp.Redactor], [hitl.Gate],
+// Reload implements [control.Controller] by reloading `outpost.yaml` (enforcing
+// `security.strict_audit_boot` when enabled) and the secrets vault, applying
+// updates atomically under a reload lock to [dlp.Redactor], [hitl.Gate],
 // [broker.Manager], active policy/ingress config, and [supervisor.Supervisor].
 func (d *Daemon) Reload() error {
+	d.reloadMu.Lock()
+	defer d.reloadMu.Unlock()
+
 	cfg, err := config.Load(d.configPath)
 	if err != nil {
+		return err
+	}
+	if err := checkStrictAuditBoot(cfg); err != nil {
 		return err
 	}
 	vault, err := secrets.OpenVault(
