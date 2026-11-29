@@ -3,6 +3,7 @@ package audit
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,10 +12,29 @@ import (
 )
 
 const (
+	// queueCapacity bounds the buffered channel feeding Logger.loop so callers
+	// of Logger.Record never stall on disk or OTLP I/O.
 	queueCapacity = 256
-	ringCapacity  = 100
+
+	// ringCapacity bounds the in-memory tail window replayed to new
+	// Logger.Subscribe clients and preloaded from existing logs at startup.
+	ringCapacity = 100
 )
 
+// Event represents a single auditable runtime decision or security action
+// emitted by Outpost.
+//
+// Produced via [Logger.Record] in internal/multiplexer (MCP tool/method calls
+// and policy/security verdicts), internal/hitl (approval gate outcomes), and
+// internal/sandbox (`EgressProxy` blocked outbound requests). Consumed by
+// [Logger] (JSONL persistence and OTLP span export), internal/control and
+// internal/cli (`outpost audit` streaming), and [VerifyChain].
+//
+// `Verdict` is expected to be `"ALLOW"`, `"DENY"`, `"ERROR"`, or `"SUSPEND"`
+// (the OTLP exporter maps anything other than `"ALLOW"` to `STATUS_CODE_ERROR`).
+// If `Timestamp` is zero when passed to [Logger.Record], it is populated with
+// `time.Now().UTC()`. When signing is enabled, `Seq`, `PrevHash`, `Hash`, and
+// `Sig` are overwritten by `Signer.signEvent` inside [Logger.loop].
 type Event struct {
 	Seq        uint64    `json:"seq,omitempty"`
 	Timestamp  time.Time `json:"timestamp"`
@@ -36,6 +56,17 @@ type Event struct {
 	Sig        string    `json:"sig,omitempty"`
 }
 
+// Logger asynchronously persists [Event] records to a JSONL file, maintains an
+// in-memory ring buffer for live log tailing, and optionally exports spans to
+// an OTLP/HTTP collector.
+//
+// Constructed by internal/daemon via [NewSignedLogger] (passing a nil [Signer]
+// when signing is disabled) and shared across internal/multiplexer,
+// internal/hitl, internal/sandbox, and internal/control. All exported methods
+// (`Record`, `Subscribe`, `Close`) are safe for concurrent use. Internally, a
+// single background goroutine serializes signing, file appends, ring updates,
+// and subscriber broadcasts. Callers must call [Logger.Close] during shutdown
+// to flush queued events and close the underlying file descriptor.
 type Logger struct {
 	ch       chan Event
 	done     chan struct{}
@@ -47,19 +78,29 @@ type Logger struct {
 	closeOnce sync.Once
 	closeErr  error
 
-	mu   sync.RWMutex
-	ring []Event
-	subs map[chan Event]struct{}
-	file *os.File
-	otel *otlpExporter
+	mu         sync.RWMutex
+	ring       []Event
+	subs       map[chan Event]struct{}
+	subsClosed bool
+	file       *os.File
+	otel       *otlpExporter
 
 	closed bool
 }
 
-func NewLogger(logPath, otelEndpoint string) (*Logger, error) {
-	return NewSignedLogger(logPath, otelEndpoint, nil)
-}
-
+// NewSignedLogger constructs and starts a [Logger] backed by an optional
+// [Signer], an optional JSONL file at logPath, and an optional OTLP/HTTP trace
+// endpoint.
+//
+// Used primarily by internal/daemon at startup (and in security/chain tests).
+// When logPath is non-empty, it creates parent directories with `0700`
+// permissions, preloads up to `ringCapacity` (100) trailing events and the
+// highest signed `(Seq, Hash)` pair so hash chaining continues across restarts,
+// and opens logPath for append-only writes with `0600` permissions.
+//
+// Caveat: assumes exclusive writer ownership of logPath; running multiple
+// [Logger] instances against the same file will corrupt the sequence/hash
+// chain.
 func NewSignedLogger(logPath, otelEndpoint string, signer *Signer) (*Logger, error) {
 	l := &Logger{
 		ch:       make(chan Event, queueCapacity),
@@ -75,7 +116,9 @@ func NewSignedLogger(logPath, otelEndpoint string, signer *Signer) (*Logger, err
 		if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 			return nil, err
 		}
-		l.preloadRing(logPath)
+		if err := l.preloadRing(logPath); err != nil {
+			return nil, err
+		}
 
 		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -88,10 +131,18 @@ func NewSignedLogger(logPath, otelEndpoint string, signer *Signer) (*Logger, err
 	return l, nil
 }
 
-func (l *Logger) preloadRing(logPath string) {
+// preloadRing reads an existing JSONL log during startup to seed the in-memory
+// ring buffer and recover the latest signed `(lastSeq, lastHash)` chain head.
+// Missing files return nil, malformed lines are skipped, and read or scanner
+// errors (including lines exceeding 4 MiB) are returned to abort startup rather
+// than silently resetting the chain head.
+func (l *Logger) preloadRing(logPath string) error {
 	f, err := os.Open(logPath)
 	if err != nil {
-		return
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	defer f.Close()
 
@@ -111,8 +162,19 @@ func (l *Logger) preloadRing(logPath string) {
 			}
 		}
 	}
+	return scanner.Err()
 }
 
+// Record enqueues ev for asynchronous signing, JSONL persistence, OTLP export,
+// and live subscriber broadcast.
+//
+// Called on hot paths by internal/multiplexer, internal/hitl, and
+// internal/sandbox (`EgressProxy`). If `ev.Timestamp` is zero, it is filled
+// with `time.Now().UTC()`.
+//
+// Caveat: Record is strictly non-blocking and best-effort. If [Logger.Close]
+// has already been called or the 256-entry internal queue is full, ev is
+// dropped silently without error.
 func (l *Logger) Record(ev Event) {
 	if ev.Timestamp.IsZero() {
 		ev.Timestamp = time.Now().UTC()
@@ -128,15 +190,26 @@ func (l *Logger) Record(ev Event) {
 	}
 }
 
+// Subscribe returns up to `lines` most recent buffered [Event] records, a live
+// stream channel for subsequent events, and an idempotent unsubscribe callback.
+//
+// Used by internal/daemon (`SubscribeAudit`) to back the admin Unix-socket
+// streaming endpoint in internal/control (`GET /v1/audit` / `outpost audit`).
+//
+// Caveats:
+//   - History is bounded by `ringCapacity` (100 events), even if `lines` is
+//     larger.
+//   - Each subscriber channel has a 64-event buffer; slow consumers lose frames
+//     rather than blocking [Logger.loop].
+//   - If the logger is already closed, Subscribe returns a nil slice, an
+//     already-closed channel, and a no-op unsubscribe function.
+//   - Callers must invoke the returned unsubscribe function when done to avoid
+//     leaking subscriber entries.
 func (l *Logger) Subscribe(lines int) ([]Event, <-chan Event, func()) {
 	ch := make(chan Event, 64)
 
-	l.sendMu.RLock()
-	closed := l.closed
-	l.sendMu.RUnlock()
-
 	l.mu.Lock()
-	if closed {
+	if l.subsClosed {
 		close(ch)
 		l.mu.Unlock()
 		return nil, ch, func() {}
@@ -163,6 +236,14 @@ func (l *Logger) Subscribe(lines int) ([]Event, <-chan Event, func()) {
 	return history, ch, unsub
 }
 
+// Close stops accepting new events, waits for the background loop to drain
+// already-queued events, closes all active subscriber channels, and closes the
+// underlying log file (if any).
+//
+// Called by internal/daemon during graceful shutdown and in tests. Safe to
+// call multiple times (`sync.Once`); returns any error from closing the log
+// file. Note that Close does not wait for already-dispatched OTLP HTTP
+// goroutines to finish.
 func (l *Logger) Close() error {
 	l.closeOnce.Do(func() {
 		l.sendMu.Lock()
@@ -173,6 +254,7 @@ func (l *Logger) Close() error {
 		<-l.done
 
 		l.mu.Lock()
+		l.subsClosed = true
 		for ch := range l.subs {
 			delete(l.subs, ch)
 			close(ch)
@@ -186,22 +268,33 @@ func (l *Logger) Close() error {
 	return l.closeErr
 }
 
+// loop is the single-writer goroutine that processes queued events in order:
+// hash-chain signing, JSONL file append, OTLP dispatch, ring append, and
+// non-blocking fan-out to active subscribers.
 func (l *Logger) loop() {
 	defer close(l.done)
 
 	for ev := range l.ch {
+		signedOK := false
 		if l.signer != nil {
 			nextSeq := l.lastSeq + 1
-			if err := l.signer.SignEvent(&ev, nextSeq, l.lastHash); err == nil {
-				l.lastSeq = nextSeq
-				l.lastHash = ev.Hash
+			if err := l.signer.signEvent(&ev, nextSeq, l.lastHash); err == nil {
+				signedOK = true
 			}
 		}
+		writeOK := true
 		if l.file != nil {
+			writeOK = false
 			if raw, err := json.Marshal(ev); err == nil {
 				raw = append(raw, '\n')
-				_, _ = l.file.Write(raw)
+				if n, wErr := l.file.Write(raw); wErr == nil && n == len(raw) {
+					writeOK = true
+				}
 			}
+		}
+		if signedOK && writeOK {
+			l.lastSeq = ev.Seq
+			l.lastHash = ev.Hash
 		}
 		l.otel.export(ev)
 
@@ -218,6 +311,9 @@ func (l *Logger) loop() {
 	}
 }
 
+// appendRing appends ev to the bounded in-memory tail window, evicting the
+// oldest entry once ringCapacity is reached. Caller must hold l.mu (or be in
+// NewSignedLogger before loop starts).
 func (l *Logger) appendRing(ev Event) {
 	if len(l.ring) >= ringCapacity {
 		copy(l.ring, l.ring[1:])

@@ -109,7 +109,7 @@ func BenchmarkEd25519SignEvent(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		evCopy := ev
-		if err := signer.SignEvent(&evCopy, uint64(i+1), genesisPrevHash); err != nil {
+		if err := signer.signEvent(&evCopy, uint64(i+1), genesisPrevHash); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -16,32 +16,58 @@ import (
 	"github.com/ADPer0705/outpost/internal/core"
 )
 
+// genesisPrevHash is the 64-zero hex sentinel used as PrevHash for sequence 1
+// (the first entry in a signed audit chain).
 const genesisPrevHash = "0000000000000000000000000000000000000000000000000000000000000000"
 
-// Signer signs hash-chained audit events with an Ed25519 private key.
+// Signer signs hash-chained audit [Event] records with an Ed25519 private key.
+//
+// Constructed via [LoadOrCreateSigner] and attached to
+// [Logger] via [NewSignedLogger] in internal/daemon. Signer holds only the
+// immutable keypair; sequence numbers and chain heads (`lastSeq`, `lastHash`)
+// are tracked by [Logger].
 type Signer struct {
 	priv ed25519.PrivateKey
-	pub  ed25519.PublicKey
 }
 
-// NewSignerFromKey constructs a Signer from an existing Ed25519 private key.
-func NewSignerFromKey(priv ed25519.PrivateKey) (*Signer, error) {
+// newSignerFromKey constructs a [Signer] from an existing 64-byte Ed25519
+// private key, making a defensive copy.
+//
+// Used by [LoadOrCreateSigner] after decoding key material from disk or
+// generating an ephemeral keypair. Returns an error if `len(priv)` is not
+// `ed25519.PrivateKeySize` (64 bytes).
+func newSignerFromKey(priv ed25519.PrivateKey) (*Signer, error) {
 	if len(priv) != ed25519.PrivateKeySize {
 		return nil, fmt.Errorf("invalid Ed25519 private key length %d", len(priv))
 	}
-	pub := priv.Public().(ed25519.PublicKey)
-	return &Signer{priv: append([]byte(nil), priv...), pub: pub}, nil
+	return &Signer{priv: append([]byte(nil), priv...)}, nil
 }
 
-// LoadOrCreateSigner reads an existing Ed25519 keypair or generates a fresh one
-// atomically with 0600 permissions on the private key and 0644 on the public key.
+// LoadOrCreateSigner loads an existing Ed25519 keypair from privPath (or
+// generates and persists a new one if privPath does not exist).
+//
+// Used by internal/daemon at startup (when `security.audit_sign.enabled` is
+// true), `outpost init` in internal/cli, and audit chain tests/benchmarks.
+//
+// Key format & permissions:
+//   - Accepts either a 128-char hex-encoded key (whitespace-trimmed) or raw
+//     64-byte binary private key on read; newly generated keys are written as
+//     hex with `0600` permissions on privPath and `0644` on pubPath (via atomic
+//     `<path>.tmp` + `os.Rename`, creating `0700` parent directories).
+//   - If privPath exists and pubPath is non-empty but missing on disk, pubPath
+//     is automatically reconstructed from the private key.
+//   - If privPath is empty, an ephemeral in-memory keypair is generated without
+//     touching disk (useful for tests/benchmarks).
+//
+// Caveat: concurrent calls creating a brand-new privPath simultaneously are
+// not file-locked; the last rename wins.
 func LoadOrCreateSigner(privPath, pubPath string) (*Signer, error) {
 	if privPath == "" {
 		_, priv, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			return nil, err
 		}
-		return NewSignerFromKey(priv)
+		return newSignerFromKey(priv)
 	}
 
 	data, err := os.ReadFile(privPath)
@@ -58,13 +84,14 @@ func LoadOrCreateSigner(privPath, pubPath string) (*Signer, error) {
 		if err != nil {
 			return nil, fmt.Errorf("decode audit key: %w", err)
 		}
-		s, err := NewSignerFromKey(ed25519.PrivateKey(raw))
+		s, err := newSignerFromKey(ed25519.PrivateKey(raw))
 		if err != nil {
 			return nil, err
 		}
 		if pubPath != "" {
 			if _, stErr := os.Stat(pubPath); errors.Is(stErr, os.ErrNotExist) {
-				_ = writeAtomicHex(pubPath, s.pub, 0o644)
+				pub := s.priv.Public().(ed25519.PublicKey)
+				_ = writeAtomicHex(pubPath, pub, 0o644)
 			}
 		}
 		return s, nil
@@ -85,22 +112,35 @@ func LoadOrCreateSigner(privPath, pubPath string) (*Signer, error) {
 			return nil, fmt.Errorf("write audit public key: %w", err)
 		}
 	}
-	return &Signer{priv: priv, pub: pub}, nil
+	return &Signer{priv: priv}, nil
 }
 
+// writeAtomicHex hex-encodes raw into `<path>.tmp` with mode inside a `0700`
+// parent directory and atomically replaces path via os.Rename.
 func writeAtomicHex(path string, raw []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(hex.EncodeToString(raw)+"\n"), mode); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
-// SignEvent assigns Seq, PrevHash, Hash, and Ed25519 Sig to ev.
-func (s *Signer) SignEvent(ev *Event, seq uint64, prevHash string) error {
+// signEvent mutates ev in place to attach hash-chain metadata (`Timestamp`
+// normalized to UTC, `Seq`, `PrevHash`, SHA-256 `Hash`) and an Ed25519
+// signature (`Sig`).
+//
+// Used by [Logger.loop] for each persisted event and by signing benchmarks.
+// If prevHash is empty, it defaults to `genesisPrevHash`. Note that `Sig` is
+// computed over the UTF-8 bytes of the hex-encoded `ev.Hash` string.
+func (s *Signer) signEvent(ev *Event, seq uint64, prevHash string) error {
 	if prevHash == "" {
 		prevHash = genesisPrevHash
 	}
@@ -119,6 +159,9 @@ func (s *Signer) SignEvent(ev *Event, seq uint64, prevHash string) error {
 	return nil
 }
 
+// computeEventHash returns the SHA-256 hex digest over
+// `"<seq>:<prev_hash>:<canonical-JSON>"` using RFC 8785 canonicalization with
+// `Timestamp` in UTC and `Hash`/`Sig` cleared.
 func computeEventHash(ev Event) (string, error) {
 	ev.Timestamp = ev.Timestamp.UTC()
 	ev.Hash = ""
@@ -135,7 +178,11 @@ func computeEventHash(ev Event) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// LoadPublicKey reads an Ed25519 public key from disk (hex or raw 32 bytes).
+// LoadPublicKey reads an Ed25519 public key from pubPath, accepting either a
+// 64-char hex-encoded key (whitespace-trimmed) or a raw 32-byte key.
+//
+// Used by internal/cli (`outpost audit verify`) and integration/unit tests
+// before invoking [VerifyChain].
 func LoadPublicKey(pubPath string) (ed25519.PublicKey, error) {
 	data, err := os.ReadFile(pubPath)
 	if err != nil {
@@ -156,7 +203,20 @@ func LoadPublicKey(pubPath string) (ed25519.PublicKey, error) {
 }
 
 // VerifyChain validates the entire hash chain and Ed25519 signatures of an
-// audit JSONL log from sequence 1 to head, returning verified event count.
+// audit JSONL file at logPath from sequence 1 to head under pubKey, returning
+// the number of verified events before completion or failure.
+//
+// Used by internal/cli (`outpost audit verify`) and tamper-detection tests.
+// Every non-empty line is checked for valid JSON, strictly contiguous `Seq`
+// starting at 1, `PrevHash` matching the previous entry's `Hash` (or
+// `genesisPrevHash` for `Seq == 1`), recomputed canonical SHA-256 `Hash`, and
+// valid Ed25519 `Sig`.
+//
+// Caveats:
+//   - Blank lines are skipped; lines exceeding 4 MiB cause a scanner error.
+//   - An existing empty log file returns `(0, nil)`.
+//   - Assumes the entire file is signed under a single pubKey with no mixed
+//     unsigned lines or mid-file key rotations.
 func VerifyChain(logPath string, pubKey ed25519.PublicKey) (uint64, error) {
 	if len(pubKey) != ed25519.PublicKeySize {
 		return 0, errors.New("invalid Ed25519 public key")
