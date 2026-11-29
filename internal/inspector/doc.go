@@ -21,16 +21,17 @@
 //
 // # Recursive unwrapping
 //
-// [UnwrapArguments] traverses JSON objects and arrays up to `maxUnwrapDepth`
-// (16), unwrapping nested JSON strings (`<json>`), and runs up to
-// `maxDecodePasses` (2) BFS decoding passes per string leaf (capping decoded
-// candidates at `maxDecodedVariant`, 64 KiB):
+// [UnwrapArguments] traverses JSON objects and arrays in deterministic sorted
+// key order up to `maxUnwrapDepth` (16) and `maxUnwrapLeaves` (1024),
+// unwrapping nested JSON strings (`<json>`) from both raw values and decoded
+// variants, and runs up to `maxDecodePasses` (2) BFS decoding passes per
+// string leaf (capping decoded candidates at `maxDecodedVariant`, 64 KiB):
 //   - Fullwidth ASCII folding (`U+FF01..U+FF5E` to ASCII)
-//   - URL query/path unescaping (when `%` is present)
+//   - URL query and path unescaping (when `%` is present)
 //   - HTML entity unescaping (when `&` is present)
 //   - Base64 (`StdEncoding`, `RawStdEncoding`, `URLEncoding`,
 //     `RawURLEncoding`; >= 12 chars, no whitespace, >= 4 decoded bytes)
-//   - Hexadecimal (with optional `0x` prefix; >= 16 hex chars, >= 8 decoded
+//   - Hexadecimal (with optional `0x`/`0X` prefix; >= 16 hex chars, >= 8 decoded
 //     bytes)
 //
 // Base64 and hex candidates are accepted only when the decoded bytes are valid
@@ -44,30 +45,38 @@
 //     Blocks `file://` URIs, explicit `..` traversal segments (checked before
 //     `filepath.Clean`), sensitive path fragments (`/.ssh`, `/.gnupg`, `/.aws`,
 //     `/.kube`, `/.env`, `/etc/shadow`, `/etc/passwd`, `/etc/sudoers`,
-//     `master.key`, `secrets.enc`, `audit.key`), and sandbox bind-root escapes
-//     when `Sandbox.Enabled` is true with configured binds (resolving symlinks
-//     against `/tmp`, `Sandbox.RWBinds`, and `Sandbox.ROBinds` on
-//     [core.Tier0Read]).
+//     `master.key`, `secrets.enc`, `audit.key` across both absolute and
+//     normalized relative paths), and sandbox bind-root escapes when
+//     `Sandbox.Enabled` is true with configured binds (walking up ancestor
+//     directories to resolve symlinks against `/tmp`, `Sandbox.RWBinds`, and
+//     `Sandbox.ROBinds` on [core.Tier0Read]).
 //  3. URL / SSRF safety (`urlParamKeys` or scheme prefixes): Blocks dangerous
 //     schemes (`file:`, `data:`, `gopher:`, `dict:`, `javascript:`, `vbscript:`,
 //     `php:`, `expect:`), non-HTTP(S) schemes, missing hosts, cloud metadata
-//     targets (`169.254.169.254`, `metadata.google.internal`),
-//     private/link-local/unspecified IPs, and loopback/`localhost` unless
-//     `AllowLoopback` is enabled on the upstream.
-//  4. Read-only SQL ([core.Tier0Read] with `sqlParamKeys` or SQL-named tools):
-//     Strips `/* ... */` and `--` comments, blocks stacked statements (`;`), and
-//     blocks DML/DDL/exfiltration keywords (`INSERT`, `UPDATE`, `DELETE`,
-//     `DROP`, `ALTER`, `TRUNCATE`, `CREATE`, `REPLACE`, `GRANT`, `REVOKE`,
-//     `EXEC`/`EXECUTE`/`CALL`, `ATTACH`, `PRAGMA`, `VACUUM`, `COPY`,
-//     `LOAD_FILE`, `PG_READ_FILE`, `PG_LS_DIR`, `INTO OUTFILE/DUMPFILE`).
+//     targets (`169.254.169.254`, `metadata.google.internal`, `metadata.goog`,
+//     ignoring trailing dots), private/CGNAT (`100.64.0.0/10`)/link-local
+//     (`169.254.0.0/16`)/multicast/unspecified IPs (including IPv4-mapped IPv6,
+//     IPv6 zone IDs, and legacy `inet_aton` hex/octal/decimal/shorthand IPv4
+//     literals), and loopback/`localhost`/`*.localhost` unless `AllowLoopback`
+//     is enabled on the upstream.
+//  4. Read-only SQL ([core.Tier0Read] with `sqlParamKeys` or SQL-named tools
+//     matching `sql`, `query`, `read_query`, or `select_*`): Unwraps MySQL
+//     conditional comments (`/*!...*/`), strips `/* ... */` and `--` comments,
+//     blocks stacked statements (`;`), and blocks DML/DDL/exfiltration keywords
+//     (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `TRUNCATE`, `CREATE`,
+//     `REPLACE`, `MERGE`, `GRANT`, `REVOKE`, `EXEC`/`EXECUTE`/`CALL`,
+//     `ATTACH`, `PRAGMA`, `VACUUM`, `COPY`, `LOAD_FILE`, `LO_IMPORT`,
+//     `LO_EXPORT`, `PG_READ_FILE`, `PG_READ_BINARY_FILE`, `PG_LS_DIR`,
+//     `INTO OUTFILE/DUMPFILE`).
 //  5. Shell metacharacters: Blocks `$(`, `&&`, `||`, `` ` ``, `;`, and `|`
-//     unless the key is in `freeformTextKeys` (prose/code/markdown fields) or
-//     in `execArgKeys` on [core.Tier2Exec] or higher.
+//     unless the key is in `sqlParamKeys`, `freeformTextKeys`
+//     (prose/code/markdown fields), or `execArgKeys` on [core.Tier2Exec] or
+//     higher.
 //
 // # Concurrency and contributor notes
 //
-// [ArgInspector] is stateless and safe for concurrent use; it reads upstream
-// configuration per call via `getConfig()`. [ArgInspector.OnResponse] is a
-// no-op ([core.ActionAllow]), and non-`tools/call` or empty-argument requests
-// pass through without unwrapping.
+// [ArgInspector] is stateless, nil-safe, and safe for concurrent use; it
+// reads upstream configuration per call via `getConfig()`.
+// [ArgInspector.OnResponse] is a no-op ([core.ActionAllow]), and
+// non-`tools/call` or empty-argument requests pass through without unwrapping.
 package inspector

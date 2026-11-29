@@ -6,15 +6,24 @@ import (
 	"encoding/json"
 	"html"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
 	maxUnwrapDepth    = 16
+	maxUnwrapLeaves   = 1024
 	maxDecodePasses   = 2
 	maxDecodedVariant = 64 * 1024
 )
+
+var base64Encodings = []*base64.Encoding{
+	base64.StdEncoding,
+	base64.RawStdEncoding,
+	base64.URLEncoding,
+	base64.RawURLEncoding,
+}
 
 // LeafValue holds one string parameter extracted from JSON tool arguments along
 // with all recursively unwrapped encoding variants.
@@ -41,8 +50,9 @@ type LeafValue struct {
 // argument values before execution.
 //
 // Empty or invalid JSON inputs return nil. Traversal stops at `maxUnwrapDepth`
-// (16), and decoded variants are deduplicated and capped at `maxDecodedVariant`
-// (64 KiB) per candidate.
+// (16) or `maxUnwrapLeaves` (1024) with sorted map keys for deterministic
+// ordering, and decoded variants are deduplicated and capped at
+// `maxDecodedVariant` (64 KiB) per candidate.
 func UnwrapArguments(raw json.RawMessage) []LeafValue {
 	if len(raw) == 0 {
 		return nil
@@ -57,7 +67,7 @@ func UnwrapArguments(raw json.RawMessage) []LeafValue {
 }
 
 func walkArgs(node any, key, path string, depth int, out *[]LeafValue) {
-	if depth > maxUnwrapDepth || node == nil {
+	if depth > maxUnwrapDepth || node == nil || len(*out) >= maxUnwrapLeaves {
 		return
 	}
 	switch x := node.(type) {
@@ -69,9 +79,20 @@ func walkArgs(node any, key, path string, depth int, out *[]LeafValue) {
 			Raw:      x,
 			Variants: variants,
 		})
-		// If a string leaf embeds JSON, unwrap nested fields too.
-		trimmed := strings.TrimSpace(x)
-		if len(trimmed) >= 2 && (trimmed[0] == '{' || trimmed[0] == '[') {
+		// If the raw string or any decoded variant embeds JSON, unwrap nested fields too.
+		var seenJSON map[string]struct{}
+		for _, v := range variants {
+			trimmed := strings.TrimSpace(v)
+			if len(trimmed) < 2 || (trimmed[0] != '{' && trimmed[0] != '[') {
+				continue
+			}
+			if seenJSON == nil {
+				seenJSON = make(map[string]struct{})
+			}
+			if _, ok := seenJSON[trimmed]; ok {
+				continue
+			}
+			seenJSON[trimmed] = struct{}{}
 			var nested any
 			if json.Unmarshal([]byte(trimmed), &nested) == nil {
 				walkArgs(nested, key, path+".<json>", depth+1, out)
@@ -79,11 +100,22 @@ func walkArgs(node any, key, path string, depth int, out *[]LeafValue) {
 		}
 	case []any:
 		for _, item := range x {
+			if len(*out) >= maxUnwrapLeaves {
+				return
+			}
 			walkArgs(item, key, path+"[]", depth+1, out)
 		}
 	case map[string]any:
-		for k, v := range x {
-			walkArgs(v, k, path+"."+k, depth+1, out)
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if len(*out) >= maxUnwrapLeaves {
+				return
+			}
+			walkArgs(x[k], k, path+"."+k, depth+1, out)
 		}
 	}
 }
@@ -121,7 +153,8 @@ func decodeOnePass(s string) []string {
 	if strings.ContainsRune(s, '%') {
 		if u, err := url.QueryUnescape(s); err == nil && u != s {
 			out = append(out, u)
-		} else if p, err := url.PathUnescape(s); err == nil && p != s {
+		}
+		if p, err := url.PathUnescape(s); err == nil && p != s {
 			out = append(out, p)
 		}
 	}
@@ -167,12 +200,7 @@ func tryDecodeBase64(s string) (string, bool) {
 	if len(trimmed) < 12 || strings.ContainsAny(trimmed, " \t\r\n") {
 		return "", false
 	}
-	for _, enc := range []*base64.Encoding{
-		base64.StdEncoding,
-		base64.RawStdEncoding,
-		base64.URLEncoding,
-		base64.RawURLEncoding,
-	} {
+	for _, enc := range base64Encodings {
 		raw, err := enc.DecodeString(trimmed)
 		if err == nil && len(raw) >= 4 && isMostlyPrintableUTF8(raw) {
 			return string(raw), true
@@ -183,7 +211,9 @@ func tryDecodeBase64(s string) (string, bool) {
 
 func tryDecodeHex(s string) (string, bool) {
 	trimmed := strings.TrimSpace(s)
-	trimmed = strings.TrimPrefix(trimmed, "0x")
+	if strings.HasPrefix(trimmed, "0x") || strings.HasPrefix(trimmed, "0X") {
+		trimmed = trimmed[2:]
+	}
 	if len(trimmed) < 16 || len(trimmed)%2 != 0 {
 		return "", false
 	}

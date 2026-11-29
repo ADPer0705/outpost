@@ -3,11 +3,12 @@ package inspector
 import (
 	"context"
 	"fmt"
-	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/ADPer0705/outpost/internal/config"
@@ -42,9 +43,16 @@ var (
 		"master.key", "secrets.enc", "audit.key",
 	}
 
-	sqlBlockCommentRe = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	sqlLineCommentRe  = regexp.MustCompile(`--[^\r\n]*`)
-	sqlDangerousRe    = regexp.MustCompile(`\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|GRANT|REVOKE|EXEC|EXECUTE|CALL|ATTACH|PRAGMA|VACUUM|COPY|LOAD_FILE|PG_READ_FILE|PG_LS_DIR)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b`)
+	cgnatPrefix    = netip.MustParsePrefix("100.64.0.0/10")
+	metadataPrefix = netip.MustParsePrefix("169.254.0.0/16")
+
+	disallowedURISchemes = []string{"file:", "data:", "gopher:", "dict:", "javascript:", "vbscript:", "php:", "expect:"}
+	shellDangerousTokens = []string{"$(", "&&", "||", "`"}
+
+	sqlMySQLCondCommentRe = regexp.MustCompile(`(?s)/\*!\d*(.*?)\*/`)
+	sqlBlockCommentRe     = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	sqlLineCommentRe      = regexp.MustCompile(`--[^\r\n]*`)
+	sqlDangerousRe        = regexp.MustCompile(`\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|MERGE|GRANT|REVOKE|EXEC|EXECUTE|CALL|ATTACH|PRAGMA|VACUUM|COPY|LOAD_FILE|LO_IMPORT|LO_EXPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b`)
 )
 
 // ArgInspector recursively unwraps tool call arguments and blocks path
@@ -67,10 +75,23 @@ type ArgInspector struct {
 // In the proxy, `internal/daemon` calls NewArgInspector during startup when
 // assembling [interceptor.Pipeline].
 //
-// getConfig must be non-nil and return a non-nil [*config.Config] when
-// [ArgInspector.OnRequest] inspects `tools/call` arguments.
+// getConfig may be nil or return nil, in which case upstream sandbox and
+// loopback checks fall back to safe defaults (sandbox disabled, loopback
+// blocked).
 func NewArgInspector(getConfig func() *config.Config) *ArgInspector {
 	return &ArgInspector{getConfig: getConfig}
+}
+
+func (a *ArgInspector) upstreamConfig(name string) (config.UpstreamConfig, bool) {
+	if a == nil || a.getConfig == nil {
+		return config.UpstreamConfig{}, false
+	}
+	cfg := a.getConfig()
+	if cfg == nil || cfg.Upstreams == nil {
+		return config.UpstreamConfig{}, false
+	}
+	uCfg, ok := cfg.Upstreams[name]
+	return uCfg, ok
 }
 
 // Name returns the interceptor identifier `"arg_inspector"`.
@@ -89,16 +110,15 @@ func (a *ArgInspector) Name() string { return "arg_inspector" }
 // before `internal/taint` and `internal/session`, failing closed with
 // [core.ActionDeny] and [core.ErrCodeArgInspection] (-32011) on violations.
 //
-// Non-`tools/call` methods, nil calls, and empty arguments pass through with
-// [core.ActionAllow]; shell checks exempt `freeformTextKeys` and, on
-// [core.Tier2Exec] or higher, `execArgKeys`.
+// Non-`tools/call` methods, nil receivers/calls, and empty arguments pass
+// through with [core.ActionAllow]; shell checks exempt `sqlParamKeys`,
+// `freeformTextKeys`, and, on [core.Tier2Exec] or higher, `execArgKeys`.
 func (a *ArgInspector) OnRequest(_ context.Context, call *core.CallContext) core.Decision {
-	if call == nil || call.Method != "tools/call" || len(call.Arguments) == 0 {
+	if a == nil || call == nil || call.Method != "tools/call" || len(call.Arguments) == 0 {
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	cfg := a.getConfig()
-	uCfg, hasUCfg := cfg.Upstreams[call.UpstreamName]
+	uCfg, hasUCfg := a.upstreamConfig(call.UpstreamName)
 	leaves := UnwrapArguments(call.Arguments)
 
 	for _, leaf := range leaves {
@@ -124,7 +144,8 @@ func (a *ArgInspector) OnRequest(_ context.Context, call *core.CallContext) core
 				if reason := checkReadOnlySQL(v); reason != "" {
 					return denyArg(fmt.Sprintf("%s in %s", reason, leaf.JSONPath))
 				}
-			} else if shouldCheckShellMetachars(lowKey, call.CompiledTier) {
+			}
+			if !isSQLParam(lowKey) && shouldCheckShellMetachars(lowKey, call.CompiledTier) {
 				if reason := checkShellMetachars(v); reason != "" {
 					return denyArg(fmt.Sprintf("%s in %s", reason, leaf.JSONPath))
 				}
@@ -181,22 +202,17 @@ func checkPathSafety(v string, tier core.BlastRadius, uCfg config.UpstreamConfig
 		}
 	}
 
-	expanded := config.ExpandPath(v)
+	expanded := config.ExpandPath(normSep)
 	cleaned := filepath.Clean(expanded)
-	lowClean := strings.ToLower(cleaned)
+	slashClean := "/" + strings.TrimPrefix(strings.ToLower(filepath.ToSlash(cleaned)), "/")
 	for _, frag := range sensitivePathFragments {
-		if strings.Contains(lowClean, frag) {
+		if strings.Contains(slashClean, frag) {
 			return fmt.Sprintf("access to sensitive path %q blocked", frag)
 		}
 	}
 
 	if hasUCfg && uCfg.Sandbox.Enabled && filepath.IsAbs(cleaned) && (len(uCfg.Sandbox.ROBinds) > 0 || len(uCfg.Sandbox.RWBinds) > 0) {
-		resolved := cleaned
-		if real, err := filepath.EvalSymlinks(cleaned); err == nil {
-			resolved = real
-		} else if realParent, err := filepath.EvalSymlinks(filepath.Dir(cleaned)); err == nil {
-			resolved = filepath.Join(realParent, filepath.Base(cleaned))
-		}
+		resolved := resolvePathSymlinks(cleaned)
 
 		allowedRoots := make([]string, 0, len(uCfg.Sandbox.RWBinds)+len(uCfg.Sandbox.ROBinds)+1)
 		allowedRoots = append(allowedRoots, "/tmp")
@@ -216,6 +232,26 @@ func checkPathSafety(v string, tier core.BlastRadius, uCfg config.UpstreamConfig
 	return ""
 }
 
+func resolvePathSymlinks(cleaned string) string {
+	cur := cleaned
+	var suffix []string
+	for {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(suffix) - 1; i >= 0; i-- {
+				real = filepath.Join(real, suffix[i])
+			}
+			return real
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
+	return cleaned
+}
+
 func underAnyRoot(target string, roots []string) bool {
 	target = filepath.Clean(target)
 	for _, root := range roots {
@@ -223,7 +259,7 @@ func underAnyRoot(target string, roots []string) bool {
 		if real, err := filepath.EvalSymlinks(r); err == nil {
 			r = real
 		}
-		if target == r || strings.HasPrefix(target, r+string(os.PathSeparator)) {
+		if target == r || (r == string(os.PathSeparator) && strings.HasPrefix(target, r)) || strings.HasPrefix(target, r+string(os.PathSeparator)) {
 			return true
 		}
 	}
@@ -247,7 +283,7 @@ func checkURLSafety(v string, allowLoopback bool) string {
 		return ""
 	}
 	low := strings.ToLower(trimmed)
-	for _, badScheme := range []string{"file:", "data:", "gopher:", "dict:", "javascript:", "vbscript:", "php:", "expect:"} {
+	for _, badScheme := range disallowedURISchemes {
 		if strings.HasPrefix(low, badScheme) {
 			return fmt.Sprintf("disallowed URI scheme %q", badScheme)
 		}
@@ -259,36 +295,115 @@ func checkURLSafety(v string, allowLoopback bool) string {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Sprintf("unsupported URI scheme %q", u.Scheme)
 	}
-	host := strings.ToLower(u.Hostname())
+	host := strings.TrimRight(strings.ToLower(u.Hostname()), ".")
 	if host == "" {
 		return "URI missing host"
 	}
-	if host == "169.254.169.254" || host == "metadata.google.internal" {
+	if host == "169.254.169.254" || host == "metadata.google.internal" || host == "metadata.goog" {
 		return fmt.Sprintf("cloud metadata URI target %q blocked", host)
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsPrivate() {
-			return fmt.Sprintf("private/link-local IP URI target %q blocked", host)
-		}
-		if ip.IsLoopback() && !allowLoopback {
-			return fmt.Sprintf("loopback IP URI target %q blocked", host)
-		}
-	} else if host == "localhost" && !allowLoopback {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return checkIPAddr(ip, host, allowLoopback)
+	}
+	if ip, ok := parseLegacyIPv4(host); ok {
+		return checkIPAddr(ip, host, allowLoopback)
+	}
+	if (host == "localhost" || strings.HasSuffix(host, ".localhost")) && !allowLoopback {
 		return "localhost URI target blocked"
 	}
 	return ""
 }
 
+func checkIPAddr(ip netip.Addr, host string, allowLoopback bool) string {
+	ip = ip.Unmap()
+	if !ip.IsValid() {
+		return fmt.Sprintf("invalid IP URI target %q blocked", host)
+	}
+	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || metadataPrefix.Contains(ip) {
+		return fmt.Sprintf("private/link-local IP URI target %q blocked", host)
+	}
+	if ip.IsLoopback() {
+		if !allowLoopback {
+			return fmt.Sprintf("loopback IP URI target %q blocked", host)
+		}
+		return ""
+	}
+	if ip.IsPrivate() || cgnatPrefix.Contains(ip) {
+		return fmt.Sprintf("private/CGNAT IP URI target %q blocked", host)
+	}
+	return ""
+}
+
+func parseLegacyIPv4(host string) (netip.Addr, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) < 1 || len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	var vals [4]uint64
+	for i, part := range parts {
+		if part == "" || strings.ContainsAny(part, "+-_") {
+			return netip.Addr{}, false
+		}
+		var v uint64
+		var err error
+		switch {
+		case strings.HasPrefix(part, "0x") || strings.HasPrefix(part, "0X"):
+			if len(part) <= 2 {
+				return netip.Addr{}, false
+			}
+			v, err = strconv.ParseUint(part[2:], 16, 64)
+		case len(part) > 1 && part[0] == '0':
+			v, err = strconv.ParseUint(part[1:], 8, 64)
+		default:
+			v, err = strconv.ParseUint(part, 10, 64)
+		}
+		if err != nil {
+			return netip.Addr{}, false
+		}
+		if i < len(parts)-1 {
+			if v > 0xFF {
+				return netip.Addr{}, false
+			}
+		} else {
+			maxLast := (uint64(1) << (8 * (5 - len(parts)))) - 1
+			if v > maxLast {
+				return netip.Addr{}, false
+			}
+		}
+		vals[i] = v
+	}
+
+	var addr [4]byte
+	for i := 0; i < len(parts)-1; i++ {
+		addr[i] = byte(vals[i])
+	}
+	last := vals[len(parts)-1]
+	for j := 3; j >= len(parts)-1; j-- {
+		addr[j] = byte(last)
+		last >>= 8
+	}
+	return netip.AddrFrom4(addr), true
+}
+
+func isSQLParam(lowKey string) bool {
+	_, ok := sqlParamKeys[lowKey]
+	return ok
+}
+
 func isSQLContext(lowKey, toolName string) bool {
-	if _, ok := sqlParamKeys[lowKey]; ok {
+	if isSQLParam(lowKey) {
 		return true
 	}
 	lowTool := strings.ToLower(toolName)
-	return strings.Contains(lowTool, "sql") || lowTool == "query" || lowTool == "read_query"
+	return strings.Contains(lowTool, "sql") ||
+		lowTool == "query" ||
+		lowTool == "read_query" ||
+		strings.HasPrefix(lowTool, "select_")
 }
 
 func checkReadOnlySQL(v string) string {
-	cleaned := sqlBlockCommentRe.ReplaceAllString(v, " ")
+	cleaned := sqlMySQLCondCommentRe.ReplaceAllString(v, " $1 ")
+	cleaned = sqlBlockCommentRe.ReplaceAllString(cleaned, " ")
 	cleaned = sqlLineCommentRe.ReplaceAllString(cleaned, " ")
 	cleaned = strings.TrimSpace(cleaned)
 	if cleaned == "" {
@@ -323,7 +438,7 @@ func shouldCheckShellMetachars(lowKey string, tier core.BlastRadius) bool {
 }
 
 func checkShellMetachars(v string) string {
-	for _, token := range []string{"$(", "&&", "||", "`"} {
+	for _, token := range shellDangerousTokens {
 		if strings.Contains(v, token) {
 			return fmt.Sprintf("shell injection metacharacter %q blocked", token)
 		}
