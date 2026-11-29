@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -272,22 +273,36 @@ type JSONRPCError struct {
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
-// IsNotification reports whether m has no ID (or a JSON "null" ID).
+// hasID reports whether m carries a non-empty, non-null JSON-RPC id.
+func (m *JSONRPCMessage) hasID() bool {
+	id := bytes.TrimSpace(m.ID)
+	return len(id) > 0 && !bytes.Equal(id, []byte("null"))
+}
+
+// IsNotification reports whether m is a JSON-RPC notification (no non-null id
+// and not an error response).
 func (m *JSONRPCMessage) IsNotification() bool {
-	return len(m.ID) == 0 || string(m.ID) == "null"
+	return !m.hasID() && !m.IsResponse()
 }
 
 // IsRequest reports whether m is a JSON-RPC request frame expecting a response.
 func (m *JSONRPCMessage) IsRequest() bool {
-	return m.Method != "" && !m.IsNotification()
+	return m.Method != "" && m.hasID()
 }
 
 // IsResponse reports whether m is a JSON-RPC response frame.
 //
 // Requires Method == "" so that a spoofed frame carrying both ID and Method
-// is classified as a request rather than a response.
+// is classified as a request rather than a response. Result responses require a
+// non-null ID, while JSON-RPC 2.0 error responses may carry `"id": null`.
 func (m *JSONRPCMessage) IsResponse() bool {
-	return m.Method == "" && !m.IsNotification() && (len(m.Result) > 0 || m.Error != nil)
+	if m.Method != "" {
+		return false
+	}
+	if len(m.Result) > 0 {
+		return m.hasID()
+	}
+	return m.Error != nil && len(bytes.TrimSpace(m.ID)) > 0
 }
 
 // RequestMeta carries per-request ingress metadata through [context.Context].

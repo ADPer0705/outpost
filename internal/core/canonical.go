@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // CanonicalizeJSON transforms raw JSON bytes into deterministic RFC 8785 (JCS)
@@ -81,15 +83,8 @@ func writeCanonicalValue(buf *bytes.Buffer, v any) error {
 		}
 		buf.WriteByte(']')
 	case map[string]any:
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		sort.Slice(keys, func(i, j int) bool {
-			return compareUTF16(keys[i], keys[j]) < 0
-		})
 		buf.WriteByte('{')
-		for i, k := range keys {
+		for i, k := range slices.SortedFunc(maps.Keys(x), compareUTF16) {
 			if i > 0 {
 				buf.WriteByte(',')
 			}
@@ -106,20 +101,49 @@ func writeCanonicalValue(buf *bytes.Buffer, v any) error {
 	return nil
 }
 
-// writeCanonicalString writes s to buf as a JSON-escaped string without
-// HTML-escaping (<, >, & remain literal UTF-8 characters per RFC 8785).
-//
-// Uses json.Encoder with SetEscapeHTML(false) and strips the trailing newline
-// that Encoder.Encode unconditionally appends.
+// writeCanonicalString writes s to buf per RFC 8785 §3.2.2.2: escaping only
+// quotation marks, reverse solidus, named control characters (\b, \t, \n, \f,
+// \r), and \u00xx for remaining control characters < 0x20, while emitting all
+// other code points (including <, >, &, U+2028, U+2029) as raw UTF-8.
 func writeCanonicalString(buf *bytes.Buffer, s string) {
-	enc := json.NewEncoder(buf)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(s)
-	// json.Encoder.Encode appends a trailing newline; strip it.
-	b := buf.Bytes()
-	if len(b) > 0 && b[len(b)-1] == '\n' {
-		buf.Truncate(len(b) - 1)
+	buf.WriteByte('"')
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			switch b {
+			case '"':
+				buf.WriteString(`\"`)
+			case '\\':
+				buf.WriteString(`\\`)
+			case '\b':
+				buf.WriteString(`\b`)
+			case '\t':
+				buf.WriteString(`\t`)
+			case '\n':
+				buf.WriteString(`\n`)
+			case '\f':
+				buf.WriteString(`\f`)
+			case '\r':
+				buf.WriteString(`\r`)
+			default:
+				if b < 0x20 {
+					fmt.Fprintf(buf, `\u%04x`, b)
+				} else {
+					buf.WriteByte(b)
+				}
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			buf.WriteRune(utf8.RuneError)
+		} else {
+			buf.WriteString(s[i : i+size])
+		}
+		i += size
 	}
+	buf.WriteByte('"')
 }
 
 // writeCanonicalNumber writes num to buf in RFC 8785 / ECMAScript canonical
@@ -187,6 +211,27 @@ func writeCanonicalNumber(buf *bytes.Buffer, num json.Number) error {
 	return nil
 }
 
+// nextUTF16Unit yields the next UTF-16 code unit from s without heap
+// allocation, buffering low surrogates in pending across calls.
+func nextUTF16Unit(s string, i *int, pending *uint16) (uint16, bool) {
+	if *pending != 0 {
+		u := *pending
+		*pending = 0
+		return u, true
+	}
+	if *i >= len(s) {
+		return 0, false
+	}
+	r, size := utf8.DecodeRuneInString(s[*i:])
+	*i += size
+	if r >= 0x10000 {
+		r1, r2 := utf16.EncodeRune(r)
+		*pending = uint16(r2)
+		return uint16(r1), true
+	}
+	return uint16(r), true
+}
+
 // compareUTF16 compares two strings in UTF-16 code-unit lexicographical order
 // as required by RFC 8785 (JCS) for sorting JSON object keys.
 //
@@ -197,22 +242,25 @@ func compareUTF16(a, b string) int {
 	if a == b {
 		return 0
 	}
-	ua := utf16.Encode([]rune(a))
-	ub := utf16.Encode([]rune(b))
-	n := len(ua)
-	if len(ub) < n {
-		n = len(ub)
-	}
-	for i := 0; i < n; i++ {
-		if ua[i] < ub[i] {
+	var ia, ib int
+	var pendA, pendB uint16
+	for {
+		ua, oka := nextUTF16Unit(a, &ia, &pendA)
+		ub, okb := nextUTF16Unit(b, &ib, &pendB)
+		if !oka && !okb {
+			return 0
+		}
+		if !oka {
 			return -1
 		}
-		if ua[i] > ub[i] {
+		if !okb {
+			return 1
+		}
+		if ua < ub {
+			return -1
+		}
+		if ua > ub {
 			return 1
 		}
 	}
-	if len(ua) < len(ub) {
-		return -1
-	}
-	return 1
 }
