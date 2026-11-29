@@ -27,7 +27,14 @@ type pendingEntry struct {
 	ch   chan approvalResult
 }
 
-// Gate implements the HITL "Yield & Resume" circuit breaker for ActionSuspend decisions.
+// Gate implements the Human-In-The-Loop (HITL) "Yield & Resume" circuit
+// breaker for [core.ActionSuspend] decisions.
+//
+// Constructed by `internal/daemon` (`daemon.New`) via [NewGate], attached to
+// `internal/multiplexer` (`Multiplexer.SetSecurityHooks`), and queried/resolved
+// over `internal/control` (`GET /v1/approvals` and
+// `POST /v1/approvals/{id}/decide`). Safe for concurrent use across request
+// goroutines and control-plane handlers.
 type Gate struct {
 	getConfig func() *config.Config
 	vault     *secrets.Vault
@@ -40,6 +47,12 @@ type Gate struct {
 	pending map[string]*pendingEntry
 }
 
+// NewGate constructs a [Gate] using getConfig for live [config.HITLConfig]
+// lookups, vault for [VaultTOTPKey] retrieval, auditLog for recording
+// `"SUSPEND"` events, and an optional scrubber (such as `dlp.Redactor.RedactText`)
+// to redact sensitive arguments before exposing them to operators.
+//
+// Called by `internal/daemon.New` at startup.
 func NewGate(getConfig func() *config.Config, vault *secrets.Vault, auditLog *audit.Logger, scrubber func(string) string) *Gate {
 	return &Gate{
 		getConfig: getConfig,
@@ -52,14 +65,26 @@ func NewGate(getConfig func() *config.Config, vault *secrets.Vault, auditLog *au
 	}
 }
 
+// SetVault replaces the [secrets.Vault] used to fetch [VaultTOTPKey] during
+// [Gate.Decide].
+//
+// Called by `internal/daemon` (`Daemon.Reload`) on `SIGHUP` or `POST /v1/reload`.
 func (g *Gate) SetVault(v *secrets.Vault) {
 	g.mu.Lock()
 	g.vault = v
 	g.mu.Unlock()
 }
 
-// WaitApproval blocks the calling MCP tool execution goroutine until an operator
-// approves or denies via admin.sock, the approval timeout expires, or ctx cancels.
+// WaitApproval blocks the calling MCP tool execution goroutine until an
+// operator approves or denies via `admin.sock` ([Gate.Decide]),
+// `HITLConfig.Timeout` (default `120s`) expires, or ctx cancels.
+//
+// Implements `multiplexer.ApprovalWaiter` and is called by
+// `internal/multiplexer` when `interceptor.Pipeline.RunRequest` returns
+// [core.ActionSuspend]. Records a `"SUSPEND"` [audit.Event], optionally sends a
+// desktop notification via `notify-send`, and returns [core.ActionAllow] on
+// approval or [core.ActionDeny] ([core.ErrCodeHITLRejected]) on rejection,
+// timeout, or caller disconnect.
 func (g *Gate) WaitApproval(ctx context.Context, call *core.CallContext, reason string, requiresOTP bool) core.Decision {
 	cfg := g.getConfig()
 	timeout := 120 * time.Second
@@ -155,6 +180,11 @@ func (g *Gate) WaitApproval(ctx context.Context, call *core.CallContext, reason 
 	}
 }
 
+// List returns redacted snapshots of all currently suspended tool calls sorted
+// oldest-first by creation timestamp.
+//
+// Called by `internal/daemon` (`Daemon.ListApprovals`) to serve
+// `GET /v1/approvals` (`outpost approvals ls`).
 func (g *Gate) List() []control.PendingApprovalView {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -168,6 +198,14 @@ func (g *Gate) List() []control.PendingApprovalView {
 	return out
 }
 
+// Decide resolves a pending approval request identified by id, unblocking the
+// corresponding [Gate.WaitApproval] goroutine.
+//
+// Called by `internal/daemon` (`Daemon.DecideApproval`) to serve
+// `POST /v1/approvals/{id}/decide` (`outpost approve` and `outpost deny`).
+// When approve is true and the suspended request has `RequiresOTP` set, otpCode
+// is verified against [VaultTOTPKey] via [ReplayProtectedVerifier.Verify] before
+// resolving. Denials (`approve == false`) do not require an OTP code.
 func (g *Gate) Decide(id string, approve bool, otpCode, reason string) error {
 	g.mu.Lock()
 	entry, ok := g.pending[id]

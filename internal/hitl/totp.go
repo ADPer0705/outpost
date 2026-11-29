@@ -15,11 +15,18 @@ import (
 )
 
 const (
+	// VaultTOTPKey is the reserved [secrets.Vault] key storing the operator's
+	// Base32-encoded RFC 6238 TOTP secret. Used by `internal/cli` (`outpost totp
+	// init`), `internal/preflight`, and [Gate.Decide].
 	VaultTOTPKey = "__outpost_totp_secret"
 	totpPeriod   = 30 * time.Second
 )
 
-// GenerateTOTPSecret creates a random 160-bit Base32 secret (no padding) for RFC 6238 TOTP.
+// GenerateTOTPSecret creates a random 160-bit unpadded Base32 secret for
+// RFC 6238 TOTP second-factor verification.
+//
+// Called by `internal/cli` (`outpost totp init`) before persisting the secret
+// to [secrets.Vault] under [VaultTOTPKey].
 func GenerateTOTPSecret() (string, error) {
 	raw := make([]byte, 20)
 	if _, err := rand.Read(raw); err != nil {
@@ -28,7 +35,11 @@ func GenerateTOTPSecret() (string, error) {
 	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw), nil
 }
 
-// FormatOTPAuthURI returns a standard provisioning URI for authenticator apps.
+// FormatOTPAuthURI returns an `otpauth://totp/...` provisioning URI (SHA-1,
+// 6 digits, 30s period, issuer `"Outpost"`) suitable for authenticator apps or
+// QR enrollment. Defaults empty account to `"admin"`.
+//
+// Called by `internal/cli` (`outpost totp init`).
 func FormatOTPAuthURI(secret, account string) string {
 	if account == "" {
 		account = "admin"
@@ -36,7 +47,10 @@ func FormatOTPAuthURI(secret, account string) string {
 	return fmt.Sprintf("otpauth://totp/Outpost:%s?secret=%s&issuer=Outpost&algorithm=SHA1&digits=6&period=30", account, secret)
 }
 
-// ComputeCode computes the 6-digit RFC 6238 TOTP code for secret at timestamp now.
+// ComputeCode computes the 6-digit RFC 6238 SHA-1 TOTP code for the Base32
+// secret at timestamp now.
+//
+// Primarily used in tests and verification helpers.
 func ComputeCode(secret string, now time.Time) (string, error) {
 	clean := strings.ToUpper(strings.TrimSpace(secret))
 	clean = strings.TrimRight(clean, "=")
@@ -63,17 +77,30 @@ func hotp(key []byte, counter uint64) string {
 	return fmt.Sprintf("%06d", codeInt%1_000_000)
 }
 
-// ReplayProtectedVerifier validates 6-digit TOTP codes with +-1 step skew
-// while rejecting replayed (already used) codes.
+// ReplayProtectedVerifier validates 6-digit RFC 6238 SHA-1 TOTP codes within
+// a `+-1` time-step (`+-30s`) clock-skew window while rejecting any code
+// already accepted for the same time step.
+//
+// Constructed via [NewTOTPVerifier] and owned by [Gate] for second-factor
+// verification in [Gate.Decide]. Safe for concurrent use.
 type ReplayProtectedVerifier struct {
 	mu   sync.Mutex
 	used map[string]int64
 }
 
+// NewTOTPVerifier returns an initialized [ReplayProtectedVerifier].
+//
+// Called by [NewGate] when constructing a [Gate].
 func NewTOTPVerifier() *ReplayProtectedVerifier {
 	return &ReplayProtectedVerifier{used: make(map[string]int64)}
 }
 
+// Verify validates that code is a 6-digit TOTP token matching Base32 secret
+// within `+-1` 30-second step of now, using constant-time comparison and
+// recording accepted `(step, code)` pairs to block replay attacks. Expired
+// replay entries older than 5 steps are pruned on each call.
+//
+// Called by [Gate.Decide] when approving a `RequiresOTP` suspension.
 func (v *ReplayProtectedVerifier) Verify(secret, code string, now time.Time) error {
 	code = strings.TrimSpace(code)
 	if len(code) != 6 {
