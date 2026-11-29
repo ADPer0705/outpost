@@ -5,14 +5,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
+)
+
+const (
+	maxErrorBodyBytes = 64 * 1024
+	// Matches internal/audit's 4 MiB scanner ceiling so large audit events do not fail with bufio.ErrTooLong.
+	maxAuditLineBytes = 4 * 1024 * 1024
 )
 
 // Client talks to a running Outpost daemon's [Server] over its local Unix
@@ -20,14 +28,19 @@ import (
 //
 // Created by `internal/cli` subcommands (`status`, `upstream`, `reload`,
 // `audit`, `tofu`, `approvals`, `approve`, `deny`, `session`). Safe for
-// concurrent use across goroutines.
+// concurrent use across goroutines and nil-safe on exported methods.
 type Client struct {
 	socketPath string
 	httpClient *http.Client
 }
 
+func noRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 // NewClient returns a [Client] configured to dial socketPath over Unix domain
-// sockets with a 10-second timeout for unary control-plane RPCs.
+// sockets with a 10-second timeout for unary control-plane RPCs and redirects
+// disabled.
 //
 // Used throughout `internal/cli` with `GlobalOpts.SocketPath`.
 func NewClient(socketPath string) *Client {
@@ -40,8 +53,9 @@ func NewClient(socketPath string) *Client {
 	return &Client{
 		socketPath: socketPath,
 		httpClient: &http.Client{
-			Transport: transport,
-			Timeout:   10 * time.Second,
+			Transport:     transport,
+			Timeout:       10 * time.Second,
+			CheckRedirect: noRedirects,
 		},
 	}
 }
@@ -76,8 +90,15 @@ func (c *Client) Upstreams() ([]UpstreamStatus, error) {
 // UpstreamAction triggers a lifecycle action (`"start"`, `"stop"`, or
 // `"restart"`) on the named upstream via `POST /v1/upstreams/{name}/{action}`.
 //
-// Used by `internal/cli` (`outpost upstream start|stop|restart`).
+// Used by `internal/cli` (`outpost upstream start|stop|restart`). Rejects
+// empty name or action arguments before issuing an HTTP request.
 func (c *Client) UpstreamAction(name, action string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("upstream name is required")
+	}
+	if strings.TrimSpace(action) == "" {
+		return errors.New("upstream action is required")
+	}
 	return c.do(http.MethodPost, fmt.Sprintf("/v1/upstreams/%s/%s", url.PathEscape(name), url.PathEscape(action)), nil)
 }
 
@@ -90,6 +111,9 @@ func (c *Client) Reload() error {
 }
 
 func (c *Client) doJSON(method, path string, body any, out any) error {
+	if c == nil || c.httpClient == nil {
+		return errors.New("control client is nil")
+	}
 	var r io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -111,18 +135,23 @@ func (c *Client) doJSON(method, path string, body any, out any) error {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
-		var errBody map[string]string
-		_ = json.NewDecoder(resp.Body).Decode(&errBody)
-		if msg, ok := errBody["error"]; ok {
-			return fmt.Errorf("%s", msg)
-		}
-		return fmt.Errorf("control plane returned HTTP %d", resp.StatusCode)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return readControlError(resp)
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBodyBytes))
 	return nil
+}
+
+func readControlError(resp *http.Response) error {
+	var errBody map[string]string
+	_ = json.NewDecoder(io.LimitReader(resp.Body, maxErrorBodyBytes)).Decode(&errBody)
+	if msg := errBody["error"]; msg != "" {
+		return fmt.Errorf("%s", msg)
+	}
+	return fmt.Errorf("control plane returned HTTP %d", resp.StatusCode)
 }
 
 // ListTOFU fetches all recorded TOFU tool pins via `GET /v1/tofu`.
@@ -178,8 +207,11 @@ func (c *Client) ListApprovals() ([]PendingApprovalView, error) {
 //
 // Used by `internal/cli` (`outpost approve` and `outpost deny`). When the
 // target call requires second-factor verification, otp must be a valid 6-digit
-// RFC 6238 TOTP code.
+// RFC 6238 TOTP code. Rejects an empty id before issuing an HTTP request.
 func (c *Client) DecideApproval(id string, approve bool, otp, reason string) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("approval id is required")
+	}
 	return c.doJSON(http.MethodPost, fmt.Sprintf("/v1/approvals/%s/decide", url.PathEscape(id)), ApprovalDecisionRequest{
 		Approve: approve,
 		OTP:     otp,
@@ -202,8 +234,12 @@ func (c *Client) ListSessions() ([]SessionView, error) {
 // ResetSession clears quarantine, risk score, and taint state for the given
 // session id or composite session key via `POST /v1/sessions/{id}/reset`.
 //
-// Used by `internal/cli` (`outpost session reset`).
+// Used by `internal/cli` (`outpost session reset`). Rejects an empty id before
+// issuing an HTTP request.
 func (c *Client) ResetSession(id string) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("session id is required")
+	}
 	return c.do(http.MethodPost, fmt.Sprintf("/v1/sessions/%s/reset", url.PathEscape(id)), nil)
 }
 
@@ -214,29 +250,45 @@ func (c *Client) ResetSession(id string) error {
 //
 // Used by `internal/cli` (`outpost audit tail`). Uses an untimed `*http.Client`
 // sharing the Unix-socket transport so followed streams stay open past the
-// 10-second unary RPC timeout. Context cancellation during streaming returns
-// `nil` so interactive tailing exits cleanly on `SIGINT`/`SIGTERM`.
+// 10-second unary RPC timeout, and configures a 4 MiB line buffer matching
+// `internal/audit`. Context cancellation (before dial or during streaming)
+// returns `nil` so interactive tailing exits cleanly on `SIGINT`/`SIGTERM`.
 func (c *Client) StreamAudit(ctx context.Context, lines int, follow bool, onEvent func(audit.Event) error) error {
-	url := fmt.Sprintf("http://outpost.local/v1/audit/tail?lines=%d&follow=%t", lines, follow)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if c == nil || c.httpClient == nil {
+		return errors.New("control client is nil")
+	}
+	if onEvent == nil {
+		return errors.New("onEvent callback is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	reqURL := fmt.Sprintf("http://outpost.local/v1/audit/tail?lines=%d&follow=%t", lines, follow)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return err
 	}
 
 	streamClient := &http.Client{
-		Transport: c.httpClient.Transport,
+		Transport:     c.httpClient.Transport,
+		CheckRedirect: noRedirects,
 	}
 	resp, err := streamClient.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("connect to daemon (%s): %w (is `outpost serve` running?)", c.socketPath, err)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("control plane returned HTTP %d", resp.StatusCode)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return readControlError(resp)
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 64*1024), maxAuditLineBytes)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(line) == 0 {

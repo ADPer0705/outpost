@@ -39,13 +39,6 @@ type UpstreamStatus struct {
 	LastHealthyAt *time.Time `json:"last_healthy_at,omitempty"`
 }
 
-// PolicyCheckRequest is a legacy request payload type for policy checks.
-type PolicyCheckRequest struct {
-	ClientID string `json:"client_id"`
-	Upstream string `json:"upstream"`
-	Tool     string `json:"tool"`
-}
-
 // PolicyCheckResponse reports the outcome of evaluating a client's access
 // policy for a target upstream tool.
 //

@@ -29,16 +29,18 @@
 //
 // [NewServer] registers 11 Go 1.22+ method-and-path routes on a private
 // `*http.ServeMux`:
-//   - `GET /v1/status` -> [DaemonStatus]
+//   - `GET /v1/status` -> [DaemonStatus] (`Upstreams` normalized to `[]`)
 //   - `GET /v1/upstreams` -> `[]UpstreamStatus`
 //   - `POST /v1/upstreams/{name}/{action}` (`action`: `start`, `stop`, `restart`)
 //     -> `{"status":"ok","upstream":...,"action":...}`
 //   - `POST /v1/reload` -> `{"status":"reloaded"}` (HTTP 500 on error)
 //   - `GET /v1/audit/tail?lines=<n>&follow=<true|1>` -> `application/x-ndjson`
-//     stream of [audit.Event] records (defaults to `lines=20`, `follow=false`)
+//     stream of [audit.Event] records (defaults to `lines=20`, `follow=false`;
+//     returns HTTP 400 if `lines` is negative or non-numeric)
 //   - `GET /v1/tofu` -> `[]TOFUPin`
 //   - `POST /v1/tofu/{action}` (`action`: `approve`, `revoke`, `reset`; JSON
-//     [TOFUActionRequest]) -> `{"status":"ok","action":...}`
+//     [TOFUActionRequest]; empty body allowed on `reset`; `tool` required for
+//     `approve`/`revoke`) -> `{"status":"ok","action":...}`
 //   - `GET /v1/approvals` -> `[]PendingApprovalView`
 //   - `POST /v1/approvals/{id}/decide` (JSON [ApprovalDecisionRequest])
 //     -> `{"status":"decided","id":...,"approve":...}`
@@ -46,33 +48,41 @@
 //   - `POST /v1/sessions/{id}/reset` -> `{"status":"reset","session_id":...}`
 //     (HTTP 404 on error)
 //
-// Error responses use a JSON object `{"error":"<message>"}`.
+// List endpoints normalize `nil` slices from [Controller] to empty JSON arrays
+// (`[]`) rather than `null`. Error responses use `{"error":"<message>"}`.
 //
 // # Security model and socket lifecycle
 //
-// [Server.Start] ensures the parent directory exists with mode `0o700`, probes
-// any existing socket with a 200ms Unix dial to avoid clobbering a live
-// daemon, binds the Unix listener, and restricts socket permissions with
-// `os.Chmod(socketPath, 0o600)`.
+// [Server.Start] ensures the parent directory exists with mode `0o700`, inspects
+// any existing path with `os.Lstat` so regular files or symlinks are never
+// unlinked, probes existing Unix sockets with a 200ms dial to avoid clobbering
+// a live daemon, removes only stale sockets, binds the Unix listener, and
+// restricts socket permissions with `os.Chmod(socketPath, 0o600)`. Only a
+// [Server] that successfully bound its socket will unlink it during
+// [Server.Shutdown].
 //
 // Caveat: because `os.Chmod` runs immediately after `net.Listen`, when
 // `XDG_RUNTIME_DIR` is unset and the socket defaults to `/tmp/outpost-<uid>.sock`
 // in a shared directory, a narrow bind-to-chmod window exists; operators
 // should prefer a `0o700` runtime directory.
 //
-// JSON POST handlers wrap `r.Body` with `http.MaxBytesReader` (64 KiB) to bound
-// memory on malformed or oversized payloads. [NewServer] sets
+// JSON POST handlers wrap `r.Body` with `http.MaxBytesReader` (64 KiB) and
+// return HTTP 413 (`Request Entity Too Large`) when exceeded. [NewServer] sets
 // `ReadHeaderTimeout` to 5 seconds and intentionally leaves `ReadTimeout` and
 // `WriteTimeout` unset so long-lived `GET /v1/audit/tail?follow=true` streams
-// can remain open indefinitely.
+// can remain open indefinitely; [Server.Shutdown] closes an internal shutdown
+// signal channel so active follow streams exit promptly instead of stalling
+// shutdown.
 //
 // # Concurrency, timeouts, and contributor notes
 //
 // [Client] dials exclusively over the Unix socket (ignoring the dummy
-// `http://outpost.local` URL host) and applies a 10-second request timeout for
+// `http://outpost.local` URL host), disables HTTP redirects so 3xx responses do
+// not silently rewrite `POST` requests, and applies a 10-second timeout for
 // unary RPCs, while [Client.StreamAudit] uses a separate untimed `*http.Client`
-// sharing the same `*http.Transport`. [Client.StreamAudit] treats context
-// cancellation (`ctx.Err() != nil`) as clean termination returning `nil` so
+// sharing the same `*http.Transport` with a 4 MiB line buffer matching
+// `internal/audit`. [Client.StreamAudit] treats context cancellation
+// (`ctx.Err() != nil`) as clean termination returning `nil` so
 // `outpost audit tail -f` exits cleanly on `SIGINT`/`SIGTERM`.
 //
 // [Controller] methods are invoked concurrently from `net/http` handler

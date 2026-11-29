@@ -5,15 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
 )
+
+const maxControlBodyBytes = 64 * 1024
 
 // Controller defines the daemon operations exposed by [Server] over the local
 // Unix domain socket control plane.
@@ -64,7 +69,13 @@ type Server struct {
 	socketPath string
 	ctrl       Controller
 	httpServer *http.Server
-	listener   net.Listener
+
+	mu           sync.Mutex
+	started      bool
+	stopped      bool
+	shutdownOnce sync.Once
+	shutdownCh   chan struct{}
+	serveDone    chan struct{}
 }
 
 // NewServer constructs a [Server] bound to socketPath and backed by ctrl,
@@ -84,6 +95,7 @@ func NewServer(socketPath string, ctrl Controller) *Server {
 			Handler:           mux,
 			ReadHeaderTimeout: 5 * time.Second,
 		},
+		shutdownCh: make(chan struct{}),
 	}
 
 	mux.HandleFunc("GET /v1/status", s.handleStatus)
@@ -101,25 +113,54 @@ func NewServer(socketPath string, ctrl Controller) *Server {
 	return s
 }
 
-// Start creates the socket's parent directory (`0o700`), verifies no active
-// daemon is already listening on the socket, removes any stale socket file,
-// listens on Unix domain socket `socketPath` with permissions `0o600`, and
+// Start creates the socket's parent directory (`0o700`), inspects any existing
+// path with `os.Lstat` so non-socket files or symlinks are never deleted,
+// probes any existing socket with a 200ms Unix dial to detect a live daemon,
+// removes stale sockets, binds `socketPath` with permissions `0o600`, and
 // serves HTTP requests in a background goroutine.
 //
 // Called by `internal/daemon.Daemon.Run`. Because `os.Chmod` runs after
 // `net.Listen`, socket paths should reside inside a `0o700` directory such as
 // `$XDG_RUNTIME_DIR/outpost` rather than a shared directory like `/tmp`.
 func (s *Server) Start() error {
+	if s == nil {
+		return errors.New("control server is nil")
+	}
+	if s.ctrl == nil {
+		return errors.New("control server controller is nil")
+	}
+	if strings.TrimSpace(s.socketPath) == "" {
+		return errors.New("control socket path is empty")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started {
+		return errors.New("control server already started")
+	}
+	if s.stopped {
+		return errors.New("control server already shut down")
+	}
+
 	if err := os.MkdirAll(filepath.Dir(s.socketPath), 0o700); err != nil {
 		return fmt.Errorf("create socket dir: %w", err)
 	}
 
-	// Check if another daemon is already listening on this socket
-	if conn, err := net.DialTimeout("unix", s.socketPath, 200*time.Millisecond); err == nil {
-		_ = conn.Close()
-		return fmt.Errorf("another outpost daemon is already listening on %s", s.socketPath)
+	if info, err := os.Lstat(s.socketPath); err == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return fmt.Errorf("socket path %s already exists and is not a unix socket", s.socketPath)
+		}
+		// Check if another daemon is already listening on this socket.
+		if conn, dialErr := net.DialTimeout("unix", s.socketPath, 200*time.Millisecond); dialErr == nil {
+			_ = conn.Close()
+			return fmt.Errorf("another outpost daemon is already listening on %s", s.socketPath)
+		}
+		if rmErr := os.Remove(s.socketPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return fmt.Errorf("remove stale unix socket: %w", rmErr)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat unix socket: %w", err)
 	}
-	_ = os.Remove(s.socketPath)
 
 	ln, err := net.Listen("unix", s.socketPath)
 	if err != nil {
@@ -127,11 +168,16 @@ func (s *Server) Start() error {
 	}
 	if err := os.Chmod(s.socketPath, 0o600); err != nil {
 		_ = ln.Close()
+		_ = os.Remove(s.socketPath)
 		return fmt.Errorf("chmod unix socket: %w", err)
 	}
-	s.listener = ln
+
+	serveDone := make(chan struct{})
+	s.started = true
+	s.serveDone = serveDone
 
 	go func() {
+		defer close(serveDone)
 		if err := s.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(os.Stderr, "control server error: %v\n", err)
 		}
@@ -139,22 +185,62 @@ func (s *Server) Start() error {
 	return nil
 }
 
-// Shutdown gracefully stops the HTTP server using ctx and removes the Unix
-// socket file on disk.
+// Shutdown signals active streaming handlers (`GET /v1/audit/tail?follow=true`)
+// to exit, gracefully shuts down the HTTP server using ctx, waits for the
+// serve loop to finish (bounded by ctx), and removes the Unix socket file only
+// if this [Server] instance started and bound it.
 //
-// Called by `internal/daemon.Daemon.Run` during daemon shutdown.
+// Called by `internal/daemon.Daemon.Run` during daemon shutdown. Safe to call
+// on a nil receiver or before [Server.Start] succeeds.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	s.shutdownOnce.Do(func() {
+		if s.shutdownCh != nil {
+			close(s.shutdownCh)
+		}
+	})
+
+	s.mu.Lock()
+	started := s.started
+	serveDone := s.serveDone
+	s.stopped = true
+	s.mu.Unlock()
+
+	if !started {
+		return nil
+	}
+
 	err := s.httpServer.Shutdown(ctx)
+	if serveDone != nil {
+		select {
+		case <-serveDone:
+		case <-ctx.Done():
+		}
+	}
 	_ = os.Remove(s.socketPath)
 	return err
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.ctrl.Status())
+	st := s.ctrl.Status()
+	if st.Upstreams == nil {
+		st.Upstreams = []UpstreamStatus{}
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (s *Server) handleUpstreams(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.ctrl.Upstreams())
+	list := s.ctrl.Upstreams()
+	if list == nil {
+		list = []UpstreamStatus{}
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 func (s *Server) handleUpstreamAction(w http.ResponseWriter, r *http.Request) {
@@ -192,14 +278,19 @@ func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAuditTail(w http.ResponseWriter, r *http.Request) {
 	lines := 20
 	if rawLines := r.URL.Query().Get("lines"); rawLines != "" {
-		if parsed, err := strconv.Atoi(rawLines); err == nil && parsed >= 0 {
-			lines = parsed
+		parsed, err := strconv.Atoi(rawLines)
+		if err != nil || parsed < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid lines parameter"})
+			return
 		}
+		lines = parsed
 	}
 	follow := r.URL.Query().Get("follow") == "true" || r.URL.Query().Get("follow") == "1"
 
 	history, stream, unsub := s.ctrl.SubscribeAudit(lines)
-	defer unsub()
+	if unsub != nil {
+		defer unsub()
+	}
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(http.StatusOK)
@@ -215,12 +306,14 @@ func (s *Server) handleAuditTail(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = rc.Flush()
 
-	if !follow {
+	if !follow || stream == nil {
 		return
 	}
 
 	for {
 		select {
+		case <-s.shutdownCh:
+			return
 		case <-r.Context().Done():
 			return
 		case ev, ok := <-stream:
@@ -236,29 +329,44 @@ func (s *Server) handleAuditTail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTOFU(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.ctrl.ListTOFU())
+	pins := s.ctrl.ListTOFU()
+	if pins == nil {
+		pins = []TOFUPin{}
+	}
+	writeJSON(w, http.StatusOK, pins)
 }
 
 func (s *Server) handleTOFUAction(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
-	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	switch action {
+	case "approve", "revoke", "reset":
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown tofu action: " + action})
+		return
+	}
+
 	var req TOFUActionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	if status, msg := decodeJSONBody(w, r, &req, action == "reset"); status != 0 {
+		writeJSON(w, status, map[string]string{"error": msg})
 		return
 	}
 
 	var err error
 	switch action {
 	case "approve":
+		if strings.TrimSpace(req.Tool) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tool is required"})
+			return
+		}
 		err = s.ctrl.ApproveTOFU(req.Tool)
 	case "revoke":
+		if strings.TrimSpace(req.Tool) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tool is required"})
+			return
+		}
 		err = s.ctrl.RevokeTOFU(req.Tool)
 	case "reset":
 		err = s.ctrl.ResetTOFU(req.Upstream)
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown tofu action: " + action})
-		return
 	}
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -268,15 +376,18 @@ func (s *Server) handleTOFUAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.ctrl.ListApprovals())
+	list := s.ctrl.ListApprovals()
+	if list == nil {
+		list = []PendingApprovalView{}
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 	var req ApprovalDecisionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	if status, msg := decodeJSONBody(w, r, &req, false); status != 0 {
+		writeJSON(w, status, map[string]string{"error": msg})
 		return
 	}
 	if err := s.ctrl.DecideApproval(id, req.Approve, req.OTP, req.Reason); err != nil {
@@ -287,7 +398,11 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.ctrl.ListSessions())
+	list := s.ctrl.ListSessions()
+	if list == nil {
+		list = []SessionView{}
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 func (s *Server) handleResetSession(w http.ResponseWriter, r *http.Request) {
@@ -297,6 +412,22 @@ func (s *Server) handleResetSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reset", "session_id": id})
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, allowEmpty bool) (int, string) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxControlBodyBytes)
+	err := json.NewDecoder(r.Body).Decode(dst)
+	if err == nil {
+		return 0, ""
+	}
+	if allowEmpty && errors.Is(err, io.EOF) {
+		return 0, ""
+	}
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		return http.StatusRequestEntityTooLarge, "request body too large"
+	}
+	return http.StatusBadRequest, "invalid request body"
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
