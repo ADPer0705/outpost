@@ -1,5 +1,41 @@
 //! `outpost-detector` is Outpost's local ONNX worker for prompt-injection
-//! classification and sentence/clause embeddings over newline-delimited JSON on stdio.
+//! classification and sentence/clause embeddings over newline-delimited JSON on
+//! stdio.
+//!
+//! # Architecture role
+//!
+//! Spawned and supervised by Go's `internal/detector` (`Service.startWorker`)
+//! in its own process group (`Setpgid: true`) when `security.detector.enabled`
+//! is true. The parent daemon serializes one JSONL [`Request`] at a time on
+//! stdin and reads one JSONL [`Response`] from stdout:
+//!
+//! - `probe` — startup readiness check (`5s` timeout in Go).
+//! - `classify` — prompt-injection classification over `texts`, feeding
+//!   `internal/session` (`Manager.OnResponse`) risk accumulation.
+//! - `embed` — L2-normalized clause embeddings over `texts`, feeding
+//!   `internal/taint` (`Store.OnResponse` & `evaluateSemanticMaxSim`) to catch
+//!   paraphrased confidential data exfiltration.
+//! - `shutdown` — graceful exit reply (Go's `Service.Close` currently uses
+//!   immediate process-group `SIGKILL` to avoid blocking on hung inference).
+//!
+//! # CLI contract
+//!
+//! At least one model pair (`--model` + `--tokenizer` and/or `--embed-model` +
+//! `--embed-tokenizer`) must be supplied, with optional `--window`,
+//! `--overlap`, and `--batch` overrides matching the pinned classifier manifest
+//! in `internal/detector/models.go`.
+//!
+//! # Design notes & caveats
+//!
+//! - Sliding-window classification tokenizes each input once via
+//!   `tokenizer.encode(text, true)` and slices token IDs into overlapping
+//!   windows (capped at [`MAX_WINDOWS`] to bound worst-case CPU latency),
+//!   returning the maximum injection probability across all windows.
+//! - Padding uses hardcoded [`PAD_TOKEN_ID`] (`0`) with `attention_mask = 0`
+//!   so padded positions are ignored by both self-attention and
+//!   [`mean_pool_and_normalize`].
+//! - Non-finite classifier logits resolve fail-closed to [`NEUTRAL_INJECTION`]
+//!   (`0.5`), and zero/non-finite embedding norms normalize to zero vectors.
 
 use std::io::{BufRead, BufWriter, Write};
 use std::process::ExitCode;
@@ -11,45 +47,87 @@ use ort::value::Tensor;
 use serde::{Deserialize, Serialize};
 use tokenizers::Tokenizer;
 
+/// Maximum sliding windows permitted per single `classify` input to bound CPU
+/// inference time and memory allocation.
 const MAX_WINDOWS: usize = 256;
+
+/// Maximum tokens retained per clause before running the embedder ONNX model.
 const MAX_EMBED_TOKENS: usize = 512;
+
+/// Expected classifier output width (`[safe_logit, injection_logit]`).
 const CLASS_COUNT: usize = 2;
+
+/// Classification label emitted by [`verdict`] when `injection_score < 0.5`.
 const LABEL_SAFE: &str = "SAFE";
+
+/// Classification label emitted by [`verdict`] when `injection_score >= 0.5`.
 const LABEL_INJECTION: &str = "INJECTION";
+
+/// Neutral / fail-closed tie probability (`0.5`) used when logits are
+/// non-finite or no windows were scored.
 const NEUTRAL_INJECTION: f32 = 0.5;
+
+/// Token ID used to right-pad shorter sequences inside [`pad_batch`].
 const PAD_TOKEN_ID: i64 = 0;
 
+/// Default sliding window size (tokens) when `--window` is omitted.
 const DEFAULT_WINDOW: usize = 2048;
+
+/// Default sliding window overlap (tokens) when `--overlap` is omitted.
 const DEFAULT_OVERLAP: usize = 512;
+
+/// Default ONNX inference micro-batch size when `--batch` is omitted.
 const DEFAULT_BATCH: usize = 4;
 
+/// Standard ONNX input name for token IDs.
 const INPUT_IDS: &str = "input_ids";
+
+/// Standard ONNX input name for the binary attention mask.
 const ATTENTION_MASK: &str = "attention_mask";
+
+/// Optional ONNX input name for BERT-style segment IDs (all zeros).
 const TOKEN_TYPE_IDS: &str = "token_type_ids";
+
+/// Expected ONNX classifier output tensor name.
 const LOGITS: &str = "logits";
 
+/// Package-local string error type for worker startup, validation, and IPC.
 type Error = String;
+
+/// Convenience result alias using [`Error`].
 type Result<T> = std::result::Result<T, Error>;
 
+/// Consumes the required value following CLI flag `flag`, returning an error
+/// if no argument remains.
 fn next_value(iter: &mut impl Iterator<Item = String>, flag: &str) -> Result<String> {
     iter.next()
         .ok_or_else(|| format!("missing value for {flag}"))
 }
 
+/// Parses a `usize` CLI value for `flag`, wrapping parse errors with context.
 fn parse_number(value: &str, flag: &str) -> Result<usize> {
     value
         .parse()
         .map_err(|_| format!("invalid value {value:?} for {flag}"))
 }
 
+/// Parsed and validated CLI arguments passed by `internal/detector`
+/// (`Service.startWorker`) or manual invocations.
 #[derive(Debug)]
 struct Args {
+    /// Path to the prompt-injection classifier `.onnx` file (optional if embedder is set).
     model: String,
+    /// Path to the classifier `tokenizer.json` file (required when `model` is set).
     tokenizer: String,
+    /// Path to the clause embedder `.onnx` file (optional if classifier is set).
     embed_model: String,
+    /// Path to the embedder `tokenizer.json` file (required when `embed_model` is set).
     embed_tokenizer: String,
+    /// Sliding window length in tokens for classification (`> 0`).
     window: usize,
+    /// Sliding window overlap in tokens (`< window`).
     overlap: usize,
+    /// Micro-batch size for both classifier windows and embedding clauses (`> 0`).
     batch: usize,
 }
 
@@ -68,6 +146,8 @@ impl Default for Args {
 }
 
 impl Args {
+    /// Parses CLI flag pairs from `iter` (excluding `argv[0]`) and validates
+    /// them via [`Args::validate`].
     fn parse(iter: impl Iterator<Item = String>) -> Result<Self> {
         let mut args = Args::default();
         let mut iter = iter;
@@ -87,11 +167,16 @@ impl Args {
         Ok(args)
     }
 
+    /// Ensures at least one complete `(model, tokenizer)` pair is configured
+    /// and that `window`, `overlap`, and `batch` satisfy sliding-window bounds.
     fn validate(&self) -> Result<()> {
         let has_cls = !self.model.is_empty() || !self.tokenizer.is_empty();
         let has_emb = !self.embed_model.is_empty() || !self.embed_tokenizer.is_empty();
         if !has_cls && !has_emb {
-            return Err("at least --model/--tokenizer or --embed-model/--embed-tokenizer is required".to_string());
+            return Err(
+                "at least --model/--tokenizer or --embed-model/--embed-tokenizer is required"
+                    .to_string(),
+            );
         }
         if has_cls && (self.model.is_empty() || self.tokenizer.is_empty()) {
             return Err("--model and --tokenizer must both be provided".to_string());
@@ -112,35 +197,53 @@ impl Args {
     }
 }
 
+/// Newline-delimited JSON request frame read from stdin (mirrors
+/// `workerRequest` in `internal/detector/detector.go`).
 #[derive(Debug, Deserialize)]
 struct Request {
+    /// Monotonic correlation ID echoed back in [`Response::id`].
     #[serde(default)]
     id: u64,
+    /// RPC method: `"probe"`, `"classify"`, `"embed"`, or `"shutdown"`.
     method: String,
+    /// Input strings for `"classify"` or `"embed"`.
     #[serde(default)]
     texts: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+/// Per-text prompt-injection verdict returned in [`Response::results`]
+/// (mirrors `workerAssessment` in `internal/detector/detector.go`).
+#[derive(Debug, Serialize, PartialEq)]
 struct Assessment {
+    /// `"INJECTION"` or `"SAFE"`.
     label: String,
+    /// Confidence of `label` (`injection_score` for INJECTION, `1 - injection_score` for SAFE).
     score: f32,
+    /// Probability of prompt injection in `[0.0, 1.0]`, consumed by Go `ClassifyInjection`.
     injection_score: f32,
 }
 
+/// Newline-delimited JSON response frame written to stdout (mirrors
+/// `workerResponse` in `internal/detector/detector.go`).
 #[derive(Debug, Serialize)]
 struct Response {
+    /// Correlation ID copied from [`Request::id`] (`0` on JSON parse errors).
     id: u64,
+    /// `true` on success, `false` when `error` is populated.
     ok: bool,
+    /// Per-input classification results for `"classify"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     results: Option<Vec<Assessment>>,
+    /// Per-clause L2-normalized vectors for `"embed"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     embeddings: Option<Vec<Vec<f32>>>,
+    /// Human-readable error message when `ok` is `false`.
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
 impl Response {
+    /// Constructs a minimal successful acknowledgement for `id`.
     fn ok(id: u64) -> Self {
         Self {
             id,
@@ -151,6 +254,7 @@ impl Response {
         }
     }
 
+    /// Constructs a successful `"classify"` response carrying `results`.
     fn results(id: u64, results: Vec<Assessment>) -> Self {
         Self {
             results: Some(results),
@@ -158,6 +262,7 @@ impl Response {
         }
     }
 
+    /// Constructs a successful `"embed"` response carrying `embeddings`.
     fn embeddings(id: u64, embeddings: Vec<Vec<f32>>) -> Self {
         Self {
             embeddings: Some(embeddings),
@@ -165,6 +270,7 @@ impl Response {
         }
     }
 
+    /// Constructs a failed response (`ok: false`) carrying `error`.
     fn error(id: u64, error: impl Into<String>) -> Self {
         Self {
             ok: false,
@@ -174,11 +280,17 @@ impl Response {
     }
 }
 
+/// Control-flow directive returned by [`Worker::handle_line`] to the main
+/// stdin read loop.
 enum Action {
+    /// Write the response and continue reading requests.
     Reply(Response),
+    /// Write the response (best-effort) and terminate cleanly.
     Shutdown(Response),
 }
 
+/// Serializes `response` as a single JSON line and flushes `out` immediately
+/// so the parent Go `bufio.Scanner` receives it without buffering stalls.
 fn write_response(out: &mut impl Write, response: &Response) -> Result<()> {
     let mut line = serde_json::to_vec(response).map_err(|e| format!("encode response: {e}"))?;
     line.push(b'\n');
@@ -187,6 +299,8 @@ fn write_response(out: &mut impl Write, response: &Response) -> Result<()> {
     out.flush().map_err(|e| format!("flush response: {e}"))
 }
 
+/// Binary entry point: delegates to [`run`], printing errors to stderr and
+/// returning a non-zero exit code on fatal startup or I/O failure.
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -197,24 +311,32 @@ fn main() -> ExitCode {
     }
 }
 
+/// Parses CLI arguments, loads configured ONNX sessions, and serves the stdio
+/// JSONL loop until EOF or `"shutdown"`.
 fn run() -> Result<()> {
     let args = Args::parse(std::env::args().skip(1))?;
     Worker::load(args)?.run()
 }
 
+/// Loaded HuggingFace tokenizer paired with its compiled ONNX Runtime session.
 struct ModelPair {
     tokenizer: Tokenizer,
     session: Session,
 }
 
+/// Long-lived worker owning the ONNX Runtime [`Environment`] and optional
+/// classifier and embedder [`ModelPair`] sessions.
 struct Worker {
     args: Args,
     classifier: Option<ModelPair>,
     embedder: Option<ModelPair>,
+    /// Retained for the lifetime of `classifier` and `embedder` sessions.
     _environment: Environment,
 }
 
 impl Worker {
+    /// Initializes ONNX Runtime and loads the configured classifier and/or
+    /// embedder models, logging readiness metadata to stderr.
     fn load(args: Args) -> Result<Self> {
         let environment = ort::init()
             .with_name("outpost-detector")
@@ -256,6 +378,9 @@ impl Worker {
         })
     }
 
+    /// Reads newline-delimited JSON requests from stdin and writes one JSON
+    /// response per non-empty line to stdout until stdin closes or `"shutdown"`
+    /// is received.
     fn run(mut self) -> Result<()> {
         let stdin = std::io::stdin();
         let mut stdout = BufWriter::new(std::io::stdout().lock());
@@ -275,6 +400,9 @@ impl Worker {
         Ok(())
     }
 
+    /// Deserializes one JSONL request line and dispatches it via
+    /// [`Worker::handle_request`], converting parse failures into error
+    /// replies (`id: 0`).
     fn handle_line(&mut self, line: &str) -> Action {
         let request: Request = match serde_json::from_str(line) {
             Ok(request) => request,
@@ -285,6 +413,8 @@ impl Worker {
         self.handle_request(request)
     }
 
+    /// Routes a decoded [`Request`] to `"probe"`, `"classify"`, `"embed"`, or
+    /// `"shutdown"`.
     fn handle_request(&mut self, request: Request) -> Action {
         let id = request.id;
         match request.method.as_str() {
@@ -302,6 +432,12 @@ impl Worker {
         }
     }
 
+    /// Runs sliding-window prompt-injection classification over every string
+    /// in `texts`, returning the worst-case (maximum) injection probability
+    /// across all windows per text.
+    ///
+    /// Rejects inputs requiring more than [`MAX_WINDOWS`] windows to protect
+    /// against latency-amplification payloads.
     fn classify(&mut self, texts: &[String]) -> Result<Vec<Assessment>> {
         let Some(pair) = self.classifier.as_mut() else {
             return Err("classifier model not loaded".to_string());
@@ -319,7 +455,9 @@ impl Worker {
             }
             let count = window_count(ids.len(), window, overlap);
             if count > MAX_WINDOWS {
-                return Err(format!("input needs {count} windows, limit is {MAX_WINDOWS}"));
+                return Err(format!(
+                    "input needs {count} windows, limit is {MAX_WINDOWS}"
+                ));
             }
             let windows = split_windows(&ids, window, overlap);
             let mut worst: Option<f32> = None;
@@ -333,6 +471,8 @@ impl Worker {
         Ok(results)
     }
 
+    /// Tokenizes, truncates to [`MAX_EMBED_TOKENS`], batches, and embeds every
+    /// clause in `texts`, returning one L2-normalized vector per input string.
     fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
         let Some(pair) = self.embedder.as_mut() else {
             return Err("embedder model not loaded".to_string());
@@ -360,6 +500,8 @@ impl Worker {
     }
 }
 
+/// Loads a HuggingFace `tokenizer.json` with built-in truncation and padding
+/// disabled so [`split_windows`] and [`pad_batch`] control sequence geometry.
 fn load_tokenizer(path: &str) -> Result<Tokenizer> {
     let mut tokenizer =
         Tokenizer::from_file(path).map_err(|e| format!("load tokenizer {path}: {e}"))?;
@@ -370,6 +512,7 @@ fn load_tokenizer(path: &str) -> Result<Tokenizer> {
     Ok(tokenizer)
 }
 
+/// Loads an ONNX model from `model` with `GraphOptimizationLevel::Level3`.
 fn load_session(environment: &Environment, model: &str) -> Result<Session> {
     let mut builder = Session::builder(environment)
         .map_err(|e| format!("create ONNX session builder: {e}"))?
@@ -380,6 +523,8 @@ fn load_session(environment: &Environment, model: &str) -> Result<Session> {
         .map_err(|e| format!("load model {model}: {e}"))
 }
 
+/// Encodes `text` with special tokens enabled (`add_special_tokens = true`)
+/// and converts token IDs to `i64` for ONNX Runtime tensors.
 fn encode_ids(tokenizer: &Tokenizer, text: &str) -> Result<Vec<i64>> {
     let encoding = tokenizer
         .encode(text, true)
@@ -387,6 +532,7 @@ fn encode_ids(tokenizer: &Tokenizer, text: &str) -> Result<Vec<i64>> {
     Ok(encoding.get_ids().iter().map(|&id| id as i64).collect())
 }
 
+/// Rectangular padded token batch ready for ONNX tensor construction.
 #[derive(Debug)]
 struct Batch {
     rows: usize,
@@ -395,6 +541,9 @@ struct Batch {
     attention_mask: Vec<i64>,
 }
 
+/// Right-pads variable-length token slices to the longest sequence in
+/// `windows` (minimum length `1`), filling padding positions with
+/// [`PAD_TOKEN_ID`] and `attention_mask = 0`.
 fn pad_batch(windows: &[Vec<i64>]) -> Batch {
     let rows = windows.len();
     let length = windows.iter().map(Vec::len).max().unwrap_or(0).max(1);
@@ -413,6 +562,9 @@ fn pad_batch(windows: &[Vec<i64>]) -> Batch {
     }
 }
 
+/// Runs one micro-batch of token windows through the binary classifier ONNX
+/// session (supplying `token_type_ids` if requested by the model) and returns
+/// per-window injection probabilities via [`softmax_injection`].
 fn run_classifier_batch(session: &mut Session, windows: &[Vec<i64>]) -> Result<Vec<f32>> {
     let Batch {
         rows,
@@ -420,16 +572,33 @@ fn run_classifier_batch(session: &mut Session, windows: &[Vec<i64>]) -> Result<V
         input_ids,
         attention_mask,
     } = pad_batch(windows);
+    let needs_token_types = session
+        .inputs()
+        .iter()
+        .any(|input| input.name() == TOKEN_TYPE_IDS);
+
     let ids_tensor = Tensor::from_array(([rows, length], input_ids))
         .map_err(|e| format!("build input_ids tensor: {e}"))?;
     let mask_tensor = Tensor::from_array(([rows, length], attention_mask))
         .map_err(|e| format!("build attention_mask tensor: {e}"))?;
-    let outputs = session
-        .run(ort::inputs![
-            INPUT_IDS => ids_tensor,
-            ATTENTION_MASK => mask_tensor
-        ])
-        .map_err(|e| format!("run classifier model: {e}"))?;
+    let outputs = if needs_token_types {
+        let type_tensor = Tensor::from_array(([rows, length], vec![0i64; rows * length]))
+            .map_err(|e| format!("build token_type_ids tensor: {e}"))?;
+        session
+            .run(ort::inputs![
+                INPUT_IDS => ids_tensor,
+                ATTENTION_MASK => mask_tensor,
+                TOKEN_TYPE_IDS => type_tensor
+            ])
+            .map_err(|e| format!("run classifier model: {e}"))?
+    } else {
+        session
+            .run(ort::inputs![
+                INPUT_IDS => ids_tensor,
+                ATTENTION_MASK => mask_tensor
+            ])
+            .map_err(|e| format!("run classifier model: {e}"))?
+    };
     let (_, logits) = outputs
         .get(LOGITS)
         .ok_or_else(|| format!("model has no {LOGITS} output"))?
@@ -450,6 +619,80 @@ fn run_classifier_batch(session: &mut Session, windows: &[Vec<i64>]) -> Result<V
         .collect())
 }
 
+/// Validates a 2D `[rows, hidden]` embedding tensor and returns L2-normalized
+/// row vectors, guarding against negative dimensions or short buffers.
+fn extract_2d_embeddings(dims: &[i64], data: &[f32], rows: usize) -> Result<Vec<Vec<f32>>> {
+    if dims.len() != 2 || dims[0] <= 0 || dims[1] <= 0 || dims[0] as usize != rows {
+        return Err(format!("unexpected 2D embedder output shape: {dims:?}"));
+    }
+    let hidden = dims[1] as usize;
+    let expected = rows
+        .checked_mul(hidden)
+        .ok_or_else(|| format!("embedder output shape overflow: {dims:?}"))?;
+    if data.len() != expected {
+        return Err(format!(
+            "embedder returned {} floats for shape {dims:?}, expected {expected}",
+            data.len()
+        ));
+    }
+    Ok((0..rows)
+        .map(|r| l2_normalize(&data[r * hidden..(r + 1) * hidden]))
+        .collect())
+}
+
+/// Extracts and L2-normalizes embeddings from either a 2D `[rows, hidden]` or
+/// 3D `[rows, length, hidden]` ONNX output tensor without cloning the raw
+/// tensor buffer.
+fn extract_embed_tensor(
+    val: &ort::value::Value,
+    attention_mask: &[i64],
+    rows: usize,
+    length: usize,
+) -> Result<Vec<Vec<f32>>> {
+    let (shape, data) = val
+        .try_extract_tensor::<f32>()
+        .map_err(|e| format!("extract embed hidden states: {e}"))?;
+    let dims: Vec<i64> = shape.iter().copied().collect();
+
+    if dims.len() == 2 {
+        return extract_2d_embeddings(&dims, data, rows);
+    }
+    if dims.len() != 3
+        || dims[0] <= 0
+        || dims[1] <= 0
+        || dims[2] <= 0
+        || dims[0] as usize != rows
+        || dims[1] as usize != length
+    {
+        return Err(format!("unexpected embedder output shape: {dims:?}"));
+    }
+    let hidden = dims[2] as usize;
+    let expected = rows
+        .checked_mul(length)
+        .and_then(|n| n.checked_mul(hidden))
+        .ok_or_else(|| format!("embedder output shape overflow: {dims:?}"))?;
+    if data.len() != expected {
+        return Err(format!(
+            "embedder returned {} floats for shape {dims:?}, expected {expected}",
+            data.len()
+        ));
+    }
+    Ok(mean_pool_and_normalize(
+        data,
+        attention_mask,
+        rows,
+        length,
+        hidden,
+    ))
+}
+
+/// Runs one micro-batch of tokenized clauses through the embedder ONNX session
+/// and returns L2-normalized embeddings.
+///
+/// Supports both pre-pooled 2D `"sentence_embedding"` outputs (`[rows, hidden]`)
+/// and 3D token-level `"last_hidden_state"` (or first output) tensors
+/// (`[rows, seq_len, hidden]`), applying attention-masked
+/// [`mean_pool_and_normalize`] for 3D outputs.
 fn run_embed_batch(session: &mut Session, windows: &[Vec<i64>]) -> Result<Vec<Vec<f32>>> {
     let Batch {
         rows,
@@ -490,41 +733,23 @@ fn run_embed_batch(session: &mut Session, windows: &[Vec<i64>]) -> Result<Vec<Ve
         let (shape, data) = sent_out
             .try_extract_tensor::<f32>()
             .map_err(|e| format!("extract sentence_embedding: {e}"))?;
-        let dims = shape.iter().copied().collect::<Vec<_>>();
-        if dims.len() == 2 && dims[0] as usize == rows {
-            let hidden = dims[1] as usize;
-            return Ok((0..rows)
-                .map(|r| l2_normalize(&data[r * hidden..(r + 1) * hidden]))
-                .collect());
+        let dims: Vec<i64> = shape.iter().copied().collect();
+        if dims.len() == 2 {
+            return extract_2d_embeddings(&dims, data, rows);
         }
     }
 
-    let (dims, data): (Vec<i64>, Vec<f32>) = if let Some(hidden_val) = outputs.get("last_hidden_state") {
-        let (shape, slice) = hidden_val
-            .try_extract_tensor::<f32>()
-            .map_err(|e| format!("extract embed hidden states: {e}"))?;
-        (shape.iter().copied().collect(), slice.to_vec())
+    if let Some(hidden_val) = outputs.get("last_hidden_state") {
+        extract_embed_tensor(hidden_val, &attention_mask, rows, length)
     } else if let Some((_, first_val)) = outputs.iter().next() {
-        let (shape, slice) = first_val
-            .try_extract_tensor::<f32>()
-            .map_err(|e| format!("extract embed hidden states: {e}"))?;
-        (shape.iter().copied().collect(), slice.to_vec())
+        extract_embed_tensor(&first_val, &attention_mask, rows, length)
     } else {
-        return Err("embedder produced no output tensor".to_string());
-    };
-    if dims.len() == 2 && dims[0] as usize == rows {
-        let hidden = dims[1] as usize;
-        return Ok((0..rows)
-            .map(|r| l2_normalize(&data[r * hidden..(r + 1) * hidden]))
-            .collect());
+        Err("embedder produced no output tensor".to_string())
     }
-    if dims.len() != 3 || dims[0] as usize != rows || dims[1] as usize != length {
-        return Err(format!("unexpected embedder output shape: {dims:?}"));
-    }
-    let hidden = dims[2] as usize;
-    Ok(mean_pool_and_normalize(&data, &attention_mask, rows, length, hidden))
 }
 
+/// Computes attention-masked mean pooling over a flattened
+/// `[rows, seq_len, hidden_dim]` tensor and L2-normalizes each resulting row.
 fn mean_pool_and_normalize(
     hidden_states: &[f32],
     attention_mask: &[i64],
@@ -556,6 +781,8 @@ fn mean_pool_and_normalize(
     out
 }
 
+/// Normalizes `v` to unit L2 norm; returns a zero vector of the same length
+/// if the norm is non-finite or `<= 1e-12`.
 fn l2_normalize(v: &[f32]) -> Vec<f32> {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     if !norm.is_finite() || norm <= 1e-12 {
@@ -564,6 +791,9 @@ fn l2_normalize(v: &[f32]) -> Vec<f32> {
     v.iter().map(|x| x / norm).collect()
 }
 
+/// Computes the exact number of windows [`split_windows`] will produce for a
+/// sequence of length `len`, used by [`Worker::classify`] to enforce
+/// [`MAX_WINDOWS`] before allocating window slices.
 fn window_count(len: usize, window: usize, overlap: usize) -> usize {
     if len == 0 {
         return 0;
@@ -576,6 +806,8 @@ fn window_count(len: usize, window: usize, overlap: usize) -> usize {
     (len - window).div_ceil(step) + 1
 }
 
+/// Splits `ids` into overlapping slices of at most `window` tokens advancing
+/// by `max(1, window - overlap)` until the final token is covered.
 fn split_windows(ids: &[i64], window: usize, overlap: usize) -> Vec<Vec<i64>> {
     let window = window.max(1);
     let step = window.saturating_sub(overlap).max(1);
@@ -592,6 +824,9 @@ fn split_windows(ids: &[i64], window: usize, overlap: usize) -> Vec<Vec<i64>> {
     windows
 }
 
+/// Applies numerically stable 2-class softmax to `[safe_logit, injection_logit]`
+/// and returns the injection probability, resolving non-finite inputs to
+/// [`NEUTRAL_INJECTION`] (`0.5`).
 fn softmax_injection(logits: [f32; 2]) -> f32 {
     let max = logits[0].max(logits[1]);
     let safe = (logits[0] - max).exp();
@@ -603,6 +838,8 @@ fn softmax_injection(logits: [f32; 2]) -> f32 {
     injection / sum
 }
 
+/// Converts an injection probability into an [`Assessment`] using
+/// [`NEUTRAL_INJECTION`] (`0.5`) as the `INJECTION` threshold.
 fn verdict(injection: f32) -> Assessment {
     if injection >= NEUTRAL_INJECTION {
         Assessment {
@@ -645,6 +882,52 @@ mod tests {
     }
 
     #[test]
+    fn args_validation_rejects_invalid_bounds_and_flags() {
+        assert!(
+            Args::parse(
+                [
+                    "--model",
+                    "m.onnx",
+                    "--tokenizer",
+                    "t.json",
+                    "--window",
+                    "0"
+                ]
+                .into_iter()
+                .map(str::to_string)
+            )
+            .is_err()
+        );
+        assert!(
+            Args::parse(
+                [
+                    "--model",
+                    "m.onnx",
+                    "--tokenizer",
+                    "t.json",
+                    "--window",
+                    "128",
+                    "--overlap",
+                    "128"
+                ]
+                .into_iter()
+                .map(str::to_string)
+            )
+            .is_err()
+        );
+        assert!(
+            Args::parse(
+                ["--model", "m.onnx", "--tokenizer", "t.json", "--batch", "0"]
+                    .into_iter()
+                    .map(str::to_string)
+            )
+            .is_err()
+        );
+        assert!(Args::parse(["--unknown", "1"].into_iter().map(str::to_string)).is_err());
+        assert!(Args::parse(["--model"].into_iter().map(str::to_string)).is_err());
+    }
+
+    #[test]
     fn window_count_matches_split_windows() {
         for len in [1, 10, 2048, 2049, 5000] {
             let ids: Vec<i64> = (0..len).map(|i| i as i64).collect();
@@ -652,6 +935,19 @@ mod tests {
             assert_eq!(wins.len(), window_count(len, 512, 128));
             assert_eq!(wins.last().unwrap().last().copied(), Some((len - 1) as i64));
         }
+        assert_eq!(window_count(0, 512, 128), 0);
+    }
+
+    #[test]
+    fn pad_batch_pads_shorter_rows_and_sets_masks() {
+        let b = pad_batch(&[vec![10, 20, 30], vec![40]]);
+        assert_eq!(b.rows, 2);
+        assert_eq!(b.length, 3);
+        assert_eq!(
+            b.input_ids,
+            vec![10, 20, 30, 40, PAD_TOKEN_ID, PAD_TOKEN_ID]
+        );
+        assert_eq!(b.attention_mask, vec![1, 1, 1, 1, 0, 0]);
     }
 
     #[test]
@@ -668,9 +964,43 @@ mod tests {
     }
 
     #[test]
+    fn l2_normalize_handles_zero_and_non_finite() {
+        assert_eq!(l2_normalize(&[0.0, 0.0]), vec![0.0, 0.0]);
+        assert_eq!(l2_normalize(&[f32::NAN, 1.0]), vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn extract_2d_embeddings_validates_shape_and_bounds() {
+        let ok = extract_2d_embeddings(&[2, 2], &[3.0, 4.0, 0.0, 5.0], 2).unwrap();
+        assert_eq!(ok.len(), 2);
+        assert!((ok[0][0] - 0.6).abs() < 1e-5);
+        assert!((ok[1][1] - 1.0).abs() < 1e-5);
+
+        assert!(extract_2d_embeddings(&[-1, 2], &[1.0, 2.0], 1).is_err());
+        assert!(extract_2d_embeddings(&[1, 0], &[], 1).is_err());
+        assert!(extract_2d_embeddings(&[2, 2], &[1.0, 2.0], 2).is_err());
+    }
+
+    #[test]
     fn softmax_resolves_non_finite_to_fail_closed_tie() {
         assert_eq!(softmax_injection([f32::NAN, 0.0]), NEUTRAL_INJECTION);
+        assert_eq!(
+            softmax_injection([f32::INFINITY, f32::INFINITY]),
+            NEUTRAL_INJECTION
+        );
         let p = softmax_injection([-2.0, 2.0]);
         assert!(p > 0.95);
+    }
+
+    #[test]
+    fn verdict_respects_neutral_threshold() {
+        let inj = verdict(NEUTRAL_INJECTION);
+        assert_eq!(inj.label, LABEL_INJECTION);
+        assert_eq!(inj.score, NEUTRAL_INJECTION);
+
+        let safe = verdict(0.2);
+        assert_eq!(safe.label, LABEL_SAFE);
+        assert!((safe.score - 0.8).abs() < 1e-5);
+        assert!((safe.injection_score - 0.2).abs() < 1e-5);
     }
 }
