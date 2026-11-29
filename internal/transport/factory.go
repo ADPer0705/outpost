@@ -6,7 +6,13 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 )
 
-// Build creates the concrete UpstreamTransport for an UpstreamConfig.
+// Build creates the concrete [UpstreamTransport] for an [config.UpstreamConfig]
+// (`"stdio"` or `"streamable_http"`).
+//
+// In the proxy, `internal/daemon` calls Build inside its [TransportFactory]
+// before attaching [SandboxHook] or [HeaderProvider] callbacks.
+//
+// Unsupported `cfg.Transport` values fail fast with a descriptive error.
 func Build(name string, cfg config.UpstreamConfig, resolvedEnv, resolvedHeaders map[string]string) (UpstreamTransport, error) {
 	switch cfg.Transport {
 	case "stdio":

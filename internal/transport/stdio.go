@@ -2,11 +2,13 @@ package transport
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"sort"
@@ -18,26 +20,52 @@ import (
 
 const maxJSONRPCFrameSize = 10 * 1024 * 1024 // 10 MiB
 
-// SandboxHook allows Phase 4 kernel sandbox profiles (seccomp, Landlock, egress
-// UDS bridge) to augment bwrap process creation without importing sandbox from transport.
+// SandboxHook allows Linux kernel sandbox profiles (seccomp, Landlock, egress
+// UDS bridge) to augment Bubblewrap process creation without introducing a
+// direct dependency from `internal/transport` on `internal/sandbox`.
+//
+// In the proxy, `internal/sandbox.Manager` implements SandboxHook and is
+// attached to sandboxed [StdioTransport] instances by `internal/daemon`.
+//
+// `PrepareCommand` returns extra `bwrap` CLI flags, inherited file descriptors
+// (`ExtraFiles`), environment overrides, an optional command wrapper, and a
+// cleanup callback invoked on exit or startup failure.
 type SandboxHook interface {
 	PrepareCommand(upstream string, cfg config.UpstreamConfig) (extraBwrapArgs []string, extraFiles []*os.File, envOverrides map[string]string, wrapCmd func(bwrapBin string, args []string) (string, []string), cleanup func(), err error)
 }
 
+// StdioTransport implements [UpstreamTransport] over newline-delimited JSON-RPC
+// (`stdin`/`stdout`) for local MCP server subprocesses, optionally confined
+// inside Linux Bubblewrap (`bwrap`).
+//
+// In the proxy, [Build] constructs StdioTransport for `stdio` upstreams,
+// `internal/daemon` attaches `internal/sandbox.Manager` via [SetSandboxHook],
+// `internal/supervisor` manages Start/Done/PID/Close, and
+// `internal/multiplexer` calls Send and reads frames from Receive.
+//
+// StdioTransport validates environment variable keys, passes secrets via
+// `cmd.Env` rather than `--setenv` CLI args, drains stdout/stderr pipes before
+// calling `cmd.Wait()`, and compacts multi-line JSON payloads into single-line
+// NDJSON frames.
 type StdioTransport struct {
-	name        string
-	cfg         config.UpstreamConfig
-	env         map[string]string
-	sandboxHook SandboxHook
+	name string
+	cfg  config.UpstreamConfig
+	env  map[string]string
 
+	stateMu     sync.RWMutex
+	sandboxHook SandboxHook
 	cmd         *exec.Cmd
+	closed      bool
+
 	stdin       io.WriteCloser
 	writeMu     sync.Mutex
 	hookCleanup func()
 	cleanupOnce sync.Once
+	ioWG        sync.WaitGroup
 
-	recvCh chan json.RawMessage
-	doneCh chan error
+	recvCh   chan json.RawMessage
+	doneCh   chan error
+	closedCh chan struct{}
 
 	stderrMu   sync.Mutex
 	stderrTail []string
@@ -45,19 +73,35 @@ type StdioTransport struct {
 	closeOnce sync.Once
 }
 
+// NewStdioTransport creates an unstarted [StdioTransport] for the named
+// upstream using pre-resolved environment variables.
+//
+// In the proxy, [Build] calls NewStdioTransport when `cfg.Transport == "stdio"`.
+//
+// `resolvedEnv` is cloned defensively so caller mutations do not affect child
+// launches; call [StdioTransport.Start] before Send.
 func NewStdioTransport(name string, cfg config.UpstreamConfig, resolvedEnv map[string]string) *StdioTransport {
 	return &StdioTransport{
-		name:   name,
-		cfg:    cfg,
-		env:    resolvedEnv,
-		recvCh: make(chan json.RawMessage, 64),
-		doneCh: make(chan error, 1),
+		name:     name,
+		cfg:      cfg,
+		env:      maps.Clone(resolvedEnv),
+		recvCh:   make(chan json.RawMessage, 64),
+		doneCh:   make(chan error, 1),
+		closedCh: make(chan struct{}),
 	}
 }
 
 // SetSandboxHook attaches a kernel sandbox orchestrator to this transport.
+//
+// In the proxy, `internal/daemon` calls SetSandboxHook when
+// `cfg.Sandbox.Enabled` is true so `internal/sandbox` can apply seccomp,
+// Landlock, and the egress proxy bridge.
+//
+// Must be called before [StdioTransport.Start]; safe against concurrent reads.
 func (t *StdioTransport) SetSandboxHook(hook SandboxHook) {
+	t.stateMu.Lock()
 	t.sandboxHook = hook
+	t.stateMu.Unlock()
 }
 
 func validateEnvMap(env map[string]string) error {
@@ -69,6 +113,15 @@ func validateEnvMap(env map[string]string) error {
 	return nil
 }
 
+// Start validates environment keys, optionally prepares Bubblewrap and the
+// [SandboxHook], spawns the child process, and starts stdout/stderr/wait
+// goroutines.
+//
+// In the proxy, `internal/supervisor` calls Start on daemon startup and
+// restart-with-backoff cycles.
+//
+// Fails if `cfg.Command` is empty, already started or closed, environment keys
+// are invalid, `bwrap` is missing when sandboxed, or process creation fails.
 func (t *StdioTransport) Start(ctx context.Context) error {
 	if t.cfg.Command == "" {
 		return errors.New("stdio upstream requires non-empty command")
@@ -76,6 +129,18 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 	if err := validateEnvMap(t.env); err != nil {
 		return err
 	}
+
+	t.stateMu.RLock()
+	if t.closed {
+		t.stateMu.RUnlock()
+		return errors.New("transport closed")
+	}
+	if t.cmd != nil {
+		t.stateMu.RUnlock()
+		return errors.New("transport already started")
+	}
+	hook := t.sandboxHook
+	t.stateMu.RUnlock()
 
 	var cmd *exec.Cmd
 	var extraFiles []*os.File
@@ -91,12 +156,16 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 			wrapCmd      func(string, []string) (string, []string)
 			cleanup      func()
 		)
-		if t.sandboxHook != nil {
-			extraArgs, extraFiles, envOverrides, wrapCmd, cleanup, err = t.sandboxHook.PrepareCommand(t.name, t.cfg)
+		if hook != nil {
+			extraArgs, extraFiles, envOverrides, wrapCmd, cleanup, err = hook.PrepareCommand(t.name, t.cfg)
 			if err != nil {
 				return fmt.Errorf("prepare sandbox: %w", err)
 			}
 			t.hookCleanup = cleanup
+			if err := validateEnvMap(envOverrides); err != nil {
+				t.closeHookResources(extraFiles)
+				return err
+			}
 		}
 
 		args := t.buildBwrapArgs(extraArgs, wrapCmd)
@@ -140,12 +209,28 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 		_ = f.Close()
 	}
 
+	t.stateMu.Lock()
+	if t.closed {
+		t.stateMu.Unlock()
+		_ = stdin.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+		t.runHookCleanup()
+		return errors.New("transport closed")
+	}
 	t.cmd = cmd
-	t.stdin = stdin
+	t.stateMu.Unlock()
 
+	t.writeMu.Lock()
+	t.stdin = stdin
+	t.writeMu.Unlock()
+
+	t.ioWG.Add(2)
 	go t.readStdout(stdout)
 	go t.readStderr(stderr)
-	go t.waitProcess()
+	go t.waitProcess(cmd)
 
 	return nil
 }
@@ -239,6 +324,7 @@ func (t *StdioTransport) buildBwrapArgs(extraArgs []string, wrapCmd func(string,
 }
 
 func (t *StdioTransport) readStdout(r io.Reader) {
+	defer t.ioWG.Done()
 	defer close(t.recvCh)
 
 	scanner := bufio.NewScanner(r)
@@ -254,7 +340,11 @@ func (t *StdioTransport) readStdout(r io.Reader) {
 			t.appendStderr(fmt.Sprintf("non-json stdout line: %s", line))
 			continue
 		}
-		t.recvCh <- raw
+		select {
+		case t.recvCh <- raw:
+		case <-t.closedCh:
+			return
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		t.appendStderr(fmt.Sprintf("stdout scanner error: %v", err))
@@ -262,7 +352,10 @@ func (t *StdioTransport) readStdout(r io.Reader) {
 }
 
 func (t *StdioTransport) readStderr(r io.Reader) {
+	defer t.ioWG.Done()
+
 	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
 	for scanner.Scan() {
 		t.appendStderr(scanner.Text())
 	}
@@ -277,14 +370,23 @@ func (t *StdioTransport) appendStderr(line string) {
 	t.stderrTail = append(t.stderrTail, line)
 }
 
+// LastStderr returns up to the last 10 stderr lines emitted by the child
+// process, joined by `" | "`.
+//
+// In the proxy, `waitProcess` includes LastStderr when wrapping non-zero child
+// exit errors for `internal/supervisor` logging and diagnostics.
+//
+// Safe for concurrent use while the subprocess is running.
 func (t *StdioTransport) LastStderr() string {
 	t.stderrMu.Lock()
 	defer t.stderrMu.Unlock()
 	return strings.Join(t.stderrTail, " | ")
 }
 
-func (t *StdioTransport) waitProcess() {
-	err := t.cmd.Wait()
+func (t *StdioTransport) waitProcess(cmd *exec.Cmd) {
+	// Drain stdout and stderr pipes completely before calling cmd.Wait() per os/exec contract.
+	t.ioWG.Wait()
+	err := cmd.Wait()
 	if err != nil {
 		if tail := t.LastStderr(); tail != "" {
 			err = fmt.Errorf("%w (stderr: %s)", err, tail)
@@ -295,44 +397,107 @@ func (t *StdioTransport) waitProcess() {
 	close(t.doneCh)
 }
 
+// Send writes msg as a single-line NDJSON frame to the child process stdin.
+//
+// In the proxy, `internal/multiplexer` calls Send to forward JSON-RPC requests
+// and notifications to `stdio` MCP servers.
+//
+// Multi-line JSON payloads are compacted before writing so each message occupies
+// one line; serialized via `writeMu`, respects `ctx.Err()`, and fails if the
+// transport has not started or is closed.
 func (t *StdioTransport) Send(ctx context.Context, msg json.RawMessage) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
 	if t.stdin == nil {
 		return errors.New("transport not started")
 	}
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
 
-	payload := make([]byte, 0, len(msg)+1)
-	payload = append(payload, msg...)
+	frame := []byte(msg)
+	if bytes.ContainsAny(frame, "\r\n") {
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, frame); err == nil {
+			frame = compact.Bytes()
+		}
+	}
+
+	payload := make([]byte, 0, len(frame)+1)
+	payload = append(payload, frame...)
 	payload = append(payload, '\n')
 
 	_, err := t.stdin.Write(payload)
 	return err
 }
 
+// Receive returns the channel of valid JSON-RPC frames read from stdout.
+//
+// In the proxy, `internal/multiplexer` consumes Receive to correlate upstream
+// responses with pending requests.
+//
+// Closed automatically once stdout reaches EOF or Close shuts down the reader.
 func (t *StdioTransport) Receive() <-chan json.RawMessage {
 	return t.recvCh
 }
 
+// Done returns a channel that receives the child exit error (if any) and closes
+// once stdout/stderr have drained and `cmd.Wait()` returns.
+//
+// In the proxy, `internal/supervisor` monitors Done to trigger crash detection
+// and restart-with-backoff.
+//
+// Only one value (or nil) is emitted before closing.
 func (t *StdioTransport) Done() <-chan error {
 	return t.doneCh
 }
 
+// PID returns the OS process ID of the running child process, or 0 if not
+// started.
+//
+// In the proxy, `internal/supervisor` reports PID for status and health
+// inspection.
+//
+// Safe for concurrent use.
 func (t *StdioTransport) PID() int {
-	if t.cmd != nil && t.cmd.Process != nil {
-		return t.cmd.Process.Pid
+	t.stateMu.RLock()
+	cmd := t.cmd
+	t.stateMu.RUnlock()
+	if cmd != nil && cmd.Process != nil {
+		return cmd.Process.Pid
 	}
 	return 0
 }
 
+// Close closes stdin, kills the child process if still running, unblocks any
+// pending stdout delivery, and runs [SandboxHook] cleanup.
+//
+// In the proxy, `internal/supervisor` calls Close during shutdown or upstream
+// restarts.
+//
+// Idempotent and safe to call concurrently with [Send] and [Start]; ignores
+// `os.ErrProcessDone`.
 func (t *StdioTransport) Close() error {
 	var closeErr error
 	t.closeOnce.Do(func() {
+		t.stateMu.Lock()
+		t.closed = true
+		close(t.closedCh)
+		cmd := t.cmd
+		t.stateMu.Unlock()
+
+		t.writeMu.Lock()
 		if t.stdin != nil {
 			_ = t.stdin.Close()
+			t.stdin = nil
 		}
-		if t.cmd != nil && t.cmd.Process != nil {
-			closeErr = t.cmd.Process.Kill()
+		t.writeMu.Unlock()
+
+		if cmd != nil && cmd.Process != nil {
+			if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				closeErr = err
+			}
 		}
 		t.runHookCleanup()
 	})
