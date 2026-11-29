@@ -15,11 +15,21 @@ import (
 	"github.com/ADPer0705/outpost/internal/audit"
 )
 
+// Client talks to a running Outpost daemon's [Server] over its local Unix
+// domain socket (`admin.sock`).
+//
+// Created by `internal/cli` subcommands (`status`, `upstream`, `reload`,
+// `audit`, `tofu`, `approvals`, `approve`, `deny`, `session`). Safe for
+// concurrent use across goroutines.
 type Client struct {
 	socketPath string
 	httpClient *http.Client
 }
 
+// NewClient returns a [Client] configured to dial socketPath over Unix domain
+// sockets with a 10-second timeout for unary control-plane RPCs.
+//
+// Used throughout `internal/cli` with `GlobalOpts.SocketPath`.
 func NewClient(socketPath string) *Client {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -40,6 +50,9 @@ func (c *Client) do(method, path string, out any) error {
 	return c.doJSON(method, path, nil, out)
 }
 
+// Status fetches the running daemon's [DaemonStatus] via `GET /v1/status`.
+//
+// Used by `internal/cli` (`outpost status`).
 func (c *Client) Status() (*DaemonStatus, error) {
 	var st DaemonStatus
 	if err := c.do(http.MethodGet, "/v1/status", &st); err != nil {
@@ -48,6 +61,10 @@ func (c *Client) Status() (*DaemonStatus, error) {
 	return &st, nil
 }
 
+// Upstreams fetches the list of configured upstream MCP servers and their
+// states via `GET /v1/upstreams`.
+//
+// Used by `internal/cli` (`outpost upstream ls`).
 func (c *Client) Upstreams() ([]UpstreamStatus, error) {
 	var list []UpstreamStatus
 	if err := c.do(http.MethodGet, "/v1/upstreams", &list); err != nil {
@@ -56,10 +73,18 @@ func (c *Client) Upstreams() ([]UpstreamStatus, error) {
 	return list, nil
 }
 
+// UpstreamAction triggers a lifecycle action (`"start"`, `"stop"`, or
+// `"restart"`) on the named upstream via `POST /v1/upstreams/{name}/{action}`.
+//
+// Used by `internal/cli` (`outpost upstream start|stop|restart`).
 func (c *Client) UpstreamAction(name, action string) error {
 	return c.do(http.MethodPost, fmt.Sprintf("/v1/upstreams/%s/%s", url.PathEscape(name), url.PathEscape(action)), nil)
 }
 
+// Reload requests a live configuration and vault secret reload in the running
+// daemon via `POST /v1/reload`.
+//
+// Used by `internal/cli` (`outpost reload`).
 func (c *Client) Reload() error {
 	return c.do(http.MethodPost, "/v1/reload", nil)
 }
@@ -100,6 +125,10 @@ func (c *Client) doJSON(method, path string, body any, out any) error {
 	return nil
 }
 
+// ListTOFU fetches all recorded TOFU tool pins via `GET /v1/tofu`.
+//
+// Used by `internal/cli` (`outpost tofu ls`), which falls back to reading
+// `tofu.json` directly if the daemon is unreachable.
 func (c *Client) ListTOFU() ([]TOFUPin, error) {
 	var pins []TOFUPin
 	if err := c.do(http.MethodGet, "/v1/tofu", &pins); err != nil {
@@ -108,18 +137,34 @@ func (c *Client) ListTOFU() ([]TOFUPin, error) {
 	return pins, nil
 }
 
+// ApproveTOFU approves a quarantined tool pin (`"<upstream>__<tool>"`) via
+// `POST /v1/tofu/approve`.
+//
+// Used by `internal/cli` (`outpost tofu trust`).
 func (c *Client) ApproveTOFU(tool string) error {
 	return c.doJSON(http.MethodPost, "/v1/tofu/approve", TOFUActionRequest{Tool: tool}, nil)
 }
 
+// RevokeTOFU manually quarantines a pinned tool (`"<upstream>__<tool>"`) via
+// `POST /v1/tofu/revoke`.
+//
+// Used by `internal/cli` (`outpost tofu revoke`).
 func (c *Client) RevokeTOFU(tool string) error {
 	return c.doJSON(http.MethodPost, "/v1/tofu/revoke", TOFUActionRequest{Tool: tool}, nil)
 }
 
+// ResetTOFU clears TOFU pins for upstream, or all pins when upstream is empty,
+// via `POST /v1/tofu/reset`.
+//
+// Used by `internal/cli` (`outpost tofu reset`).
 func (c *Client) ResetTOFU(upstream string) error {
 	return c.doJSON(http.MethodPost, "/v1/tofu/reset", TOFUActionRequest{Upstream: upstream}, nil)
 }
 
+// ListApprovals fetches currently suspended HITL approval requests via
+// `GET /v1/approvals`.
+//
+// Used by `internal/cli` (`outpost approvals ls`).
 func (c *Client) ListApprovals() ([]PendingApprovalView, error) {
 	var list []PendingApprovalView
 	if err := c.do(http.MethodGet, "/v1/approvals", &list); err != nil {
@@ -128,6 +173,12 @@ func (c *Client) ListApprovals() ([]PendingApprovalView, error) {
 	return list, nil
 }
 
+// DecideApproval approves or denies a pending HITL request by id via
+// `POST /v1/approvals/{id}/decide`.
+//
+// Used by `internal/cli` (`outpost approve` and `outpost deny`). When the
+// target call requires second-factor verification, otp must be a valid 6-digit
+// RFC 6238 TOTP code.
 func (c *Client) DecideApproval(id string, approve bool, otp, reason string) error {
 	return c.doJSON(http.MethodPost, fmt.Sprintf("/v1/approvals/%s/decide", url.PathEscape(id)), ApprovalDecisionRequest{
 		Approve: approve,
@@ -136,6 +187,10 @@ func (c *Client) DecideApproval(id string, approve bool, otp, reason string) err
 	}, nil)
 }
 
+// ListSessions fetches active client sessions and their risk/taint state via
+// `GET /v1/sessions`.
+//
+// Used by `internal/cli` (`outpost session ls`).
 func (c *Client) ListSessions() ([]SessionView, error) {
 	var list []SessionView
 	if err := c.do(http.MethodGet, "/v1/sessions", &list); err != nil {
@@ -144,10 +199,23 @@ func (c *Client) ListSessions() ([]SessionView, error) {
 	return list, nil
 }
 
+// ResetSession clears quarantine, risk score, and taint state for the given
+// session id or composite session key via `POST /v1/sessions/{id}/reset`.
+//
+// Used by `internal/cli` (`outpost session reset`).
 func (c *Client) ResetSession(id string) error {
 	return c.do(http.MethodPost, fmt.Sprintf("/v1/sessions/%s/reset", url.PathEscape(id)), nil)
 }
 
+// StreamAudit connects to `GET /v1/audit/tail`, delivers up to lines buffered
+// historical [audit.Event] entries, and—when follow is true—continues streaming
+// live events until ctx is cancelled, the server closes the stream, or onEvent
+// returns a non-nil error.
+//
+// Used by `internal/cli` (`outpost audit tail`). Uses an untimed `*http.Client`
+// sharing the Unix-socket transport so followed streams stay open past the
+// 10-second unary RPC timeout. Context cancellation during streaming returns
+// `nil` so interactive tailing exits cleanly on `SIGINT`/`SIGTERM`.
 func (c *Client) StreamAudit(ctx context.Context, lines int, follow bool, onEvent func(audit.Event) error) error {
 	url := fmt.Sprintf("http://outpost.local/v1/audit/tail?lines=%d&follow=%t", lines, follow)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

@@ -15,24 +15,51 @@ import (
 	"github.com/ADPer0705/outpost/internal/audit"
 )
 
+// Controller defines the daemon operations exposed by [Server] over the local
+// Unix domain socket control plane.
+//
+// In production, `internal/daemon.Daemon` implements Controller. Because HTTP
+// handlers invoke Controller methods from concurrent request goroutines,
+// implementations must be safe for concurrent use.
 type Controller interface {
+	// Status returns the daemon's current metadata and supervised upstream snapshots.
 	Status() DaemonStatus
+	// Upstreams returns current status snapshots for all configured upstreams.
 	Upstreams() []UpstreamStatus
+	// StartUpstream starts the named upstream server, respecting ctx during launch.
 	StartUpstream(ctx context.Context, name string) error
+	// StopUpstream stops the named upstream server.
 	StopUpstream(name string) error
+	// RestartUpstream stops and restarts the named upstream server.
 	RestartUpstream(ctx context.Context, name string) error
+	// Reload reloads configuration and runtime secrets without dropping active listeners.
 	Reload() error
+	// SubscribeAudit returns up to lines recent buffered audit events, a live
+	// stream channel for subsequent events, and an idempotent unsubscribe callback.
 	SubscribeAudit(lines int) ([]audit.Event, <-chan audit.Event, func())
+	// ListTOFU returns all recorded TOFU tool pins, or nil/empty if disabled.
 	ListTOFU() []TOFUPin
+	// ApproveTOFU promotes a quarantined pin identified by qualifiedTool ("<upstream>__<tool>").
 	ApproveTOFU(qualifiedTool string) error
+	// RevokeTOFU manually quarantines a pin identified by qualifiedTool ("<upstream>__<tool>").
 	RevokeTOFU(qualifiedTool string) error
+	// ResetTOFU deletes TOFU pins for upstream, or all pins when upstream is empty.
 	ResetTOFU(upstream string) error
+	// ListApprovals returns currently suspended HITL tool calls awaiting an operator decision.
 	ListApprovals() []PendingApprovalView
+	// DecideApproval resolves a pending HITL approval request by ID, verifying otp when required.
 	DecideApproval(id string, approve bool, otp, reason string) error
+	// ListSessions returns snapshots of active client sessions and their risk/taint state.
 	ListSessions() []SessionView
+	// ResetSession clears risk and taint state for the matching session ID or session key.
 	ResetSession(id string) error
 }
 
+// Server exposes [Controller] operations over an HTTP-over-Unix-domain-socket
+// control plane (`admin.sock`).
+//
+// Created by [NewServer], started by `internal/daemon` (`Daemon.Run`), and
+// queried by [Client].
 type Server struct {
 	socketPath string
 	ctrl       Controller
@@ -40,6 +67,14 @@ type Server struct {
 	listener   net.Listener
 }
 
+// NewServer constructs a [Server] bound to socketPath and backed by ctrl,
+// registering all `/v1/*` control plane HTTP handlers on an isolated
+// `*http.ServeMux`.
+//
+// Called by `internal/daemon.New`. `ReadHeaderTimeout` is set to 5 seconds,
+// while `ReadTimeout` and `WriteTimeout` are left unset to support long-lived
+// `GET /v1/audit/tail?follow=true` NDJSON streams. Call [Server.Start] to begin
+// listening.
 func NewServer(socketPath string, ctrl Controller) *Server {
 	mux := http.NewServeMux()
 	s := &Server{
@@ -66,6 +101,14 @@ func NewServer(socketPath string, ctrl Controller) *Server {
 	return s
 }
 
+// Start creates the socket's parent directory (`0o700`), verifies no active
+// daemon is already listening on the socket, removes any stale socket file,
+// listens on Unix domain socket `socketPath` with permissions `0o600`, and
+// serves HTTP requests in a background goroutine.
+//
+// Called by `internal/daemon.Daemon.Run`. Because `os.Chmod` runs after
+// `net.Listen`, socket paths should reside inside a `0o700` directory such as
+// `$XDG_RUNTIME_DIR/outpost` rather than a shared directory like `/tmp`.
 func (s *Server) Start() error {
 	if err := os.MkdirAll(filepath.Dir(s.socketPath), 0o700); err != nil {
 		return fmt.Errorf("create socket dir: %w", err)
@@ -96,6 +139,10 @@ func (s *Server) Start() error {
 	return nil
 }
 
+// Shutdown gracefully stops the HTTP server using ctx and removes the Unix
+// socket file on disk.
+//
+// Called by `internal/daemon.Daemon.Run` during daemon shutdown.
 func (s *Server) Shutdown(ctx context.Context) error {
 	err := s.httpServer.Shutdown(ctx)
 	_ = os.Remove(s.socketPath)
