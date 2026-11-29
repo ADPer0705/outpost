@@ -17,7 +17,11 @@ type landlockRulesetAttrV1 struct {
 }
 
 // LandlockABIVersion probes the running Linux kernel's Landlock ABI version
-// (returns 0 if Landlock is disabled or unsupported).
+// (`LANDLOCK_CREATE_RULESET_VERSION`), returning 0 when Landlock is disabled
+// or unsupported.
+//
+// Called by [Manager.PrepareCommand] to decide whether to pass `--landlock` to
+// [RunShim], by [ApplyLandlock], and by `internal/cli` (`outpost doctor`).
 func LandlockABIVersion() int {
 	v, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	if errno != 0 {
@@ -26,9 +30,13 @@ func LandlockABIVersion() int {
 	return int(v)
 }
 
-// ApplyLandlock restricts the current process (all OS threads) so read+exec
-// access is confined to roPaths and write/create/truncate access is strictly
-// confined to rwPaths.
+// ApplyLandlock restricts the current process across all OS threads so
+// read/execute filesystem access is confined to roPaths and read/write/create/
+// remove (plus truncate on ABI >= 3) access is confined to rwPaths.
+//
+// Called by [RunShim] inside `bwrap` before executing the target MCP upstream.
+// Returns `nil` when [LandlockABIVersion] is 0; non-existent paths in roPaths
+// or rwPaths are skipped rather than failing ruleset creation.
 func ApplyLandlock(roPaths, rwPaths []string) error {
 	abi := LandlockABIVersion()
 	if abi == 0 {

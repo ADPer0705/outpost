@@ -21,17 +21,30 @@ import (
 )
 
 const (
-	ContainerShimPath       = "/.outpost-exec"
+	// ContainerShimPath is the fixed read-only mount path inside `bwrap` for the
+	// Outpost binary (`/.outpost-exec`) when [RunShim] is enabled.
+	ContainerShimPath = "/.outpost-exec"
+	// ContainerEgressSockPath is the fixed read-only mount path inside `bwrap`
+	// for the host [EgressProxy] Unix domain socket.
 	ContainerEgressSockPath = "/.outpost-egress.sock"
 )
 
-// Manager implements transport.SandboxHook for Linux bwrap + seccomp + Landlock +
-// domain-allowlisted netns UDS egress proxies.
+// Manager implements `transport.SandboxHook` for Linux `stdio` upstreams,
+// wiring Bubblewrap (`bwrap`) seccomp-BPF pipes, Landlock VFS + rlimit shim
+// execution, and `--unshare-net` UDS [EgressProxy] instances.
+//
+// Constructed by `internal/daemon` (`daemon.New`) via [NewManager] and attached
+// to `transport.StdioTransport` via `SetSandboxHook`.
 type Manager struct {
 	auditLog *audit.Logger
 	shimExe  string
 }
 
+// NewManager returns a [Manager] that records denied egress attempts to
+// auditLog and uses the current executable (`os.Executable`) as the in-sandbox
+// shim binary mounted at [ContainerShimPath].
+//
+// Called by `internal/daemon.New` at startup.
 func NewManager(auditLog *audit.Logger) *Manager {
 	exe, _ := os.Executable()
 	return &Manager{
@@ -40,11 +53,23 @@ func NewManager(auditLog *audit.Logger) *Manager {
 	}
 }
 
-// SetShimExecutable overrides the binary mounted at /.outpost-exec inside bwrap (used in tests).
+// SetShimExecutable overrides the host binary bind-mounted at
+// [ContainerShimPath] inside `bwrap`.
+//
+// Primarily used by tests (where the compiled test binary handles
+// `__sandbox-exec` in `TestMain`) instead of the `outpost` CLI binary.
 func (m *Manager) SetShimExecutable(exe string) {
 	m.shimExe = exe
 }
 
+// PrepareCommand constructs additional `bwrap` flags, inherited pipe files,
+// environment overrides, an optional command wrapper (`/.outpost-exec
+// __sandbox-exec ... --`), and an idempotent cleanup callback for starting a
+// sandboxed `stdio` upstream.
+//
+// Implements `transport.SandboxHook` and is called by `StdioTransport.Start` in
+// `internal/transport` before spawning `bwrap`. Callers must invoke cleanup if
+// `bwrap` startup fails or when the upstream transport closes.
 func (m *Manager) PrepareCommand(upstream string, cfg config.UpstreamConfig) (
 	extraBwrapArgs []string,
 	extraFiles []*os.File,
@@ -136,7 +161,15 @@ func (s *stringListFlag) Set(v string) error {
 	return nil
 }
 
-// RunShim is the in-sandbox entrypoint executed as `/.outpost-exec __sandbox-exec ...`.
+// RunShim is the in-sandbox entrypoint executed inside `bwrap` as
+// `/.outpost-exec __sandbox-exec [flags] -- <cmd> [args...]`.
+//
+// Called by `internal/cli` (`outpost __sandbox-exec`) and test `TestMain`
+// harnesses. It disables core dumps (`RLIMIT_CORE=0`), applies optional
+// `--max-files` (`RLIMIT_NOFILE`) and `--mem-mb` (`RLIMIT_AS`) limits, applies
+// [ApplyLandlock] when `--landlock` is set, and either executes `<cmd>` via
+// `syscall.Exec` or launches a local loopback TCP bridge to `--egress-sock`
+// with `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` configured.
 func RunShim(args []string) error {
 	runtime.LockOSThread()
 	fs := flag.NewFlagSet("__sandbox-exec", flag.ContinueOnError)

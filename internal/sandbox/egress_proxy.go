@@ -17,8 +17,14 @@ import (
 	"github.com/ADPer0705/outpost/internal/transport"
 )
 
-// EgressProxy listens on a local Unix socket bind-mounted inside a --unshare-net
-// bwrap sandbox and enforces an explicit domain allowlist + SafeDialer IP pinning.
+// EgressProxy listens on a host-side Unix domain socket bind-mounted inside a
+// `--unshare-net` Bubblewrap sandbox at [ContainerEgressSockPath] and enforces
+// an explicit domain allowlist plus [transport.SafeDialer] IP pinning for HTTP
+// and HTTPS (`CONNECT`) outbound requests.
+//
+// Started by [Manager.PrepareCommand] when `Sandbox.Network` is true and
+// `Sandbox.AllowedDomains` is non-empty, and closed when the upstream transport
+// stops.
 type EgressProxy struct {
 	upstream       string
 	socketPath     string
@@ -32,6 +38,15 @@ type EgressProxy struct {
 	closeOnce sync.Once
 }
 
+// StartEgressProxy binds a `0o600` Unix domain socket and launches a background
+// HTTP/`CONNECT` forward proxy for upstream constrained to allowedDomains.
+//
+// Called by [Manager.PrepareCommand] when `Sandbox.Network` and
+// `Sandbox.AllowedDomains` are configured. When allowLoopback is true,
+// [transport.NewSafeDialer] permits loopback targets (used for local tests).
+// Denied requests are logged as `"DENY"` events to auditLog when non-nil.
+// Callers must call [EgressProxy.Close] to stop the listener and remove the
+// temporary socket.
 func StartEgressProxy(upstream string, allowedDomains []string, allowLoopback bool, auditLog *audit.Logger) (*EgressProxy, error) {
 	safeName := sanitizeFilePart(upstream)
 	tmpFile, err := os.CreateTemp("", fmt.Sprintf("outpost-egress-%s-*.sock", safeName))
@@ -85,8 +100,15 @@ func sanitizeFilePart(s string) string {
 	return b.String()
 }
 
+// SocketPath returns the host filesystem path of the proxy's Unix socket, which
+// [Manager.PrepareCommand] bind-mounts into `bwrap` at [ContainerEgressSockPath].
 func (p *EgressProxy) SocketPath() string { return p.socketPath }
 
+// Close stops accepting new proxy connections, closes idle outbound HTTP
+// connections, and deletes the host Unix socket file. Safe to call multiple
+// times (`sync.Once`).
+//
+// Invoked by the cleanup callback returned from [Manager.PrepareCommand].
 func (p *EgressProxy) Close() error {
 	var err error
 	p.closeOnce.Do(func() {

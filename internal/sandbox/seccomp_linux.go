@@ -59,8 +59,14 @@ func blockedSyscallNumbers() []uint32 {
 	}
 }
 
-// BuildSeccompBPF constructs a classic BPF seccomp filter blocking dangerous
-// kernel/escape syscalls and AF_PACKET raw sockets with EPERM.
+// BuildSeccompBPF compiles a little-endian classic BPF (`sock_filter`) seccomp
+// program for the current Linux architecture (`amd64` or `arm64`).
+//
+// Called by [NewSeccompPipe] and unit tests. The filter kills processes with a
+// mismatched `AUDIT_ARCH` and returns `EPERM` for dangerous escape/kernel
+// syscalls (`ptrace`, `mount`, `umount2`, `pivot_root`, `bpf`, `userfaultfd`,
+// `kexec_load`, `perf_event_open`, keyring syscalls, module loading, and
+// `io_uring_setup`) as well as `socket(AF_PACKET, ...)`.
 func BuildSeccompBPF() ([]byte, error) {
 	arch, err := expectedAuditArch()
 	if err != nil {
@@ -124,8 +130,11 @@ func BuildSeccompBPF() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// NewSeccompPipe writes the compiled BPF program into an OS pipe and returns
-// the read end *os.File ready to attach to bwrap via ExtraFiles (`--seccomp 3`).
+// NewSeccompPipe compiles [BuildSeccompBPF], writes the bytecode into an OS
+// pipe, closes the write end, and returns the read-end `*os.File` ready to be
+// passed to `bwrap` via `cmd.ExtraFiles` (`--seccomp <fd>`).
+//
+// Called by [Manager.PrepareCommand] when `Sandbox.Seccomp` defaults to true.
 func NewSeccompPipe() (*os.File, error) {
 	bpfBytes, err := BuildSeccompBPF()
 	if err != nil {
