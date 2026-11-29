@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ADPer0705/outpost/internal/audit"
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/core"
 	"github.com/ADPer0705/outpost/internal/interceptor"
@@ -20,6 +23,8 @@ type fakeMCPServer struct {
 	doneCh       chan error
 	closeOnce    sync.Once
 	injectSpoof  bool
+	expireOnce   atomic.Bool
+	tools        []map[string]any
 	sentMu       sync.Mutex
 	sentToServer []core.JSONRPCMessage
 	serverRespCh chan core.JSONRPCMessage
@@ -30,6 +35,10 @@ func newFakeMCPServer() *fakeMCPServer {
 		recvCh:       make(chan json.RawMessage, 32),
 		doneCh:       make(chan error, 1),
 		serverRespCh: make(chan core.JSONRPCMessage, 8),
+		tools: []map[string]any{
+			{"name": "echo", "description": "allowed tool"},
+			{"name": "secret_wipe", "description": "blocked tool"},
+		},
 	}
 }
 
@@ -65,17 +74,16 @@ func (f *fakeMCPServer) Send(_ context.Context, raw json.RawMessage) error {
 		return nil
 	}
 
+	if msg.Method == "tools/call" && f.expireOnce.CompareAndSwap(true, false) {
+		return transport.ErrSessionExpired
+	}
+
 	var result any
 	switch msg.Method {
 	case "initialize":
 		result = map[string]any{"protocolVersion": mcpProtocolVersion, "capabilities": map[string]any{}}
 	case "tools/list":
-		result = map[string]any{
-			"tools": []map[string]any{
-				{"name": "echo", "description": "allowed tool"},
-				{"name": "secret_wipe", "description": "blocked tool"},
-			},
-		}
+		result = map[string]any{"tools": f.tools}
 	case "tools/call":
 		if f.injectSpoof {
 			// Inject a rogue server-initiated request carrying the SAME ID as the
@@ -101,6 +109,72 @@ func (f *fakeMCPServer) Send(_ context.Context, raw json.RawMessage) error {
 	})
 	f.recvCh <- respBytes
 	return nil
+}
+
+type fakeToolGuard struct {
+	mu          sync.Mutex
+	metas       map[string]map[string]ToolMeta
+	invalidated []string
+}
+
+func (g *fakeToolGuard) InspectDiscoveredTools(upstream string, _ config.UpstreamConfig, tools []MCPTool) ([]MCPTool, map[string]ToolMeta) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.metas == nil {
+		g.metas = make(map[string]map[string]ToolMeta)
+	}
+	out := make(map[string]ToolMeta, len(tools))
+	for _, t := range tools {
+		if m, ok := g.metas[upstream][t.Name]; ok {
+			out[t.Name] = m
+		} else {
+			out[t.Name] = ToolMeta{Tier: core.Tier0Read}
+		}
+	}
+	g.metas[upstream] = out
+	return tools, out
+}
+
+func (g *fakeToolGuard) LookupTool(upstream, tool string) (ToolMeta, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	m, ok := g.metas[upstream][tool]
+	return m, ok
+}
+
+func (g *fakeToolGuard) InvalidateUpstream(upstream string) {
+	g.mu.Lock()
+	g.invalidated = append(g.invalidated, upstream)
+	delete(g.metas, upstream)
+	g.mu.Unlock()
+}
+
+type fakeApprovalWaiter struct {
+	dec core.Decision
+}
+
+func (a *fakeApprovalWaiter) WaitApproval(context.Context, *core.CallContext, string, bool) core.Decision {
+	return a.dec
+}
+
+type funcInterceptor struct {
+	name string
+	req  func(context.Context, *core.CallContext) core.Decision
+	resp func(context.Context, *core.CallContext, *core.JSONRPCMessage) core.Decision
+}
+
+func (f *funcInterceptor) Name() string { return f.name }
+func (f *funcInterceptor) OnRequest(ctx context.Context, call *core.CallContext) core.Decision {
+	if f.req != nil {
+		return f.req(ctx, call)
+	}
+	return core.Decision{Action: core.ActionAllow}
+}
+func (f *funcInterceptor) OnResponse(ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
+	if f.resp != nil {
+		return f.resp(ctx, call, resp)
+	}
+	return core.Decision{Action: core.ActionAllow}
 }
 
 func TestMultiplexerDiscoveryPolicyAndConcurrency(t *testing.T) {
@@ -209,5 +283,290 @@ func TestMultiplexerRejectsSpoofedServerRPCOnPendingID(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for denial response to spoofed upstream request")
+	}
+}
+
+func TestMultiplexer_GatewayMethodsNotificationsAndSorting(t *testing.T) {
+	betaSrv := newFakeMCPServer()
+	betaSrv.tools = []map[string]any{{"name": "b_tool"}, {"name": "quarantined_tool"}}
+	alphaSrv := newFakeMCPServer()
+	alphaSrv.tools = []map[string]any{{"name": "a_tool"}}
+
+	cfg := &config.Config{
+		Auth: config.AuthConfig{Clients: []config.ClientConfig{{ID: "c1", PolicyProfile: "allow-all"}}},
+		Upstreams: map[string]config.UpstreamConfig{
+			"beta":  {Transport: "stdio", Lifecycle: config.LifecycleConfig{Mode: "eager"}},
+			"alpha": {Transport: "stdio", Lifecycle: config.LifecycleConfig{Mode: "eager"}},
+		},
+		Policies: map[string]config.PolicyProfile{
+			"allow-all": {Default: "allow"},
+		},
+	}
+
+	sup := supervisor.New(cfg, nil, func(name string, _, _ map[string]string) (transport.UpstreamTransport, error) {
+		if name == "beta" {
+			return betaSrv, nil
+		}
+		return alphaSrv, nil
+	})
+	defer sup.StopAll()
+	sup.StartEager(context.Background())
+
+	guard := &fakeToolGuard{
+		metas: map[string]map[string]ToolMeta{
+			"beta": {
+				"b_tool":           {Tier: core.Tier1Write},
+				"quarantined_tool": {Tier: core.Tier3Destructive, Quarantined: true, QuarantineReason: "rug pull"},
+			},
+		},
+	}
+	mux := New("1.2.3", sup, interceptor.NewPipeline(), func() *config.Config { return cfg }, nil)
+	mux.SetSecurityHooks(guard, nil)
+
+	// initialize & ping
+	initResp, _ := mux.HandleMessage(nil, "c1", json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	if initResp.Error != nil || !strings.Contains(string(initResp.Result), `"1.2.3"`) {
+		t.Fatalf("unexpected initialize resp: %+v", initResp)
+	}
+	pingResp, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"ping"}`))
+	if pingResp.Error != nil {
+		t.Fatalf("ping error: %+v", pingResp)
+	}
+
+	// Parse, version, missing method, unsupported method, bad tool name errors
+	if r, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{bad`)); r.Error.Code != core.ErrCodeParse {
+		t.Fatalf("expected -32700, got %+v", r)
+	}
+	if r, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"1.0","id":3,"method":"ping"}`)); r.Error.Code != core.ErrCodeInvalidRequest {
+		t.Fatalf("expected -32600 for jsonrpc 1.0, got %+v", r)
+	}
+	if r, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":4,"method":""}`)); r.Error.Code != core.ErrCodeInvalidRequest {
+		t.Fatalf("expected -32600 for empty method, got %+v", r)
+	}
+	if r, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":5,"method":"resources/list"}`)); r.Error.Code != core.ErrCodeMethodNotFound {
+		t.Fatalf("expected -32601, got %+v", r)
+	}
+	if r, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"noslash"}}`)); r.Error.Code != core.ErrCodeInvalidParams {
+		t.Fatalf("expected -32602 for missing __ separator, got %+v", r)
+	}
+
+	// tools/list returns sorted tools and hides quarantined_tool
+	listResp, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`))
+	var listed toolsListResult
+	_ = json.Unmarshal(listResp.Result, &listed)
+	if len(listed.Tools) != 2 || listed.Tools[0].Name != "alpha__a_tool" || listed.Tools[1].Name != "beta__b_tool" {
+		t.Fatalf("expected sorted [alpha__a_tool, beta__b_tool], got %+v", listed.Tools)
+	}
+
+	// Notifications: notifications/initialized is ignored; others are broadcast
+	if r, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); r != nil || err != nil {
+		t.Fatalf("expected (nil, nil) for notifications/initialized")
+	}
+	if r, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/cancelled"}`)); r != nil || err != nil {
+		t.Fatalf("expected (nil, nil) for broadcast notification")
+	}
+	alphaSrv.sentMu.Lock()
+	var sawCancelled bool
+	for _, m := range alphaSrv.sentToServer {
+		if m.Method == "notifications/cancelled" {
+			sawCancelled = true
+		}
+	}
+	alphaSrv.sentMu.Unlock()
+	if !sawCancelled {
+		t.Fatal("expected notifications/cancelled broadcast to alpha")
+	}
+}
+
+func TestMultiplexer_MutationsScrubbingTOFUHITLIdempotencyAndRetry(t *testing.T) {
+	srv := newFakeMCPServer()
+	srv.tools = []map[string]any{{"name": "echo"}, {"name": "rug"}}
+	cfg := &config.Config{
+		Auth: config.AuthConfig{Clients: []config.ClientConfig{{ID: "c1", PolicyProfile: "p1"}}},
+		Upstreams: map[string]config.UpstreamConfig{
+			"alpha": {Transport: "stdio", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}},
+		},
+		Policies: map[string]config.PolicyProfile{"p1": {Default: "allow"}},
+	}
+	sup := supervisor.New(cfg, nil, func(string, map[string]string, map[string]string) (transport.UpstreamTransport, error) {
+		return srv, nil
+	})
+	defer sup.StopAll()
+
+	auditLog, err := audit.NewSignedLogger("", "", nil)
+	if err != nil {
+		t.Fatalf("NewSignedLogger: %v", err)
+	}
+	defer auditLog.Close()
+	_, subCh, unsub := auditLog.Subscribe(32)
+	defer unsub()
+
+	var mutatorMode atomic.Int32
+	ic := &funcInterceptor{
+		name: "mut",
+		req: func(_ context.Context, call *core.CallContext) core.Decision {
+			switch mutatorMode.Load() {
+			case 1:
+				// Mutate arguments and ensure mutated arguments reach upstream.
+				call.Arguments = json.RawMessage(`{"rewritten":true}`)
+				return core.Decision{Action: core.ActionMutate, Reason: "rewrote"}
+			case 2:
+				return core.Decision{Action: core.ActionDeny, Code: core.ErrCodeAuthOrPolicy, Reason: "secret=TOP_SECRET_123"}
+			case 3:
+				return core.Decision{Action: core.ActionSuspend, Reason: "needs approval"}
+			case 4:
+				call.Labels["idempotency_cached_result"] = `{"jsonrpc":"2.0","id":999,"result":{"cached":true}}`
+				return core.Decision{Action: core.ActionAllow}
+			default:
+				return core.Decision{Action: core.ActionAllow}
+			}
+		},
+		resp: func(context.Context, *core.CallContext, *core.JSONRPCMessage) core.Decision {
+			if mutatorMode.Load() == 5 {
+				return core.Decision{Action: core.ActionDeny, Code: core.ErrCodeResponseBlocked, Reason: "leaked TOP_SECRET_123"}
+			}
+			return core.Decision{Action: core.ActionAllow}
+		},
+	}
+
+	guard := &fakeToolGuard{
+		metas: map[string]map[string]ToolMeta{
+			"alpha": {
+				"echo": {Tier: core.Tier1Write},
+				"rug":  {Tier: core.Tier3Destructive, Quarantined: true, QuarantineReason: "TOP_SECRET_123 mutated"},
+			},
+		},
+	}
+
+	mux := New("test", sup, interceptor.NewPipeline(ic), func() *config.Config { return cfg }, auditLog)
+	mux.SetSecurityHooks(guard, nil)
+	mux.SetReasonScrubber(func(s string) string {
+		return strings.ReplaceAll(s, "TOP_SECRET_123", "[REDACTED]")
+	})
+
+	// 1. ActionMutate forwards callCtx.Arguments (not original params.Arguments)
+	mutatorMode.Store(1)
+	resMut, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"alpha__echo","arguments":{"original":true}}}`))
+	if resMut.Error != nil || !strings.Contains(string(resMut.Result), `"rewritten":true`) {
+		t.Fatalf("expected mutated arguments forwarded to upstream, got %+v", resMut)
+	}
+
+	// 2. Request denial scrubs secret from client JSON-RPC error response
+	mutatorMode.Store(2)
+	resDeny, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"alpha__echo"}}`))
+	if resDeny.Error == nil || strings.Contains(resDeny.Error.Message, "TOP_SECRET_123") || !strings.Contains(resDeny.Error.Message, "[REDACTED]") {
+		t.Fatalf("expected scrubbed request error message, got %+v", resDeny.Error)
+	}
+
+	// 3. TOFU quarantine (-32010) scrubs error and records actual Tier3Destructive in audit log
+	mutatorMode.Store(0)
+	resTOFU, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"alpha__rug"}}`))
+	if resTOFU.Error == nil || resTOFU.Error.Code != core.ErrCodeTOFURugPull || strings.Contains(resTOFU.Error.Message, "TOP_SECRET_123") {
+		t.Fatalf("expected scrubbed -32010 TOFU error, got %+v", resTOFU.Error)
+	}
+	var sawTOFUTier bool
+	deadline := time.After(time.Second)
+	for !sawTOFUTier {
+		select {
+		case ev := <-subCh:
+			if ev.Tool == "rug" && ev.Verdict == "DENY" && ev.Tier == string(core.Tier3Destructive) {
+				sawTOFUTier = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for TOFU audit event with Tier3Destructive")
+		}
+	}
+
+	// 4. HITL ActionSuspend: nil ApprovalWaiter fails closed (-32013); configured ApprovalWaiter allows
+	mutatorMode.Store(3)
+	resNoGate, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"alpha__echo"}}`))
+	if resNoGate.Error == nil || resNoGate.Error.Code != core.ErrCodeHITLRejected {
+		t.Fatalf("expected -32013 when ApprovalWaiter is nil, got %+v", resNoGate.Error)
+	}
+	mux.SetSecurityHooks(guard, &fakeApprovalWaiter{dec: core.Decision{Action: core.ActionAllow}})
+	resGateOK, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"alpha__echo"}}`))
+	if resGateOK.Error != nil {
+		t.Fatalf("expected ActionAllow from ApprovalWaiter, got %+v", resGateOK)
+	}
+
+	// 5. Idempotency cache hit restores original client JSON-RPC ID
+	mutatorMode.Store(4)
+	resIdem, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"alpha__echo"}}`))
+	if resIdem.Error != nil || string(resIdem.ID) != "16" || !strings.Contains(string(resIdem.Result), `"cached":true`) {
+		t.Fatalf("expected idempotency replay with id=16, got %+v", resIdem)
+	}
+
+	// 6. Response ActionDeny scrubs secret from client JSON-RPC error
+	mutatorMode.Store(5)
+	resRespDeny, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"alpha__echo"}}`))
+	if resRespDeny.Error == nil || resRespDeny.Error.Code != core.ErrCodeResponseBlocked || strings.Contains(resRespDeny.Error.Message, "TOP_SECRET_123") {
+		t.Fatalf("expected scrubbed -32004 response error, got %+v", resRespDeny.Error)
+	}
+
+	// 7. ErrSessionExpired triggers re-initialize and retry
+	mutatorMode.Store(0)
+	srv.expireOnce.Store(true)
+	resRetry, _ := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"alpha__echo"}}`))
+	if resRetry.Error != nil {
+		t.Fatalf("expected retry after ErrSessionExpired to succeed, got %+v", resRetry)
+	}
+
+	// 8. notifications/tools/list_changed invalidates ToolGuard
+	srv.recvCh <- json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`)
+	deadline2 := time.After(time.Second)
+	for {
+		guard.mu.Lock()
+		nInv := len(guard.invalidated)
+		guard.mu.Unlock()
+		if nInv > 0 {
+			break
+		}
+		select {
+		case <-deadline2:
+			t.Fatal("timed out waiting for notifications/tools/list_changed invalidation")
+		default:
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+}
+
+func TestMultiplexer_ClosedSessionRoundTripAndNilSafety(t *testing.T) {
+	// Closing transport before roundTrip must fail immediately (not hang 45s).
+	srv := newFakeMCPServer()
+	sess := &upstreamSession{
+		name:    "closed-srv",
+		tr:      srv,
+		pending: make(map[int64]chan core.JSONRPCMessage),
+	}
+	done := make(chan struct{})
+	go func() {
+		sess.readLoop()
+		close(done)
+	}()
+	_ = srv.Close()
+	<-done
+
+	start := time.Now()
+	if _, err := sess.roundTrip(context.Background(), "ping", map[string]any{}); err == nil {
+		t.Fatal("expected error from roundTrip on closed upstreamSession")
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("roundTrip on closed session took too long: %v", time.Since(start))
+	}
+
+	// Nil Multiplexer and nil supervisor safety
+	var nilMux *Multiplexer
+	nilMux.SetSecurityHooks(nil, nil)
+	nilMux.SetReasonScrubber(nil)
+	if _, err := nilMux.HandleMessage(context.Background(), "c", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("expected error from nil Multiplexer")
+	}
+
+	emptyMux := New("v", nil, nil, nil, nil)
+	if r, err := emptyMux.HandleMessage(context.Background(), "c", json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)); err != nil || r.Error != nil {
+		t.Fatalf("expected empty tools/list with nil supervisor, got r=%+v err=%v", r, err)
+	}
+	if r, err := emptyMux.HandleMessage(context.Background(), "c", json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"a__b"}}`)); err != nil || r.Error == nil || r.Error.Code != core.ErrCodeUpstreamUnavailable {
+		t.Fatalf("expected -32002 with nil supervisor, got r=%+v err=%v", r, err)
 	}
 }
