@@ -23,29 +23,32 @@
 // # Onion pipeline & verdict precedence
 //
 // [Pipeline.RunRequest] evaluates interceptors in registration order with
-// strict security precedence:
+// strict fail-closed precedence:
 //   - [core.ActionDeny]: short-circuits immediately and rejects the call.
+//   - Any unhandled action: fails closed immediately with [core.ActionDeny]
+//     ([core.ErrCodeAuthOrPolicy]).
 //   - [core.ActionSuspend]: latches the suspension (OR-ing `RequiresOTP`,
 //     preserving the first non-zero `Code`, and joining reasons) while continuing
 //     to run remaining deterministic validators so a later [core.ActionDeny]
 //     always overrides an interactive HITL prompt.
-//   - [core.ActionMutate]: records `<name>:<reason>` in `call.Mutations` and
-//     continues.
+//   - [core.ActionMutate]: records `<name>` (or `<name>:<reason>`) and continues.
 //   - [core.ActionAllow] (or empty action): passes through to the next stage.
 //
 // [Pipeline.RunResponse] evaluates interceptors in reverse registration order
 // (`sanitizer -> dlpRedactor -> sessionFSM -> taint -> rateLimit`), allowing
 // mutators such as Unicode/ANSI sanitization and DLP secret redaction to
-// compose sequentially while short-circuiting immediately on [core.ActionDeny].
+// compose sequentially while failing closed immediately on [core.ActionDeny] or
+// unhandled actions (including [core.ActionSuspend]).
 //
 // # Policy evaluation semantics
 //
 // [EvaluatePolicyWithTier] maps `clientID` to its configured
 // [config.ClientConfig.PolicyProfile], scans `profile.Rules` in order using
-// glob matching on `Upstream` and `Tools`, enforces optional `MaxTier` caps
-// against the tool's compiled [core.BlastRadius] (failing closed on invalid
-// `max_tier` values), and falls back to `profile.Default` (defaulting to
-// `"deny"` when unrecognized). [PolicyInterceptor] translates `"ask"` rules into
-// [core.ActionSuspend], setting `RequiresOTP` when `call.CompiledTier ==
-// core.Tier3Destructive`.
+// rune-based `*`/`?` glob matching (where `*` matches `/` as well) on
+// `Upstream` and `Tools`, enforces optional `MaxTier` caps against the tool's
+// compiled [core.BlastRadius] (failing closed on nil config, missing/undefined
+// profiles, or invalid `max_tier`/`compiledTier` values), and falls back to
+// `profile.Default` (defaulting to `"deny"` when unrecognized).
+// [PolicyInterceptor] translates `"ask"` rules into [core.ActionSuspend],
+// setting `RequiresOTP` when `call.CompiledTier == core.Tier3Destructive`.
 package interceptor

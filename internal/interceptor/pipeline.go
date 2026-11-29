@@ -2,6 +2,7 @@ package interceptor
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/ADPer0705/outpost/internal/config"
@@ -37,33 +38,49 @@ type ConfigProvider func() *config.Config
 // responses ([Pipeline.RunResponse]).
 //
 // Constructed by `internal/daemon` (`daemon.New`) via [NewPipeline] and
-// invoked by `internal/multiplexer` on every MCP request and response.
+// invoked by `internal/multiplexer` on every MCP request and response. Safe
+// for nil-receiver calls.
 type Pipeline struct {
 	interceptors []Interceptor
 }
 
 // NewPipeline constructs a [Pipeline] executing interceptors in the provided
-// order on [Pipeline.RunRequest] and in reverse order on [Pipeline.RunResponse].
+// order on [Pipeline.RunRequest] and in reverse order on [Pipeline.RunResponse],
+// filtering out any nil entries and isolating the internal slice from caller
+// mutations.
 //
 // Called by `internal/daemon.New` and unit tests across `discovery`, `ingress`,
 // and `multiplexer`.
 func NewPipeline(interceptors ...Interceptor) *Pipeline {
-	return &Pipeline{interceptors: interceptors}
+	copied := make([]Interceptor, 0, len(interceptors))
+	for _, ic := range interceptors {
+		if ic != nil {
+			copied = append(copied, ic)
+		}
+	}
+	return &Pipeline{interceptors: copied}
 }
 
 // RunRequest executes all registered request interceptors in forward order with
-// strict precedence: [core.ActionDeny] short-circuits immediately;
-// [core.ActionMutate] records mutations on call and continues;
-// [core.ActionSuspend] latches (OR-ing `RequiresOTP` and collecting reasons)
-// while remaining deterministic validators run so a later [core.ActionDeny]
-// always overrides an interactive prompt.
+// strict precedence: [core.ActionDeny] (and any unhandled action, failing
+// closed) short-circuits immediately; [core.ActionMutate] records stage
+// mutations and continues; [core.ActionSuspend] latches (OR-ing `RequiresOTP`,
+// preserving the first non-zero `Code`, and joining reasons) while remaining
+// deterministic validators run so a later [core.ActionDeny] always overrides an
+// interactive prompt.
 //
-// Called by `internal/multiplexer` prior to upstream tool execution.
+// Called by `internal/multiplexer` prior to upstream tool execution. Returns
+// [core.ActionAllow] on a nil receiver.
 func (p *Pipeline) RunRequest(ctx context.Context, call *core.CallContext) core.Decision {
+	if p == nil {
+		return core.Decision{Action: core.ActionAllow}
+	}
 	var (
 		hasSuspend  bool
 		suspendDec  core.Decision
 		suspendMsgs []string
+		mutated     bool
+		mutatedMsgs []string
 	)
 
 	for _, ic := range p.interceptors {
@@ -74,9 +91,15 @@ func (p *Pipeline) RunRequest(ctx context.Context, call *core.CallContext) core.
 		case core.ActionDeny:
 			return dec
 		case core.ActionMutate:
-			if call != nil && dec.Reason != "" {
-				call.Mutations = append(call.Mutations, ic.Name()+":"+dec.Reason)
+			mutated = true
+			entry := ic.Name()
+			if dec.Reason != "" {
+				entry += ":" + dec.Reason
+				if call != nil {
+					call.Mutations = append(call.Mutations, entry)
+				}
 			}
+			mutatedMsgs = append(mutatedMsgs, entry)
 		case core.ActionSuspend:
 			hasSuspend = true
 			if dec.RequiresOTP {
@@ -88,6 +111,12 @@ func (p *Pipeline) RunRequest(ctx context.Context, call *core.CallContext) core.
 			if dec.Reason != "" {
 				suspendMsgs = append(suspendMsgs, dec.Reason)
 			}
+		default:
+			return core.Decision{
+				Action: core.ActionDeny,
+				Code:   core.ErrCodeAuthOrPolicy,
+				Reason: fmt.Sprintf("unhandled interceptor action %q from %s", dec.Action, ic.Name()),
+			}
 		}
 	}
 
@@ -96,20 +125,29 @@ func (p *Pipeline) RunRequest(ctx context.Context, call *core.CallContext) core.
 		suspendDec.Reason = strings.Join(suspendMsgs, "; ")
 		return suspendDec
 	}
-	if call != nil && len(call.Mutations) > 0 {
-		return core.Decision{Action: core.ActionMutate, Reason: strings.Join(call.Mutations, "; ")}
+	if mutated {
+		return core.Decision{Action: core.ActionMutate, Reason: strings.Join(mutatedMsgs, "; ")}
 	}
 	return core.Decision{Action: core.ActionAllow}
 }
 
 // RunResponse executes response interceptors in reverse registration order
-// (onion model). [core.ActionDeny] short-circuits immediately;
+// (onion model). [core.ActionDeny] (and any unhandled post-execution action
+// such as [core.ActionSuspend], failing closed) short-circuits immediately;
 // [core.ActionMutate] composes across all mutators (such as Unicode/ANSI
-// sanitization followed by Vault DLP redaction).
+// sanitization followed by Vault DLP redaction) and propagates joined mutation
+// reasons.
 //
 // Called by `internal/multiplexer` after an upstream returns a response.
+// Returns [core.ActionAllow] on a nil receiver.
 func (p *Pipeline) RunResponse(ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
-	var mutated bool
+	if p == nil {
+		return core.Decision{Action: core.ActionAllow}
+	}
+	var (
+		mutated     bool
+		mutatedMsgs []string
+	)
 	for i := len(p.interceptors) - 1; i >= 0; i-- {
 		ic := p.interceptors[i]
 		dec := ic.OnResponse(ctx, call, resp)
@@ -120,13 +158,24 @@ func (p *Pipeline) RunResponse(ctx context.Context, call *core.CallContext, resp
 			return dec
 		case core.ActionMutate:
 			mutated = true
-			if call != nil && dec.Reason != "" {
-				call.Mutations = append(call.Mutations, ic.Name()+":"+dec.Reason)
+			entry := ic.Name()
+			if dec.Reason != "" {
+				entry += ":" + dec.Reason
+				if call != nil {
+					call.Mutations = append(call.Mutations, entry)
+				}
+			}
+			mutatedMsgs = append(mutatedMsgs, entry)
+		default:
+			return core.Decision{
+				Action: core.ActionDeny,
+				Code:   core.ErrCodeAuthOrPolicy,
+				Reason: fmt.Sprintf("unhandled response interceptor action %q from %s", dec.Action, ic.Name()),
 			}
 		}
 	}
 	if mutated {
-		return core.Decision{Action: core.ActionMutate}
+		return core.Decision{Action: core.ActionMutate, Reason: strings.Join(mutatedMsgs, "; ")}
 	}
 	return core.Decision{Action: core.ActionAllow}
 }
@@ -155,13 +204,20 @@ func (p *PolicyInterceptor) Name() string {
 
 // OnRequest authorizes `tools/call` requests against the calling client's
 // [config.PolicyProfile] and compiled [core.BlastRadius], returning
-// [core.ActionDeny] ([core.ErrCodeAuthOrPolicy]) on denied calls,
-// [core.ActionSuspend] (`RequiresOTP` true for [core.Tier3Destructive]) on
-// `"ask"` rules, or [core.ActionAllow] on allowed calls and non-`tools/call`
-// methods.
+// [core.ActionDeny] ([core.ErrCodeAuthOrPolicy]) on denied calls or missing
+// policy config, [core.ActionSuspend] (`RequiresOTP` true for
+// [core.Tier3Destructive]) on `"ask"` rules, or [core.ActionAllow] on allowed
+// calls, nil calls, and non-`tools/call` methods.
 func (p *PolicyInterceptor) OnRequest(_ context.Context, call *core.CallContext) core.Decision {
-	if call.Method != "tools/call" {
+	if call == nil || call.Method != "tools/call" {
 		return core.Decision{Action: core.ActionAllow}
+	}
+	if p == nil || p.getConfig == nil {
+		return core.Decision{
+			Action: core.ActionDeny,
+			Reason: "policy interceptor misconfigured (failing closed)",
+			Code:   core.ErrCodeAuthOrPolicy,
+		}
 	}
 
 	cfg := p.getConfig()

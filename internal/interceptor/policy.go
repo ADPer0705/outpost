@@ -2,7 +2,6 @@ package interceptor
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/ADPer0705/outpost/internal/config"
@@ -25,24 +24,45 @@ func EvaluatePolicy(cfg *config.Config, clientID, upstream, tool string) control
 //
 // Called online by [PolicyInterceptor.OnRequest] (on `tools/call`) and by
 // `internal/multiplexer` (`tools/list` capability filtering). Evaluates
-// `profile.Rules` in declaration order using glob matching on `Upstream` and
-// `Tools`, fails closed on unknown clients, undefined profiles, or invalid
-// `max_tier` strings, and falls back to `profile.Default` (`"deny"` if
-// unrecognized). Note: `PolicyCheckResponse.Allowed` is `true` for both
-// `"allow"` and `"ask"` actions; inspect `Action` to distinguish HITL gating.
+// `profile.Rules` in declaration order using `*`/`?` glob matching (where `*`
+// matches any sequence of runes including `/`) on `Upstream` and `Tools`, fails
+// closed on nil config, unknown clients, missing/undefined policy profiles, or
+// invalid `max_tier`/`compiledTier` strings, and falls back to `profile.Default`
+// (`"deny"` if unrecognized). Note: `PolicyCheckResponse.Allowed` is `true` for
+// both `"allow"` and `"ask"` actions; inspect `Action` to distinguish HITL
+// gating.
 func EvaluatePolicyWithTier(cfg *config.Config, clientID, upstream, tool string, compiledTier core.BlastRadius) control.PolicyCheckResponse {
-	var profileName string
+	if cfg == nil {
+		return control.PolicyCheckResponse{
+			Allowed: false,
+			Action:  "deny",
+			Reason:  "policy configuration is nil (failing closed)",
+		}
+	}
+
+	var (
+		knownClient bool
+		profileName string
+	)
 	for _, c := range cfg.Auth.Clients {
 		if c.ID == clientID {
-			profileName = c.PolicyProfile
+			knownClient = true
+			profileName = strings.TrimSpace(c.PolicyProfile)
 			break
+		}
+	}
+	if !knownClient {
+		return control.PolicyCheckResponse{
+			Allowed: false,
+			Action:  "deny",
+			Reason:  fmt.Sprintf("unknown client %q", clientID),
 		}
 	}
 	if profileName == "" {
 		return control.PolicyCheckResponse{
 			Allowed: false,
 			Action:  "deny",
-			Reason:  fmt.Sprintf("unknown client %q", clientID),
+			Reason:  fmt.Sprintf("client %q has no policy profile", clientID),
 		}
 	}
 
@@ -65,8 +85,8 @@ func EvaluatePolicyWithTier(cfg *config.Config, clientID, upstream, tool string,
 				continue
 			}
 			action := strings.ToLower(strings.TrimSpace(rule.Action))
-			if rule.MaxTier != "" {
-				maxT, ok := core.ParseBlastRadius(rule.MaxTier)
+			if maxTierRaw := strings.TrimSpace(rule.MaxTier); maxTierRaw != "" {
+				maxT, ok := core.ParseBlastRadius(maxTierRaw)
 				if !ok {
 					return control.PolicyCheckResponse{
 						Allowed: false,
@@ -76,18 +96,30 @@ func EvaluatePolicyWithTier(cfg *config.Config, clientID, upstream, tool string,
 						Reason:  fmt.Sprintf("invalid policy max_tier %q (failing closed)", rule.MaxTier),
 					}
 				}
-				if compiledTier != "" && compiledTier.Rank() > maxT.Rank() {
-					return control.PolicyCheckResponse{
-						Allowed: false,
-						Action:  "deny",
-						Profile: profileName,
-						Rule:    fmt.Sprintf("rule[%d] (%s:%s -> max_tier=%s)", i, rule.Upstream, pattern, maxT),
-						Reason:  fmt.Sprintf("compiled tier %s exceeds max_tier %s", compiledTier, maxT),
+				if compiledTier != "" {
+					actualT, ok := core.ParseBlastRadius(string(compiledTier))
+					if !ok {
+						return control.PolicyCheckResponse{
+							Allowed: false,
+							Action:  "deny",
+							Profile: profileName,
+							Rule:    fmt.Sprintf("rule[%d] (%s:%s -> max_tier=%s)", i, rule.Upstream, pattern, maxT),
+							Reason:  fmt.Sprintf("invalid compiled tier %q (failing closed)", compiledTier),
+						}
+					}
+					if actualT.Rank() > maxT.Rank() {
+						return control.PolicyCheckResponse{
+							Allowed: false,
+							Action:  "deny",
+							Profile: profileName,
+							Rule:    fmt.Sprintf("rule[%d] (%s:%s -> max_tier=%s)", i, rule.Upstream, pattern, maxT),
+							Reason:  fmt.Sprintf("compiled tier %s exceeds max_tier %s", actualT, maxT),
+						}
 					}
 				}
 			}
 			allowed := action == "allow" || action == "ask"
-			if action != "allow" && action != "ask" {
+			if !allowed {
 				action = "deny"
 			}
 			return control.PolicyCheckResponse{
@@ -118,9 +150,29 @@ func matchGlob(pattern, value string) bool {
 	if pattern == "*" {
 		return true
 	}
-	matched, err := filepath.Match(pattern, value)
-	if err != nil {
-		return pattern == value
+	p := []rune(pattern)
+	v := []rune(value)
+	pi, vi := 0, 0
+	starIdx, matchIdx := -1, 0
+
+	for vi < len(v) {
+		if pi < len(p) && (p[pi] == '?' || p[pi] == v[vi]) {
+			pi++
+			vi++
+		} else if pi < len(p) && p[pi] == '*' {
+			starIdx = pi
+			matchIdx = vi
+			pi++
+		} else if starIdx != -1 {
+			pi = starIdx + 1
+			matchIdx++
+			vi = matchIdx
+		} else {
+			return false
+		}
 	}
-	return matched
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
 }
