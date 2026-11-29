@@ -125,20 +125,24 @@ func (m *Manager) Name() string { return "session_fsm" }
 // Populates `call.Labels["risk_score"]` and `call.Labels["risk_state"]` when
 // `call.Labels` is non-nil.
 func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Decision {
-	if call == nil || call.Method != "tools/call" {
+	if m == nil || call == nil || call.Method != "tools/call" {
 		return core.Decision{Action: core.ActionAllow}
 	}
 
 	sKey := call.SessionKey()
-	cfg := m.getConfig()
-	now := m.now()
+	var cfg *config.Config
+	if m.getConfig != nil {
+		cfg = m.getConfig()
+	}
+	now := m.nowTime()
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.evictIdleLocked(now)
+	evicted := m.evictIdleLocked(now)
 
 	rec, ok := m.sessions[sKey]
 	if !ok {
+		m.mu.Unlock()
+		m.notifyResets(evicted)
 		return core.Decision{Action: core.ActionAllow}
 	}
 	rec.lastActivity = now
@@ -152,11 +156,14 @@ func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 
 	// 1. Quarantined sessions lose all write/exec/destructive/exfil-sink capabilities.
 	if state == core.RiskQuarantine && (call.ExfilSink || call.CompiledTier.Rank() >= core.Tier1Write.Rank()) {
-		return core.Decision{
+		dec := core.Decision{
 			Action: core.ActionDeny,
 			Code:   core.ErrCodeAuthOrPolicy,
 			Reason: fmt.Sprintf("session quarantined (risk=%.0f): capability revoked", rec.riskScore),
 		}
+		m.mu.Unlock()
+		m.notifyResets(evicted)
+		return dec
 	}
 
 	// Track outbound ExfilSink budget after untrusted ingestion.
@@ -167,36 +174,50 @@ func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 	// 2. Lethal Trifecta IFC Gate: Untrusted input + Confidential/Secret read + ExfilSink or Exec/Destructive.
 	if rec.untrustedInputIngested && rec.maxSensitivityRead.Rank() >= core.SensitivityConfidential.Rank() {
 		if call.ExfilSink || call.CompiledTier.Rank() >= core.Tier2Exec.Rank() {
-			return core.Decision{
+			dec := core.Decision{
 				Action:      core.ActionSuspend,
 				RequiresOTP: call.CompiledTier == core.Tier3Destructive,
 				Reason:      fmt.Sprintf("lethal trifecta active (untrusted + %s read): human approval required", rec.maxSensitivityRead),
 			}
+			m.mu.Unlock()
+			m.notifyResets(evicted)
+			return dec
 		}
 	}
 
 	// 3. Post-untrusted ExfilSink call budget gate.
-	budget := cfg.Security.Taint.PostUntrustedSinkCallBudget
+	budget := 0
+	if cfg != nil {
+		budget = cfg.Security.Taint.PostUntrustedSinkCallBudget
+	}
 	if budget <= 0 {
 		budget = 5
 	}
 	if rec.untrustedInputIngested && call.ExfilSink && rec.postUntrustedSinkCalls > budget {
-		return core.Decision{
+		dec := core.Decision{
 			Action:      core.ActionSuspend,
 			RequiresOTP: call.CompiledTier == core.Tier3Destructive,
 			Reason:      fmt.Sprintf("post-untrusted outbound sink budget (%d) exceeded", budget),
 		}
+		m.mu.Unlock()
+		m.notifyResets(evicted)
+		return dec
 	}
 
 	// 4. Elevated Risk Gate escalates ExfilSink and TIER_1+ calls to HITL.
 	if state == core.RiskElevated && (call.ExfilSink || call.CompiledTier.Rank() >= core.Tier1Write.Rank()) {
-		return core.Decision{
+		dec := core.Decision{
 			Action:      core.ActionSuspend,
 			RequiresOTP: call.CompiledTier == core.Tier3Destructive,
 			Reason:      fmt.Sprintf("session risk elevated (score=%.0f)", rec.riskScore),
 		}
+		m.mu.Unlock()
+		m.notifyResets(evicted)
+		return dec
 	}
 
+	m.mu.Unlock()
+	m.notifyResets(evicted)
 	return core.Decision{Action: core.ActionAllow}
 }
 
@@ -212,7 +233,7 @@ func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 // non-nil, and always returns [core.ActionAllow] (enforcement happens on the
 // next tool call in [Manager.OnRequest]).
 func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
-	if call == nil || resp == nil {
+	if m == nil || call == nil || resp == nil {
 		return core.Decision{Action: core.ActionAllow}
 	}
 
@@ -236,8 +257,8 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 	}
 
 	m.mu.Lock()
-	now := m.now()
-	rec := m.getOrCreateLocked(sKey, call.ClientID, sid, now)
+	rec, evicted := m.getOrCreateLocked(sKey, call.ClientID, sid, m.nowTime())
+	origRec := rec
 	if effSens.Rank() > rec.maxSensitivityRead.Rank() {
 		rec.maxSensitivityRead = effSens
 	}
@@ -262,49 +283,67 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 			}
 		}
 	}
-	sanCount, _ := strconv.Atoi(call.Labels["sanitized_count"])
+	sanCount := 0
+	lyingHint := false
+	if call.Labels != nil {
+		sanCount, _ = strconv.Atoi(call.Labels["sanitized_count"])
+		lyingHint = call.Labels["lying_hint"] == "true"
+	}
 	classifier := m.classifier
 	m.mu.Unlock()
+	m.notifyResets(evicted)
 
 	var maxInjScore float64
 	if classifier != nil && len(textsToScore) > 0 {
 		if scores, err := classifier.ClassifyInjection(ctx, textsToScore); err == nil {
 			for _, sc := range scores {
-				if float64(sc) > maxInjScore {
-					maxInjScore = float64(sc)
+				v := float64(sc)
+				if math.IsNaN(v) {
+					continue
+				}
+				if v > 1.0 {
+					v = 1.0
+				} else if v < 0 {
+					v = 0
+				}
+				if v > maxInjScore {
+					maxInjScore = v
 				}
 			}
 		}
 	}
 
 	m.mu.Lock()
-	rec = m.getOrCreateLocked(sKey, call.ClientID, sid, m.now())
-	if maxInjScore >= 0.30 {
-		rec.untrustedInputIngested = true
-	}
+	evictedAfter := m.evictIdleLocked(m.nowTime())
+	if cur, ok := m.sessions[sKey]; ok && cur == origRec {
+		if maxInjScore >= 0.30 {
+			cur.untrustedInputIngested = true
+		}
 
-	// Monotonic saturating accumulation — NEVER decays over wall-clock time.
-	var weight float64
-	switch {
-	case maxInjScore >= 0.50:
-		weight = 0.85
-	case maxInjScore >= 0.25:
-		weight = 0.35
-	}
-	if weight > 0 {
-		rec.riskScore = 100.0 * (1.0 - (1.0-rec.riskScore/100.0)*(1.0-weight*maxInjScore))
-	}
-	if sanCount > 0 {
-		rec.riskScore = math.Min(100.0, rec.riskScore+20.0)
-	}
-	if call.Labels["lying_hint"] == "true" {
-		rec.riskScore = math.Min(100.0, rec.riskScore+25.0)
-	}
-	if call.Labels != nil {
-		call.Labels["risk_score"] = fmt.Sprintf("%d", int(math.Round(rec.riskScore)))
-		call.Labels["risk_state"] = string(rec.riskState())
+		// Monotonic saturating accumulation — NEVER decays over wall-clock time.
+		var weight float64
+		switch {
+		case maxInjScore >= 0.50:
+			weight = 0.85
+		case maxInjScore >= 0.25:
+			weight = 0.35
+		}
+		if weight > 0 {
+			cur.riskScore = 100.0 * (1.0 - (1.0-cur.riskScore/100.0)*(1.0-weight*maxInjScore))
+		}
+		if sanCount > 0 {
+			cur.riskScore = math.Min(100.0, cur.riskScore+20.0)
+		}
+		if lyingHint {
+			cur.riskScore = math.Min(100.0, cur.riskScore+25.0)
+		}
+		if call.Labels != nil {
+			call.Labels["risk_score"] = fmt.Sprintf("%d", int(math.Round(cur.riskScore)))
+			call.Labels["risk_state"] = string(cur.riskState())
+		}
 	}
 	m.mu.Unlock()
+	m.notifyResets(evictedAfter)
 
 	return core.Decision{Action: core.ActionAllow}
 }
@@ -314,9 +353,11 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 //
 // Used by `internal/daemon` (`ListSessions`) to back `outpost session list`.
 func (m *Manager) List() []Snapshot {
+	if m == nil {
+		return nil
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.evictIdleLocked(m.now())
+	evicted := m.evictIdleLocked(m.nowTime())
 
 	keys := make([]string, 0, len(m.sessions))
 	for k := range m.sessions {
@@ -339,6 +380,8 @@ func (m *Manager) List() []Snapshot {
 			LastActivity:           r.lastActivity,
 		})
 	}
+	m.mu.Unlock()
+	m.notifyResets(evicted)
 	return out
 }
 
@@ -349,24 +392,44 @@ func (m *Manager) List() []Snapshot {
 // Returns true if at least one session matched and was cleared. Used by
 // `internal/daemon` (`ResetSession`) to back `outpost session reset`.
 func (m *Manager) Reset(sessionID string) bool {
+	if m == nil {
+		return false
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	var found bool
+	var resetKeys []string
 	for k, r := range m.sessions {
 		if r.sessionID == sessionID || (r.clientID+":"+r.sessionID) == sessionID || k == sessionID {
 			delete(m.sessions, k)
-			if m.onReset != nil {
-				m.onReset(k)
-			}
-			found = true
+			resetKeys = append(resetKeys, k)
 		}
 	}
-	return found
+	m.mu.Unlock()
+
+	m.notifyResets(resetKeys)
+	return len(resetKeys) > 0
 }
 
-func (m *Manager) getOrCreateLocked(sKey, clientID, sessionID string, now time.Time) *record {
-	m.evictIdleLocked(now)
+func (m *Manager) nowTime() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
+func (m *Manager) notifyResets(keys []string) {
+	if m.onReset == nil || len(keys) == 0 {
+		return
+	}
+	for _, k := range keys {
+		m.onReset(k)
+	}
+}
+
+func (m *Manager) getOrCreateLocked(sKey, clientID, sessionID string, now time.Time) (*record, []string) {
+	evicted := m.evictIdleLocked(now)
+	if m.sessions == nil {
+		m.sessions = make(map[string]*record)
+	}
 	rec, ok := m.sessions[sKey]
 	if !ok {
 		rec = &record{
@@ -378,16 +441,16 @@ func (m *Manager) getOrCreateLocked(sKey, clientID, sessionID string, now time.T
 		m.sessions[sKey] = rec
 	}
 	rec.lastActivity = now
-	return rec
+	return rec, evicted
 }
 
-func (m *Manager) evictIdleLocked(now time.Time) {
+func (m *Manager) evictIdleLocked(now time.Time) []string {
+	var evicted []string
 	for k, r := range m.sessions {
 		if now.Sub(r.lastActivity) > sessionIdleEvictTTL {
 			delete(m.sessions, k)
-			if m.onReset != nil {
-				m.onReset(k)
-			}
+			evicted = append(evicted, k)
 		}
 	}
+	return evicted
 }
