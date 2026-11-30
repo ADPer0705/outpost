@@ -1,22 +1,39 @@
-// Outpost is an MCP proxy for home labs.
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/ADPer0705/outpost/internal/cli"
 	"github.com/ADPer0705/outpost/internal/version"
 )
 
+// main is the OS entrypoint for the outpost bin parsing and execution to [run] with standard streams and [version.Version].
 func main() {
-	cmd := cli.NewRootCmd(version.Version)
+	os.Exit(run(os.Args[1:], version.Version, os.Stdout, os.Stderr))
+}
+
+// run executes the root Cobra command from [cli.NewRootCmd] with args, ver, stdout, and stderr, returning process exit code 0 on success or 1 on error.
+//
+// When [cli.GlobalOpts].JSON is set, errors are encoded to stdout as `{"error": "..."}`; otherwise errors are formatted to stderr as `error: ...`.
+// Thus, when a human is running outpost in cli, a pipe would still show the error on the terminal, and an agent running outpost --json will still get the errors through stdout.
+func run(args []string, ver string, stdout, stderr io.Writer) int {
+	cmd := cli.NewRootCmd(ver)
+	cmd.SetArgs(args)
+	cmd.SetOut(stdout)
+	cmd.SetErr(stderr)
 	if err := cmd.Execute(); err != nil {
 		if cli.GlobalOpts.JSON {
-			_ = cli.PrintJSON(map[string]string{"error": err.Error()})
+			enc := json.NewEncoder(stdout)
+			enc.SetEscapeHTML(false)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(map[string]string{"error": err.Error()})
 		} else {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		}
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
