@@ -80,6 +80,20 @@ func TestControlPlaneCommands(t *testing.T) {
 	if err != nil || !strings.Contains(out, "pid=55") {
 		t.Fatalf("upstream ls failed: out=%q err=%v", out, err)
 	}
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "upstream", "ls", "extra"); err == nil {
+		t.Fatalf("expected error for unexpected positional argument on upstream ls")
+	}
+	ctrl.mu.Lock()
+	savedUpstreams := ctrl.upstreams
+	ctrl.upstreams = nil
+	ctrl.mu.Unlock()
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "upstream", "ls")
+	if err != nil || !strings.Contains(out, "No upstreams configured.") {
+		t.Fatalf("upstream ls empty failed: out=%q err=%v", out, err)
+	}
+	ctrl.mu.Lock()
+	ctrl.upstreams = savedUpstreams
+	ctrl.mu.Unlock()
 	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--json", "upstream", "ls")
 	if err != nil || !strings.Contains(out, `"upstreams"`) {
 		t.Fatalf("upstream ls --json failed: out=%q err=%v", out, err)
