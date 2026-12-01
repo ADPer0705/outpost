@@ -190,6 +190,33 @@ func TestControlPlaneCommands(t *testing.T) {
 	if err != nil || !strings.Contains(out, "sess-1") {
 		t.Fatalf("session ls failed: out=%q err=%v", out, err)
 	}
+	if _, _, err = runCLI(t, "", "--config", ws.cfgPath, "session", "ls", "extra"); err == nil {
+		t.Fatalf("expected session ls with extra arg to fail")
+	}
+	ctrl.mu.Lock()
+	ctrl.sessions = []control.SessionView{
+		{SessionID: "sess-2", ClientID: "c1", State: "NORMAL", RiskScore: 0},
+		{SessionID: "sess-1", ClientID: "c2", State: "NORMAL", RiskScore: 5},
+		{SessionID: "sess-1", ClientID: "c1", State: "ELEVATED", RiskScore: 30},
+	}
+	ctrl.mu.Unlock()
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "session", "ls")
+	if err != nil {
+		t.Fatalf("sorted session ls failed: %v", err)
+	}
+	idxC1 := strings.Index(out, "client=c1")
+	idxC2 := strings.Index(out, "client=c2")
+	idxS2 := strings.Index(out, "sess-2")
+	if idxC1 < 0 || idxC2 < 0 || idxS2 < 0 || !(idxC1 < idxC2 && idxC2 < idxS2) {
+		t.Fatalf("expected deterministic session ordering (sess-1/c1, sess-1/c2, sess-2), got:\n%s", out)
+	}
+	if _, _, err = runCLI(t, "", "--config", ws.cfgPath, "session", "reset", "   "); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		t.Fatalf("expected blank session id to fail, got: %v", err)
+	}
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "session", "reset", " sess-1 ")
+	if err != nil || strings.TrimSpace(out) != "Reset session sess-1" {
+		t.Fatalf("session reset with whitespace failed: out=%q err=%v", out, err)
+	}
 	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--json", "session", "reset", "sess-1")
 	if err != nil || !strings.Contains(out, `"status": "reset"`) {
 		t.Fatalf("session reset --json failed: out=%q err=%v", out, err)
@@ -198,6 +225,10 @@ func TestControlPlaneCommands(t *testing.T) {
 	ctrl.sessions = nil
 	ctrl.resetSessErr = errors.New("unknown session")
 	ctrl.mu.Unlock()
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "session", "ls")
+	if err != nil || strings.TrimSpace(out) != "No active sessions." {
+		t.Fatalf("empty session ls text failed: out=%q err=%v", out, err)
+	}
 	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--json", "session", "ls")
 	if err != nil || !strings.Contains(out, `"sessions": []`) {
 		t.Fatalf("empty session ls --json failed: out=%q err=%v", out, err)
