@@ -310,4 +310,27 @@ func TestSecretCommand(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error deleting nonexistent secret")
 	}
+
+	// 4. Hardened edge cases: ls NoArgs, no-newline stdin, empty value, early name check, reserved keys.
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "secret", "ls", "extra"); err == nil {
+		t.Fatalf("expected error for unexpected positional argument on secret ls")
+	}
+	if _, _, err := runCLI(t, "no-newline-secret", "--config", ws.cfgPath, "secret", "set", "EOF_KEY"); err != nil {
+		t.Fatalf("secret set stdin without trailing newline failed: %v", err)
+	}
+	if _, _, err := runCLI(t, "\n", "--config", ws.cfgPath, "secret", "set", "BLANK_STDIN"); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		t.Fatalf("expected empty secret value error for newline-only stdin, got: %v", err)
+	}
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "secret", "set", "EMPTY_POS", ""); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		t.Fatalf("expected empty secret value error for empty positional arg, got: %v", err)
+	}
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "secret", "set", "bad/name"); err == nil || !strings.Contains(err.Error(), "invalid secret name") {
+		t.Fatalf("expected early invalid secret name error before reading stdin, got: %v", err)
+	}
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "secret", "set", "__outpost_totp_secret", "OVERRIDE"); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("expected reserved key error on secret set, got: %v", err)
+	}
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "secret", "rm", "__outpost_totp_secret"); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("expected reserved key error on secret rm, got: %v", err)
+	}
 }
