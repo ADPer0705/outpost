@@ -173,7 +173,7 @@ func TestClientCommand(t *testing.T) {
 		t.Fatalf("expected duplicate client error, got: %v", err)
 	}
 
-	// 5. Populated client ls and rm.
+	// 5. Populated client ls (text + JSON) and rm (including trim & NoArgs checks).
 	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "client", "ls")
 	if err != nil {
 		t.Fatalf("client ls failed: %v", err)
@@ -181,8 +181,26 @@ func TestClientCommand(t *testing.T) {
 	if !strings.Contains(out, "agent1") || !strings.Contains(out, "profile=dev-standard") {
 		t.Fatalf("unexpected client ls text:\n%s", out)
 	}
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "client", "ls", "extra"); err == nil {
+		t.Fatalf("expected error for unexpected positional argument on client ls")
+	}
 
-	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--json", "client", "rm", "agent1")
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--json", "client", "ls")
+	if err != nil {
+		t.Fatalf("client ls --json failed: %v", err)
+	}
+	if !strings.Contains(out, `"id": "agent1"`) || !strings.Contains(out, `"policy_profile": "dev-standard"`) {
+		t.Fatalf("expected snake_case fields in client ls --json:\n%s", out)
+	}
+	if strings.Contains(out, "sha256:") || strings.Contains(out, "TokenHash") || strings.Contains(out, "token_hash") {
+		t.Fatalf("unexpected token hash in client ls --json:\n%s", out)
+	}
+
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "client", "rm", "   "); err == nil || !strings.Contains(err.Error(), "client id must not be empty") {
+		t.Fatalf("expected empty client id error on rm, got: %v", err)
+	}
+
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--json", "client", "rm", " agent1 ")
 	if err != nil {
 		t.Fatalf("client rm --json failed: %v", err)
 	}

@@ -4,13 +4,23 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/spf13/cobra"
 )
 
+// newClientCmd builds `outpost client` (`add [--profile]`, `ls`, `rm`),
+// managing `cfg.Auth.Clients` in `outpost.yaml` via [config.Load] and
+// [config.Save]. `add` validates and trims client ID and policy profile against
+// `cfg.Policies`, mints an `op_live_<48-hex>` bearer token via `crypto/rand`,
+// and persists only its `sha256:<hex>` digest. `ls` rejects positional
+// arguments via [cobra.NoArgs] and omits `TokenHash` in `--json` output, and
+// `rm` trims `<client-id>` symmetrically with `add`. Registered in [NewRootCmd].
 func newClientCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "client",
@@ -23,10 +33,29 @@ func newClientCmd() *cobra.Command {
 		Short: "Register a client and mint a Bearer token",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			clientID := args[0]
+			clientID := strings.TrimSpace(args[0])
+			if clientID == "" {
+				return errors.New("client id must not be empty")
+			}
+			profile = strings.TrimSpace(profile)
+			if profile == "" {
+				return errors.New("policy profile must not be empty")
+			}
+
 			cfg, err := config.Load(GlobalOpts.ConfigPath)
 			if err != nil {
 				return err
+			}
+			if _, ok := cfg.Policies[profile]; !ok {
+				available := make([]string, 0, len(cfg.Policies))
+				for k := range cfg.Policies {
+					available = append(available, k)
+				}
+				slices.Sort(available)
+				if len(available) == 0 {
+					return fmt.Errorf("unknown policy profile %q (no policies defined in config)", profile)
+				}
+				return fmt.Errorf("unknown policy profile %q (available: %s)", profile, strings.Join(available, ", "))
 			}
 			for _, c := range cfg.Auth.Clients {
 				if c.ID == clientID {
@@ -52,14 +81,14 @@ func newClientCmd() *cobra.Command {
 			}
 
 			if GlobalOpts.JSON {
-				return PrintJSON(map[string]string{
+				return printJSONTo(cmd.OutOrStdout(), map[string]string{
 					"id":      clientID,
 					"profile": profile,
 					"token":   token,
 				})
 			}
-			fmt.Printf("Client %q registered (profile: %s)\n", clientID, profile)
-			fmt.Printf("Bearer Token (save now, shown once): %s\n", token)
+			cmd.Printf("Client %q registered (profile: %s)\n", clientID, profile)
+			cmd.Printf("Bearer Token (save now, shown once): %s\n", token)
 			return nil
 		},
 	}
@@ -68,20 +97,25 @@ func newClientCmd() *cobra.Command {
 	lsCmd := &cobra.Command{
 		Use:   "ls",
 		Short: "List registered clients",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load(GlobalOpts.ConfigPath)
 			if err != nil {
 				return err
 			}
-			if GlobalOpts.JSON {
-				return PrintJSON(map[string]any{"clients": cfg.Auth.Clients})
+			clients := cfg.Auth.Clients
+			if clients == nil {
+				clients = []config.ClientConfig{}
 			}
-			if len(cfg.Auth.Clients) == 0 {
-				fmt.Println("No clients registered.")
+			if GlobalOpts.JSON {
+				return printJSONTo(cmd.OutOrStdout(), map[string]any{"clients": clients})
+			}
+			if len(clients) == 0 {
+				cmd.Println("No clients registered.")
 				return nil
 			}
-			for _, c := range cfg.Auth.Clients {
-				fmt.Printf("%-20s profile=%s\n", c.ID, c.PolicyProfile)
+			for _, c := range clients {
+				cmd.Printf("%-20s profile=%s\n", c.ID, c.PolicyProfile)
 			}
 			return nil
 		},
@@ -92,30 +126,35 @@ func newClientCmd() *cobra.Command {
 		Short: "Revoke a client",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			clientID := strings.TrimSpace(args[0])
+			if clientID == "" {
+				return errors.New("client id must not be empty")
+			}
+
 			cfg, err := config.Load(GlobalOpts.ConfigPath)
 			if err != nil {
 				return err
 			}
-			filtered := cfg.Auth.Clients[:0]
+			filtered := make([]config.ClientConfig, 0, len(cfg.Auth.Clients))
 			found := false
 			for _, c := range cfg.Auth.Clients {
-				if c.ID == args[0] {
+				if c.ID == clientID {
 					found = true
 					continue
 				}
 				filtered = append(filtered, c)
 			}
 			if !found {
-				return fmt.Errorf("client %q not found", args[0])
+				return fmt.Errorf("client %q not found", clientID)
 			}
 			cfg.Auth.Clients = filtered
 			if err := config.Save(GlobalOpts.ConfigPath, cfg); err != nil {
 				return err
 			}
 			if GlobalOpts.JSON {
-				return PrintJSON(map[string]string{"status": "deleted", "id": args[0]})
+				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "deleted", "id": clientID})
 			}
-			fmt.Printf("Revoked client %q\n", args[0])
+			cmd.Printf("Revoked client %q\n", clientID)
 			return nil
 		},
 	}
