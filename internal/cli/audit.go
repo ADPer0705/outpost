@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/ADPer0705/outpost/internal/audit"
@@ -35,16 +38,20 @@ func newAuditCmd() *cobra.Command {
 		Short: "Print recent audit entries or follow live tool calls",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if lines < 0 {
+				return errors.New("--lines must be >= 0")
+			}
+
 			baseCtx := cmd.Context()
 			if baseCtx == nil {
 				baseCtx = context.Background()
 			}
-			ctx, stop := signal.NotifyContext(baseCtx, syscall.SIGINT, syscall.SIGTERM)
+			ctx, stop := signal.NotifyContext(baseCtx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
 			out := cmd.OutOrStdout()
 			client := control.NewClient(resolveSocketPath(cmd))
-			return client.StreamAudit(ctx, lines, follow, func(ev audit.Event) error {
+			err := client.StreamAudit(ctx, lines, follow, func(ev audit.Event) error {
 				if GlobalOpts.JSON {
 					return printJSONTo(out, ev)
 				}
@@ -59,6 +66,10 @@ func newAuditCmd() *cobra.Command {
 				}
 				return nil
 			})
+			if follow && errors.Is(err, context.Canceled) {
+				return nil
+			}
+			return err
 		},
 	}
 
@@ -74,29 +85,41 @@ func newAuditCmd() *cobra.Command {
 		Short: "Cryptographically verify Ed25519 signatures and hash chain of audit.jsonl",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(GlobalOpts.ConfigPath)
-			if err != nil && (logFile == "" || pubFile == "") {
-				return err
-			}
-			if logFile == "" && cfg != nil {
-				logFile = config.ExpandPath(cfg.Observability.AuditLog)
-			}
-			if pubFile == "" && cfg != nil {
-				pubFile = config.ExpandPath(cfg.Security.AuditSign.PublicKeyPath)
-				if pubFile == "" && cfg.Secrets.MasterKeyPath != "" {
-					pubFile = filepath.Join(filepath.Dir(config.ExpandPath(cfg.Secrets.MasterKeyPath)), "audit.pub")
+			resolvedLog := config.ExpandPath(strings.TrimSpace(logFile))
+			resolvedPub := config.ExpandPath(strings.TrimSpace(pubFile))
+
+			if resolvedLog == "" || resolvedPub == "" {
+				cfg, err := config.Load(GlobalOpts.ConfigPath)
+				if err != nil {
+					return err
+				}
+				if resolvedLog == "" {
+					resolvedLog = config.ExpandPath(cfg.Observability.AuditLog)
+				}
+				if resolvedPub == "" {
+					resolvedPub = config.ExpandPath(cfg.Security.AuditSign.PublicKeyPath)
+					if resolvedPub == "" && strings.TrimSpace(cfg.Secrets.MasterKeyPath) != "" {
+						resolvedPub = filepath.Join(filepath.Dir(config.ExpandPath(cfg.Secrets.MasterKeyPath)), "audit.pub")
+					}
 				}
 			}
 
-			pub, err := audit.LoadPublicKey(pubFile)
+			if resolvedLog == "" {
+				return errors.New("audit log path not configured (pass --file or set observability.audit_log)")
+			}
+			if resolvedPub == "" {
+				return errors.New("audit public key path not configured (pass --pub or set security.audit_sign.public_key_path)")
+			}
+
+			pub, err := audit.LoadPublicKey(resolvedPub)
 			if err != nil {
 				return err
 			}
-			count, err := audit.VerifyChain(logFile, pub)
+			count, err := audit.VerifyChain(resolvedLog, pub)
 			if err != nil {
 				if GlobalOpts.JSON {
 					if jErr := printJSONTo(cmd.OutOrStdout(), map[string]any{"valid": false, "verified_events": count, "error": err.Error()}); jErr != nil {
-						return fmt.Errorf("%w (write json: %v)", err, jErr)
+						return fmt.Errorf("%w (write json: %w)", err, jErr)
 					}
 					return &ExitError{Code: 1, Err: err, Silent: true}
 				}
@@ -104,9 +127,9 @@ func newAuditCmd() *cobra.Command {
 			}
 
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), map[string]any{"valid": true, "verified_events": count, "file": logFile})
+				return printJSONTo(cmd.OutOrStdout(), map[string]any{"valid": true, "verified_events": count, "file": resolvedLog})
 			}
-			cmd.Printf("Audit chain verified OK (%d events in %s)\n", count, logFile)
+			cmd.Printf("Audit chain verified OK (%d events in %s)\n", count, resolvedLog)
 			return nil
 		},
 	}

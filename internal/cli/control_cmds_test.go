@@ -248,15 +248,19 @@ func TestControlPlaneCommands(t *testing.T) {
 		t.Fatalf("audit tail --json failed: out=%q err=%v", out, err)
 	}
 	_, _, err = runCLI(t, "", "--config", ws.cfgPath, "audit", "tail", "-n", "-1")
-	if err == nil {
-		t.Fatalf("expected error for negative -n on audit tail")
+	if err == nil || !strings.Contains(err.Error(), "--lines must be >= 0") {
+		t.Fatalf("expected error for negative -n on audit tail, got: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+	}()
 	out, _, err = runCLIContext(t, ctx, "", "--config", ws.cfgPath, "audit", "tail", "-f")
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-		t.Fatalf("audit tail -f unexpected error: %v", err)
+	if err != nil {
+		t.Fatalf("audit tail -f cancel expected clean exit, got: %v", err)
 	}
 	if !strings.Contains(out, "fs__read_file") || !strings.Contains(out, "git__status") {
 		t.Fatalf("audit tail -f missed buffered or live event:\n%s", out)

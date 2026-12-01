@@ -41,8 +41,15 @@ func TestAuditVerifyCommand(t *testing.T) {
 		t.Fatalf("logger.Close: %v", err)
 	}
 
-	// 1. Valid chain via explicit --file/--pub (text & JSON).
-	out, _, err := runCLI(t, "", "audit", "verify", "--file", ws.auditLog, "--pub", ws.auditPub)
+	// 1. Valid chain via explicit --file/--pub (including $VAR expansion and no config).
+	t.Setenv("OUTPOST_TEST_AUDIT_DIR", filepath.Dir(ws.auditLog))
+	t.Setenv("OUTPOST_TEST_PUB_DIR", filepath.Dir(ws.auditPub))
+	out, _, err := runCLI(t, "",
+		"--config", filepath.Join(t.TempDir(), "missing.yaml"),
+		"audit", "verify",
+		"--file", "$OUTPOST_TEST_AUDIT_DIR/"+filepath.Base(ws.auditLog),
+		"--pub", "$OUTPOST_TEST_PUB_DIR/"+filepath.Base(ws.auditPub),
+	)
 	if err != nil || !strings.Contains(out, "Audit chain verified OK (1 events") {
 		t.Fatalf("audit verify explicit failed: out=%q err=%v", out, err)
 	}
