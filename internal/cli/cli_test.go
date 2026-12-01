@@ -319,20 +319,22 @@ func TestNewRootCmdRegistersAllSubcommands(t *testing.T) {
 	}
 
 	var got []string
-	var shimHidden, shimNoFlags bool
+	var shimHidden, shimNoFlags, shimSilenceUsage bool
 	for _, c := range root.Commands() {
 		got = append(got, c.Name())
 		if c.Name() == "__sandbox-exec" {
 			shimHidden = c.Hidden
 			shimNoFlags = c.DisableFlagParsing
+			shimSilenceUsage = c.SilenceUsage
 		}
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Fatalf("registered subcommands mismatch:\ngot:  %v\nwant: %v", got, want)
 	}
-	if !shimHidden || !shimNoFlags {
-		t.Fatalf("__sandbox-exec flags: Hidden=%v DisableFlagParsing=%v, want true/true", shimHidden, shimNoFlags)
+	if !shimHidden || !shimNoFlags || !shimSilenceUsage {
+		t.Fatalf("__sandbox-exec flags: Hidden=%v DisableFlagParsing=%v SilenceUsage=%v, want true/true/true",
+			shimHidden, shimNoFlags, shimSilenceUsage)
 	}
 }
 

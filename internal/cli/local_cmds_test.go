@@ -213,12 +213,22 @@ func TestModelsCommands(t *testing.T) {
 }
 
 func TestSandboxShimErrorPath(t *testing.T) {
-	// Missing "--" returns an error and writes to cmd.ErrOrStderr() without calling syscall.Exec.
+	// Missing "--" returns a silent ExitError(1) and writes to cmd.ErrOrStderr() without calling syscall.Exec.
 	_, stderr, err := runCLI(t, "", "__sandbox-exec", "--invalid")
-	if err == nil {
-		t.Fatalf("expected __sandbox-exec error when command args are invalid")
+	var exitErr *ExitError
+	if !errors.As(err, &exitErr) || !exitErr.Silent || exitErr.Code != 1 {
+		t.Fatalf("expected silent ExitError(1) when command args are invalid, got: %T %v", err, err)
 	}
 	if !strings.Contains(stderr, "outpost sandbox shim:") {
 		t.Fatalf("expected sandbox shim stderr prefix, got %q", stderr)
+	}
+
+	// DisableFlagParsing passes --help through to RunShim rather than printing Cobra usage.
+	stdout, stderr, err := runCLI(t, "", "__sandbox-exec", "--help")
+	if !errors.As(err, &exitErr) || !exitErr.Silent || exitErr.Code != 1 {
+		t.Fatalf("expected silent ExitError(1) for --help passthrough, got: %T %v", err, err)
+	}
+	if stdout != "" || !strings.Contains(stderr, "outpost sandbox shim:") {
+		t.Fatalf("expected shim error without Cobra usage: stdout=%q stderr=%q", stdout, stderr)
 	}
 }
