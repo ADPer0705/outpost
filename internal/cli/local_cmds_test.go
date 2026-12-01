@@ -122,8 +122,12 @@ func TestModelsCommands(t *testing.T) {
 		t.Fatalf("unexpected models ls output:\n%s", out)
 	}
 
+	if _, _, err = runCLI(t, "", "models", "ls", "extra"); err == nil {
+		t.Fatalf("expected models ls with extra arg to fail")
+	}
+
 	out, _, err = runCLI(t, "", "--json", "models", "ls")
-	if err != nil || !strings.Contains(out, `"models"`) {
+	if err != nil || !strings.Contains(out, `"models"`) || !strings.Contains(out, `"installed": false`) {
 		t.Fatalf("models ls --json failed: out=%q err=%v", out, err)
 	}
 
@@ -149,8 +153,18 @@ func TestModelsCommands(t *testing.T) {
 	if err != nil || !strings.Contains(out, "status=installed") {
 		t.Fatalf("expected installed status, out=%q err=%v", out, err)
 	}
+	out, _, err = runCLI(t, "", "--json", "models", "ls")
+	if err != nil || !strings.Contains(out, `"installed": true`) || !strings.Contains(out, modelDir) {
+		t.Fatalf("expected installed/dir in models ls --json, out=%q err=%v", out, err)
+	}
 
-	// 3. models pull error paths via real detector.Pull.
+	// 3. models pull error paths.
+	if _, _, err = runCLI(t, "", "models", "pull", "   "); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		t.Fatalf("expected blank model id error, got: %v", err)
+	}
+	if _, _, err = runCLI(t, "", "models", "pull", "--variant", "   "); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		t.Fatalf("expected blank variant error, got: %v", err)
+	}
 	_, _, err = runCLI(t, "", "models", "pull", "unknown-model-xyz")
 	if err == nil {
 		t.Fatalf("expected error for unknown model")
@@ -167,6 +181,9 @@ func TestModelsCommands(t *testing.T) {
 		if ctx == nil {
 			return detector.Resolved{}, errors.New("nil context")
 		}
+		if modelID != m.ID || variant != v.Name {
+			return detector.Resolved{}, errors.New("unexpected model or variant: " + modelID + "/" + variant)
+		}
 		if progress != nil {
 			progress("model.onnx", 10, 10)
 		}
@@ -182,7 +199,7 @@ func TestModelsCommands(t *testing.T) {
 		t.Fatalf("models pull text failed: out=%q err=%v", out, err)
 	}
 
-	out, _, err = runCLI(t, "", "--json", "models", "pull", detector.DefaultModel, "--variant", detector.DefaultVariant)
+	out, _, err = runCLI(t, "", "--json", "models", "pull", " "+detector.DefaultModel+" ", "--variant", " "+detector.DefaultVariant+" ")
 	if err != nil || !strings.Contains(out, `"status": "ready"`) {
 		t.Fatalf("models pull --json failed: out=%q err=%v", out, err)
 	}
