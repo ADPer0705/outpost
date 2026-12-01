@@ -21,16 +21,37 @@ import (
 	"syscall"
 )
 
-// SecretPrefix is the URI prefix used in configuration values to reference a
-// secret stored in the vault (e.g., "secret://github_pat").
-//
-// Used by ResolveMap and documented in outpost.yaml upstream Env/Headers
-// fields so credentials are not stored in plaintext config files.
-const SecretPrefix = "secret://"
+const (
+	// SecretPrefix is the URI prefix used in configuration values to reference a
+	// secret stored in the vault (e.g., "secret://github_pat").
+	//
+	// Used by ResolveMap and documented in outpost.yaml upstream Env/Headers
+	// fields so credentials are not stored in plaintext config files.
+	SecretPrefix = "secret://"
+
+	// ReservedPrefix marks internal Outpost vault keys (such as
+	// [hitl.VaultTOTPKey] `"__outpost_totp_secret"`) that cannot be resolved
+	// via `secret://` references or modified via `outpost secret`.
+	ReservedPrefix = "__outpost_"
+)
 
 // validSecretNameRe restricts vault secret names to the character set matched
 // by inlineSecretRefRe so every stored secret can also be referenced inline.
 var validSecretNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// IsReservedName reports whether name uses [ReservedPrefix] for internal
+// Outpost metadata rather than a user-managed upstream secret.
+func IsReservedName(name string) bool {
+	return strings.HasPrefix(name, ReservedPrefix)
+}
+
+// ValidateName checks that name matches `[A-Za-z0-9_.-]+`.
+func ValidateName(name string) error {
+	if !validSecretNameRe.MatchString(name) {
+		return fmt.Errorf("invalid secret name %q: must match [A-Za-z0-9_.-]+", name)
+	}
+	return nil
+}
 
 // encryptedEnvelope is the on-disk JSON representation of the vault file.
 // Both Nonce and Ciphertext are hex-encoded; Ciphertext includes the GCM
@@ -270,8 +291,8 @@ func (v *Vault) InitEmpty() error {
 // Used by `outpost secret set` to add or rotate credentials. Rejects names that
 // do not match [A-Za-z0-9_.-]+ so every stored key can be referenced inline.
 func (v *Vault) Set(name, value string) error {
-	if !validSecretNameRe.MatchString(name) {
-		return fmt.Errorf("invalid secret name %q: must match [A-Za-z0-9_.-]+", name)
+	if err := ValidateName(name); err != nil {
+		return err
 	}
 	return v.withWriteLock(func() error {
 		m, err := v.loadMap()
@@ -387,17 +408,24 @@ func (v *Vault) ResolveValue(rawVal string) (string, error) {
 //     "secret://github_pat"), the full secret value is returned directly.
 //   - Otherwise, inline occurrences matching [inlineSecretRefRe] are replaced
 //     in place (e.g., "Bearer secret://token").
+func lookupResolvableSecret(ref, fieldName, secretName string, m map[string]string) (string, error) {
+	if IsReservedName(secretName) {
+		return "", fmt.Errorf("secret reference %q for key %q targets reserved internal key", ref, fieldName)
+	}
+	val, ok := m[secretName]
+	if !ok {
+		return "", fmt.Errorf("unresolved secret reference %q for key %q", ref, fieldName)
+	}
+	return val, nil
+}
+
 func resolveStringWithMap(fieldName, rawVal string, m map[string]string) (string, error) {
 	if !strings.Contains(rawVal, SecretPrefix) {
 		return rawVal, nil
 	}
 	if strings.HasPrefix(rawVal, SecretPrefix) && strings.Count(rawVal, SecretPrefix) == 1 && !strings.ContainsAny(rawVal, " \t\r\n") {
 		secretName := strings.TrimPrefix(rawVal, SecretPrefix)
-		val, ok := m[secretName]
-		if !ok {
-			return "", fmt.Errorf("unresolved secret reference %q for key %q", rawVal, fieldName)
-		}
-		return val, nil
+		return lookupResolvableSecret(rawVal, fieldName, secretName, m)
 	}
 
 	if strings.Count(rawVal, SecretPrefix) != len(inlineSecretRefRe.FindAllStringIndex(rawVal, -1)) {
@@ -410,9 +438,9 @@ func resolveStringWithMap(fieldName, rawVal string, m map[string]string) (string
 			return match
 		}
 		name := strings.TrimPrefix(match, SecretPrefix)
-		val, ok := m[name]
-		if !ok {
-			resolveErr = fmt.Errorf("unresolved secret reference %q for key %q", match, fieldName)
+		val, err := lookupResolvableSecret(match, fieldName, name, m)
+		if err != nil {
+			resolveErr = err
 			return match
 		}
 		return val

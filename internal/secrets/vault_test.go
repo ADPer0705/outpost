@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -248,5 +249,48 @@ func TestVaultHardeningAndErrorPaths(t *testing.T) {
 	}
 	if _, err := vCorrupt.Get("anything"); err == nil {
 		t.Fatal("expected error for invalid nonce length, got nil")
+	}
+}
+
+func TestVaultReservedPrefixBlockedInResolve(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "master.key")
+	vaultPath := filepath.Join(dir, "secrets.enc")
+
+	if err := GenerateMasterKey(keyPath); err != nil {
+		t.Fatalf("GenerateMasterKey: %v", err)
+	}
+	v, err := OpenVault(keyPath, vaultPath)
+	if err != nil {
+		t.Fatalf("OpenVault: %v", err)
+	}
+	if err := v.InitEmpty(); err != nil {
+		t.Fatalf("InitEmpty: %v", err)
+	}
+	if err := v.Set("__outpost_totp_secret", "JBSWY3DPEHPK3PXP"); err != nil {
+		t.Fatalf("Set reserved key: %v", err)
+	}
+
+	if !IsReservedName("__outpost_totp_secret") || IsReservedName("github_pat") {
+		t.Fatalf("unexpected IsReservedName results")
+	}
+	if err := ValidateName("ok_key-1.2"); err != nil {
+		t.Fatalf("ValidateName valid failed: %v", err)
+	}
+	if err := ValidateName("bad/key"); err == nil {
+		t.Fatalf("ValidateName invalid succeeded, want error")
+	}
+
+	// Direct Vault.Get still works for internal subsystems (e.g., HITL TOTP).
+	if got, err := v.Get("__outpost_totp_secret"); err != nil || got != "JBSWY3DPEHPK3PXP" {
+		t.Fatalf("Get reserved key = (%q, %v)", got, err)
+	}
+
+	// Standalone and inline secret:// resolution must refuse reserved keys.
+	if _, err := v.ResolveValue("secret://__outpost_totp_secret"); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("expected reserved key error on standalone ResolveValue, got: %v", err)
+	}
+	if _, err := v.ResolveMap(map[string]string{"Auth": "Bearer secret://__outpost_totp_secret"}); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("expected reserved key error on inline ResolveMap, got: %v", err)
 	}
 }

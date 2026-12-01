@@ -19,6 +19,9 @@
 // AES-256-GCM using a 32-byte hex-encoded master key (0600 file permissions,
 // 0700 parent directory). Writes are atomic via `<vaultPath>.tmp` + rename.
 // Domain-specific subkeys are derived via HKDF-SHA256 ([Vault.DeriveSubkey]).
+// Upstream `secret://` resolution ([Vault.ResolveMap], [Vault.ResolveValue])
+// refuses keys starting with [ReservedPrefix] (`__outpost_`) so internal secrets
+// such as the HITL TOTP seed cannot be exfiltrated into upstream environments.
 //
 // # Disk-backed design & concurrency
 //
