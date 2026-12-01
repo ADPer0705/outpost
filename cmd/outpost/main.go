@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,7 +18,7 @@ func main() {
 
 // run executes the root Cobra command from [cli.NewRootCmd] with args, ver, stdout, and stderr, returning process exit code 0 on success or 1 on error.
 //
-// When [cli.GlobalOpts].JSON is set, errors are encoded to stdout as `{"error": "..."}`; otherwise errors are formatted to stderr as `error: ...`.
+// When [cli.GlobalOpts].JSON is set, errors are encoded to stdout as `{"error": "..."}` (unless the command returned a silent [*cli.ExitError] after writing its own structured JSON); otherwise errors are formatted to stderr as `error: ...`.
 // Thus, when a human is running outpost in cli, a pipe would still show the error on the terminal, and an agent running outpost --json will still get the errors through stdout.
 func run(args []string, ver string, stdout, stderr io.Writer) int {
 	cmd := cli.NewRootCmd(ver)
@@ -25,6 +26,14 @@ func run(args []string, ver string, stdout, stderr io.Writer) int {
 	cmd.SetOut(stdout)
 	cmd.SetErr(stderr)
 	if err := cmd.Execute(); err != nil {
+		code := 1
+		var exitErr *cli.ExitError
+		if errors.As(err, &exitErr) {
+			code = exitErr.Code
+			if exitErr.Silent {
+				return code
+			}
+		}
 		if cli.GlobalOpts.JSON {
 			enc := json.NewEncoder(stdout)
 			enc.SetEscapeHTML(false)
@@ -33,7 +42,7 @@ func run(args []string, ver string, stdout, stderr io.Writer) int {
 		} else {
 			_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		}
-		return 1
+		return code
 	}
 	return 0
 }

@@ -103,7 +103,7 @@ func NewRootCmd(version string) *cobra.Command {
 
 	root.AddCommand(
 		newVersionCmd(), // Print build version
-		newInitCmd(),
+		newInitCmd(),    // Initialize Outpost config, audit & secrets
 		newDoctorCmd(),
 		newAuditConfigCmd(),
 		newReloadCmd(),
@@ -128,6 +128,24 @@ func NewRootCmd(version string) *cobra.Command {
 }
 
 // --- Shared CLI helpers ---
+
+// ExitError signals a non-zero process exit code from a subcommand. When
+// Silent is true, the caller already rendered structured output (such as a
+// `--json` report) and top-level entrypoint formatting should be skipped.
+type ExitError struct {
+	Code   int
+	Err    error
+	Silent bool
+}
+
+func (e *ExitError) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	return fmt.Sprintf("exit status %d", e.Code)
+}
+
+func (e *ExitError) Unwrap() error { return e.Err }
 
 // printJSONTo encodes v as 2-space indented JSON with HTML escaping disabled to
 // w, returning any encoding or write error. Used by subcommands via

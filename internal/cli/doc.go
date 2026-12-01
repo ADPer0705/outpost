@@ -78,13 +78,16 @@
 // Empty list results normalize `nil` slices to `[]` rather than `null`.
 //
 // `SilenceUsage` and `SilenceErrors` are enabled on the root command so
-// `cmd/outpost` formats errors cleanly once. Three commands have special
-// output behavior on `--json`:
+// `cmd/outpost` formats errors cleanly once. Commands with special output
+// behavior on `--json`:
 //   - `audit tail --json` emits sequential pretty-printed [audit.Event] JSON
 //     objects, one per event as records arrive.
-//   - `doctor --json`, `audit-config --strict --json`, and `audit verify --json`
-//     write their structured JSON report before returning an error on failed
-//     checks, so `cmd/outpost` also emits a trailing `{"error": "..."}` object.
+//   - `doctor --json` writes its structured JSON report (`{"healthy": ...,
+//     "checks": [...]}`) and returns a silent [ExitError] on failed checks so
+//     only that single JSON object is emitted on `stdout`.
+//   - `audit-config --strict --json` and `audit verify --json` write their
+//     structured JSON report before returning an error on failed checks, so
+//     `cmd/outpost` also emits a trailing `{"error": "..."}` object.
 //
 // # Socket and config resolution
 //

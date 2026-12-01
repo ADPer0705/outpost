@@ -94,4 +94,24 @@ func TestRunEntrypoint(t *testing.T) {
 			t.Fatalf("expected non-empty error field in %+v", payload)
 		}
 	})
+
+	t.Run("doctor_json_failure_emits_single_json_document", func(t *testing.T) {
+		code, stdout, stderr := runCase(t, []string{"--json", "--config", "/nonexistent/outpost.yaml", "doctor"})
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1", code)
+		}
+		if stderr != "" {
+			t.Fatalf("unexpected stderr in json mode: %q", stderr)
+		}
+
+		var payload struct {
+			Healthy bool `json:"healthy"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+			t.Fatalf("expected single JSON document on stdout, got Unmarshal error %v\nraw:\n%s", err, stdout)
+		}
+		if payload.Healthy {
+			t.Fatalf("expected healthy=false, got %+v", payload)
+		}
+	})
 }
