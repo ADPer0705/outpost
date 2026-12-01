@@ -134,22 +134,43 @@ func TestControlPlaneCommands(t *testing.T) {
 		t.Fatalf("expected reload error, got: %v", err)
 	}
 
-	// approvals ls, approve, deny
+	// approvals ls, bare approvals, approve, deny
 	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "approvals", "ls")
 	if err != nil || !strings.Contains(out, "[OTP REQUIRED]") {
 		t.Fatalf("approvals ls failed: out=%q err=%v", out, err)
+	}
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "approvals")
+	if err != nil || !strings.Contains(out, "[OTP REQUIRED]") {
+		t.Fatalf("bare approvals failed: out=%q err=%v", out, err)
+	}
+	if _, _, err = runCLI(t, "", "--config", ws.cfgPath, "approvals", "ls", "extra"); err == nil {
+		t.Fatalf("expected approvals ls with extra arg to fail")
 	}
 	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--json", "approvals", "ls")
 	if err != nil || !strings.Contains(out, `"approvals"`) {
 		t.Fatalf("approvals ls --json failed: out=%q err=%v", out, err)
 	}
+	if _, _, err = runCLI(t, "", "--config", ws.cfgPath, "approve", "   "); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		t.Fatalf("expected blank approve id to fail, got: %v", err)
+	}
+	if _, _, err = runCLI(t, "", "--config", ws.cfgPath, "deny", "   "); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		t.Fatalf("expected blank deny id to fail, got: %v", err)
+	}
 	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--json", "approve", "apr-1", "--otp", "654321")
 	if err != nil || !strings.Contains(out, `"status": "approved"`) {
 		t.Fatalf("approve --json failed: out=%q err=%v", out, err)
 	}
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "approve", " apr-1 ", "--otp", " 654321 ")
+	if err != nil || strings.TrimSpace(out) != "Approved apr-1" {
+		t.Fatalf("approve with whitespace failed: out=%q err=%v", out, err)
+	}
 	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--json", "deny", "apr-1", "--reason", "too risky")
 	if err != nil || !strings.Contains(out, `"status": "denied"`) {
 		t.Fatalf("deny --json failed: out=%q err=%v", out, err)
+	}
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "deny", " apr-1 ", "--reason", " too risky ")
+	if err != nil || strings.TrimSpace(out) != "Denied apr-1" {
+		t.Fatalf("deny with whitespace failed: out=%q err=%v", out, err)
 	}
 	ctrl.mu.Lock()
 	ctrl.approvals = nil
@@ -249,6 +270,11 @@ func TestTOTPInitCommand(t *testing.T) {
 	}
 	if !strings.Contains(out, "Stored TOTP secret") {
 		t.Fatalf("unexpected totp init text output:\n%s", out)
+	}
+
+	// 4. Reject stray positional arguments.
+	if _, _, err = runCLI(t, "", "--config", ws.cfgPath, "totp", "init", "extra"); err == nil {
+		t.Fatalf("expected totp init with extra arg to fail")
 	}
 }
 
