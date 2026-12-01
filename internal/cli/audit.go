@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os/signal"
 	"path/filepath"
@@ -12,6 +13,12 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// newAuditCmd builds `outpost audit` with `tail [-n] [-f]` (live/buffered
+// audit log streaming via [control.Client.StreamAudit] over
+// [resolveSocketPath], cancelling cleanly on `SIGINT`/`SIGTERM`) and
+// `verify [--file] [--pub]` (offline Ed25519 signature and hash-chain
+// verification via [audit.LoadPublicKey] and [audit.VerifyChain]). Registered
+// in [NewRootCmd].
 func newAuditCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "audit",
@@ -26,22 +33,28 @@ func newAuditCmd() *cobra.Command {
 	tailCmd := &cobra.Command{
 		Use:   "tail",
 		Short: "Print recent audit entries or follow live tool calls",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+			baseCtx := cmd.Context()
+			if baseCtx == nil {
+				baseCtx = context.Background()
+			}
+			ctx, stop := signal.NotifyContext(baseCtx, syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
-			client := control.NewClient(GlobalOpts.SocketPath)
+			out := cmd.OutOrStdout()
+			client := control.NewClient(resolveSocketPath(cmd))
 			return client.StreamAudit(ctx, lines, follow, func(ev audit.Event) error {
 				if GlobalOpts.JSON {
-					return PrintJSON(ev)
+					return printJSONTo(out, ev)
 				}
 				ts := ev.Timestamp.Local().Format("15:04:05.000")
 				qualified := ev.Upstream + "__" + ev.Tool
 				if ev.Reason != "" {
-					fmt.Printf("%s  %-7s  [%-14s]  %-32s (%dms)  %s\n",
+					cmd.Printf("%s  %-7s  [%-14s]  %-32s (%dms)  %s\n",
 						ts, ev.Verdict, ev.ClientID, qualified, ev.DurationMs, ev.Reason)
 				} else {
-					fmt.Printf("%s  %-7s  [%-14s]  %-32s (%dms)\n",
+					cmd.Printf("%s  %-7s  [%-14s]  %-32s (%dms)\n",
 						ts, ev.Verdict, ev.ClientID, qualified, ev.DurationMs)
 				}
 				return nil
@@ -59,6 +72,7 @@ func newAuditCmd() *cobra.Command {
 	verifyCmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Cryptographically verify Ed25519 signatures and hash chain of audit.jsonl",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load(GlobalOpts.ConfigPath)
 			if err != nil && (logFile == "" || pubFile == "") {
@@ -81,15 +95,18 @@ func newAuditCmd() *cobra.Command {
 			count, err := audit.VerifyChain(logFile, pub)
 			if err != nil {
 				if GlobalOpts.JSON {
-					_ = PrintJSON(map[string]any{"valid": false, "verified_events": count, "error": err.Error()})
+					if jErr := printJSONTo(cmd.OutOrStdout(), map[string]any{"valid": false, "verified_events": count, "error": err.Error()}); jErr != nil {
+						return fmt.Errorf("%w (write json: %v)", err, jErr)
+					}
+					return &ExitError{Code: 1, Err: err, Silent: true}
 				}
 				return err
 			}
 
 			if GlobalOpts.JSON {
-				return PrintJSON(map[string]any{"valid": true, "verified_events": count, "file": logFile})
+				return printJSONTo(cmd.OutOrStdout(), map[string]any{"valid": true, "verified_events": count, "file": logFile})
 			}
-			fmt.Printf("Audit chain verified OK (%d events in %s)\n", count, logFile)
+			cmd.Printf("Audit chain verified OK (%d events in %s)\n", count, logFile)
 			return nil
 		},
 	}

@@ -19,7 +19,7 @@
 //     `approve`, `deny`, `session`).
 //   - `internal/config` ([config.Load], [config.Save], [config.DefaultConfig],
 //     [config.ExpandPath]): loads, validates, and updates `outpost.yaml`
-//     (`init`, `doctor`, `audit-config`, `audit verify`, `client`, `secret`,
+//     (`init`, `doctor`, `preflight`, `audit verify`, `client`, `secret`,
 //     `totp init`, `policy check`, offline `tofu`, and `resolveSocketPath`).
 //   - `internal/secrets` ([secrets.GenerateMasterKey], [secrets.OpenVault],
 //     [secrets.Vault]): manages the `0600` master key and AES-256-GCM encrypted
@@ -29,7 +29,7 @@
 //     keys, formats streamed events, and verifies hash chains (`init`,
 //     `audit tail`, `audit verify`).
 //   - `internal/preflight` ([preflight.CheckConfig], [preflight.CheckMCPJSON],
-//     [preflight.HasCritical]): runs static security checks (`audit-config`).
+//     [preflight.HasCritical]): runs static security checks (`preflight`).
 //   - `internal/tofu` ([tofu.OpenStore], [tofu.Store]): offline fallback access
 //     to `tofu.json` (`tofu`) when the daemon control socket is unreachable.
 //   - `internal/hitl` ([hitl.GenerateTOTPSecret], [hitl.FormatOTPAuthURI],
@@ -55,7 +55,7 @@
 //     `tofu ls|trust|revoke|reset` (live-first, falling back to `tofu.json`
 //     only when the daemon socket is unreachable).
 //   - Local and offline commands (no running daemon required):
-//     `init [--force]`, `doctor`, `audit-config [--strict] [--mcp-json]`,
+//     `init [--force]`, `doctor`, `preflight [--strict] [--mcp-json]`,
 //     `audit verify [--file] [--pub]`, `client add|ls|rm`,
 //     `secret set|ls|rm`, `totp init [--force]`,
 //     `policy check <client> <upstream> <tool>`, `models ls|pull`, `version`,
@@ -82,12 +82,9 @@
 // behavior on `--json`:
 //   - `audit tail --json` emits sequential pretty-printed [audit.Event] JSON
 //     objects, one per event as records arrive.
-//   - `doctor --json` writes its structured JSON report (`{"healthy": ...,
-//     "checks": [...]}`) and returns a silent [ExitError] on failed checks so
-//     only that single JSON object is emitted on `stdout`.
-//   - `audit-config --strict --json` and `audit verify --json` write their
-//     structured JSON report before returning an error on failed checks, so
-//     `cmd/outpost` also emits a trailing `{"error": "..."}` object.
+//   - `doctor --json`, `preflight --strict --json`, and `audit verify --json`
+//     write their structured JSON report and return a silent [ExitError] on
+//     failed checks so only that single JSON object is emitted on `stdout`.
 //
 // # Socket and config resolution
 //
