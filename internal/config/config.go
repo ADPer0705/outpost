@@ -80,11 +80,11 @@ type AuthConfig struct {
 // Used by internal/ingress (constant-time SHA-256 bearer matching against
 // `TokenHash`, formatted as `"sha256:<hex>"`), internal/interceptor
 // ([EvaluatePolicyWithTier] looking up `PolicyProfile`), and `outpost client`
-// CLI commands.
+// CLI commands (`TokenHash` carries `json:"-"` so JSON output omits hashes).
 type ClientConfig struct {
-	ID            string `yaml:"id"`
-	TokenHash     string `yaml:"token_hash"`
-	PolicyProfile string `yaml:"policy_profile"`
+	ID            string `yaml:"id" json:"id"`
+	TokenHash     string `yaml:"token_hash" json:"-"`
+	PolicyProfile string `yaml:"policy_profile" json:"policy_profile"`
 }
 
 // UpstreamConfig defines a downstream MCP server, its transport (`"stdio"` or

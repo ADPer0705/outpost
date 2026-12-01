@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -356,5 +357,23 @@ func TestConfigValidate(t *testing.T) {
 				t.Fatalf("Validate() err = %v, want substring %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestClientConfigJSONTags(t *testing.T) {
+	raw, err := json.Marshal(ClientConfig{
+		ID:            "agent1",
+		TokenHash:     "sha256:secret_digest",
+		PolicyProfile: "dev-standard",
+	})
+	if err != nil {
+		t.Fatalf("json.Marshal(ClientConfig): %v", err)
+	}
+	got := string(raw)
+	if !strings.Contains(got, `"id":"agent1"`) || !strings.Contains(got, `"policy_profile":"dev-standard"`) {
+		t.Fatalf("expected snake_case JSON tags, got %s", got)
+	}
+	if strings.Contains(got, "secret_digest") || strings.Contains(got, "TokenHash") || strings.Contains(got, "token_hash") {
+		t.Fatalf("TokenHash leaked in ClientConfig JSON: %s", got)
 	}
 }
