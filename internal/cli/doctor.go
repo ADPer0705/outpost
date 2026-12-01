@@ -38,9 +38,10 @@ type checkResult struct {
 //   - host sandbox (`bwrap` binary and unprivileged user namespace execution),
 //   - kernel Landlock ABI support via [sandbox.LandlockABIVersion],
 //   - configuration load via [config.Load],
-//   - `0600` `master.key` and `secrets.enc` permissions plus vault decryption via [secrets.OpenVault],
-//   - `0600` `audit.key` permissions and `audit.pub` existence when audit signing is enabled, and
-//   - ONNX detector binary/model readiness via [detector.Resolve] when `security.detector.enabled` is true.
+//   - `0600` `master.key` and `secrets.enc` perm & vault decryption
+//     via [secrets.OpenVault],
+//   - `0600` `audit.key` permissions and `audit.pub` existence, and
+//   - ONNX detector binary/model readiness via [detector.Resolve].
 //
 // Registered in [NewRootCmd].
 func newDoctorCmd() *cobra.Command {
