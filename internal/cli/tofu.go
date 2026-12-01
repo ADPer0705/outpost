@@ -1,8 +1,14 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"net"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/control"
@@ -11,10 +17,41 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// isDaemonUnreachableError reports whether err from [control.Client] reflects
+// a transport/socket dial failure rather than an HTTP error returned by a live
+// daemon. Used by [newTOFUCmd] so offline `tofu.json` fallback only runs when
+// the control socket is unreachable.
+func isDaemonUnreachableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return true
+	}
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
+// openOfflineTOFUStore opens the on-disk HMAC-authenticated [tofu.Store]
+// directly from [GlobalOpts].ConfigPath using an HKDF-derived 32-byte subkey
+// (`"outpost-tofu-hmac-v2"`) from the configured [secrets.Vault]. Used by
+// [newTOFUCmd] as an offline fallback when the daemon socket is unreachable;
+// rejects disabled TOFU configurations or empty store paths to prevent silent
+// in-memory mutations.
 func openOfflineTOFUStore() (*tofu.Store, error) {
 	cfg, err := config.Load(GlobalOpts.ConfigPath)
 	if err != nil {
 		return nil, err
+	}
+	if !config.BoolVal(cfg.Security.TOFU.Enabled, true) {
+		return nil, errors.New("TOFU store is disabled")
+	}
+	storePath := config.ExpandPath(cfg.Security.TOFU.StorePath)
+	if storePath == "" && cfg.Observability.AuditLog != "" {
+		storePath = filepath.Join(filepath.Dir(config.ExpandPath(cfg.Observability.AuditLog)), "tofu.json")
+	}
+	if strings.TrimSpace(storePath) == "" {
+		return nil, errors.New("TOFU store path is not configured (set security.tofu.store_path or observability.audit_log)")
 	}
 	vault, err := secrets.OpenVault(
 		config.ExpandPath(cfg.Secrets.MasterKeyPath),
@@ -27,51 +64,93 @@ func openOfflineTOFUStore() (*tofu.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	storePath := config.ExpandPath(cfg.Security.TOFU.StorePath)
-	if storePath == "" && cfg.Observability.AuditLog != "" {
-		storePath = filepath.Join(filepath.Dir(config.ExpandPath(cfg.Observability.AuditLog)), "tofu.json")
-	}
 	return tofu.OpenStore(storePath, hmacKey, cfg.Security.TOFU.PinNewAsQuarantined)
 }
 
+// newTOFUCmd builds `outpost tofu` (`ls`, `trust <upstream__tool>`,
+// `revoke <upstream__tool>`, `reset [upstream]`). Each subcommand queries the
+// live daemon first via [control.Client] over [resolveSocketPath], falling
+// back to [openOfflineTOFUStore] only when [isDaemonUnreachableError] is true
+// (wrapping both errors with `%w`). `ls` rejects positional arguments via
+// [cobra.NoArgs] and sorts pins by `(Upstream, Tool)`; `reset` rejects an
+// empty explicit `[upstream]` argument so an empty variable cannot wipe all
+// pins. Registered in [NewRootCmd].
 func newTOFUCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tofu",
 		Short: "Inspect and manage TOFU tool pins and rug-pull quarantines",
 	}
 
+	runWithOfflineFallback := func(
+		c *cobra.Command,
+		liveFn func(*control.Client) error,
+		offlineFn func(*tofu.Store) error,
+	) error {
+		client := control.NewClient(resolveSocketPath(c))
+		err := liveFn(client)
+		if err == nil {
+			return nil
+		}
+		if !isDaemonUnreachableError(err) {
+			return err
+		}
+		st, sErr := openOfflineTOFUStore()
+		if sErr != nil {
+			return fmt.Errorf("%w (offline fallback: %w)", err, sErr)
+		}
+		return offlineFn(st)
+	}
+
 	lsCmd := &cobra.Command{
 		Use:   "ls",
 		Short: "List pinned tools and quarantine status",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var pins []control.TOFUPin
-			client := control.NewClient(GlobalOpts.SocketPath)
-			if live, err := client.ListTOFU(); err == nil {
-				pins = live
-			} else {
-				st, err := openOfflineTOFUStore()
-				if err != nil {
-					return err
-				}
-				for _, r := range st.List() {
-					pins = append(pins, control.TOFUPin{
-						Upstream:         r.Upstream,
-						Tool:             r.Tool,
-						Status:           r.Status,
-						CanonicalHash:    r.CanonicalHash,
-						Tier:             string(r.Tier),
-						ExfilSink:        r.ExfilSink,
-						LyingHint:        r.LyingHint,
-						QuarantineReason: r.QuarantineReason,
-					})
-				}
+			pins := []control.TOFUPin{}
+			err := runWithOfflineFallback(
+				cmd,
+				func(client *control.Client) error {
+					live, lErr := client.ListTOFU()
+					if lErr != nil {
+						return lErr
+					}
+					if live != nil {
+						pins = live
+					}
+					return nil
+				},
+				func(st *tofu.Store) error {
+					for _, r := range st.List() {
+						pins = append(pins, control.TOFUPin{
+							Upstream:         r.Upstream,
+							Tool:             r.Tool,
+							Status:           r.Status,
+							CanonicalHash:    r.CanonicalHash,
+							Tier:             string(r.Tier),
+							ExfilSink:        r.ExfilSink,
+							LyingHint:        r.LyingHint,
+							QuarantineReason: r.QuarantineReason,
+						})
+					}
+					return nil
+				},
+			)
+			if err != nil {
+				return err
 			}
 
+			slices.SortFunc(pins, func(a, b control.TOFUPin) int {
+				if c := strings.Compare(a.Upstream, b.Upstream); c != 0 {
+					return c
+				}
+				return strings.Compare(a.Tool, b.Tool)
+			})
+
 			if GlobalOpts.JSON {
-				return PrintJSON(map[string]any{"pins": pins})
+				return printJSONTo(cmd.OutOrStdout(), map[string]any{"pins": pins})
 			}
 			if len(pins) == 0 {
-				fmt.Println("No TOFU tool pins recorded.")
+				cmd.Println("No TOFU tool pins recorded.")
 				return nil
 			}
 			for _, p := range pins {
@@ -79,12 +158,12 @@ func newTOFUCmd() *cobra.Command {
 				if len(hashShort) > 12 {
 					hashShort = hashShort[:12]
 				}
-				fmt.Printf("%-32s status=%-11s tier=%-18s sink=%-5v hash=%s",
+				cmd.Printf("%-32s status=%-11s tier=%-18s sink=%-5v hash=%s",
 					p.Upstream+"__"+p.Tool, p.Status, p.Tier, p.ExfilSink, hashShort)
 				if p.QuarantineReason != "" {
-					fmt.Printf("  (%s)", p.QuarantineReason)
+					cmd.Printf("  (%s)", p.QuarantineReason)
 				}
-				fmt.Println()
+				cmd.Println()
 			}
 			return nil
 		},
@@ -95,20 +174,22 @@ func newTOFUCmd() *cobra.Command {
 		Short: "Approve a quarantined tool definition",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := control.NewClient(GlobalOpts.SocketPath)
-			if err := client.ApproveTOFU(args[0]); err != nil {
-				st, sErr := openOfflineTOFUStore()
-				if sErr != nil {
-					return err
-				}
-				if aErr := st.Approve(args[0]); aErr != nil {
-					return aErr
-				}
+			toolID := strings.TrimSpace(args[0])
+			if toolID == "" {
+				return errors.New("tool identifier must not be empty")
+			}
+			err := runWithOfflineFallback(
+				cmd,
+				func(client *control.Client) error { return client.ApproveTOFU(toolID) },
+				func(st *tofu.Store) error { return st.Approve(toolID) },
+			)
+			if err != nil {
+				return err
 			}
 			if GlobalOpts.JSON {
-				return PrintJSON(map[string]string{"status": "trusted", "tool": args[0]})
+				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "trusted", "tool": toolID})
 			}
-			fmt.Printf("Trusted %s\n", args[0])
+			cmd.Printf("Trusted %s\n", toolID)
 			return nil
 		},
 	}
@@ -118,20 +199,22 @@ func newTOFUCmd() *cobra.Command {
 		Short: "Quarantine a pinned tool",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := control.NewClient(GlobalOpts.SocketPath)
-			if err := client.RevokeTOFU(args[0]); err != nil {
-				st, sErr := openOfflineTOFUStore()
-				if sErr != nil {
-					return err
-				}
-				if rErr := st.Revoke(args[0]); rErr != nil {
-					return rErr
-				}
+			toolID := strings.TrimSpace(args[0])
+			if toolID == "" {
+				return errors.New("tool identifier must not be empty")
+			}
+			err := runWithOfflineFallback(
+				cmd,
+				func(client *control.Client) error { return client.RevokeTOFU(toolID) },
+				func(st *tofu.Store) error { return st.Revoke(toolID) },
+			)
+			if err != nil {
+				return err
 			}
 			if GlobalOpts.JSON {
-				return PrintJSON(map[string]string{"status": "quarantined", "tool": args[0]})
+				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "quarantined", "tool": toolID})
 			}
-			fmt.Printf("Quarantined %s\n", args[0])
+			cmd.Printf("Quarantined %s\n", toolID)
 			return nil
 		},
 	}
@@ -143,25 +226,26 @@ func newTOFUCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			upstream := ""
 			if len(args) == 1 {
-				upstream = args[0]
+				upstream = strings.TrimSpace(args[0])
+				if upstream == "" {
+					return errors.New("upstream name must not be empty when specified")
+				}
 			}
-			client := control.NewClient(GlobalOpts.SocketPath)
-			if err := client.ResetTOFU(upstream); err != nil {
-				st, sErr := openOfflineTOFUStore()
-				if sErr != nil {
-					return err
-				}
-				if rErr := st.Reset(upstream); rErr != nil {
-					return rErr
-				}
+			err := runWithOfflineFallback(
+				cmd,
+				func(client *control.Client) error { return client.ResetTOFU(upstream) },
+				func(st *tofu.Store) error { return st.Reset(upstream) },
+			)
+			if err != nil {
+				return err
 			}
 			if GlobalOpts.JSON {
-				return PrintJSON(map[string]string{"status": "reset", "upstream": upstream})
+				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "reset", "upstream": upstream})
 			}
 			if upstream == "" {
-				fmt.Println("Reset all TOFU pins.")
+				cmd.Println("Reset all TOFU pins.")
 			} else {
-				fmt.Printf("Reset TOFU pins for %s.\n", upstream)
+				cmd.Printf("Reset TOFU pins for %s.\n", upstream)
 			}
 			return nil
 		},
