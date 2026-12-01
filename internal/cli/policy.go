@@ -1,13 +1,21 @@
 package cli
 
 import (
-	"fmt"
+	"errors"
+	"strings"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/spf13/cobra"
 )
 
+// newPolicyCmd builds `outpost policy` (`check <client-id> <upstream> <tool>`),
+// trimming and requiring non-empty positional arguments, loading `outpost.yaml`
+// offline via [config.Load], and evaluating static access rules via
+// [interceptor.EvaluatePolicy] (`ALLOW`, `ASK`, or `DENY`, or JSON
+// `PolicyCheckResponse`). Because evaluation is offline without live MCP
+// discovery, runtime compiled `BlastRadius` (`max_tier`) limits are not
+// enforced. Registered in [NewRootCmd].
 func newPolicyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "policy",
@@ -19,13 +27,20 @@ func newPolicyCmd() *cobra.Command {
 		Short: "Dry-run a tool call against configured policy rules",
 		Args:  cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			clientID := strings.TrimSpace(args[0])
+			upstream := strings.TrimSpace(args[1])
+			tool := strings.TrimSpace(args[2])
+			if clientID == "" || upstream == "" || tool == "" {
+				return errors.New("client-id, upstream, and tool must not be empty")
+			}
+
 			cfg, err := config.Load(GlobalOpts.ConfigPath)
 			if err != nil {
 				return err
 			}
-			res := interceptor.EvaluatePolicy(cfg, args[0], args[1], args[2])
+			res := interceptor.EvaluatePolicy(cfg, clientID, upstream, tool)
 			if GlobalOpts.JSON {
-				return PrintJSON(res)
+				return printJSONTo(cmd.OutOrStdout(), res)
 			}
 			verdict := "DENY"
 			if res.Action == "ask" {
@@ -33,7 +48,7 @@ func newPolicyCmd() *cobra.Command {
 			} else if res.Allowed {
 				verdict = "ALLOW"
 			}
-			fmt.Printf("%s  (profile=%s, rule=%s, reason=%s)\n", verdict, res.Profile, res.Rule, res.Reason)
+			cmd.Printf("%s  (profile=%s, rule=%s, reason=%s)\n", verdict, res.Profile, res.Rule, res.Reason)
 			return nil
 		},
 	}

@@ -264,6 +264,21 @@ func TestPolicyCheckCommand(t *testing.T) {
 	if !resp.Allowed || resp.Action != "allow" || resp.Profile != "custom" {
 		t.Fatalf("unexpected PolicyCheckResponse: %+v", resp)
 	}
+
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "policy", "check", " dev-box ", " fs ", " read_file ")
+	if err != nil || !strings.HasPrefix(out, "ALLOW ") {
+		t.Fatalf("expected trimmed args to succeed with ALLOW, got out=%q err=%v", out, err)
+	}
+	for _, badArgs := range [][]string{
+		{"policy", "check", "  ", "fs", "read_file"},
+		{"policy", "check", "dev-box", "", "read_file"},
+		{"policy", "check", "dev-box", "fs", "   "},
+	} {
+		args := append([]string{"--config", ws.cfgPath}, badArgs...)
+		if _, _, err := runCLI(t, "", args...); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+			t.Fatalf("expected empty arg error for %v, got: %v", badArgs, err)
+		}
+	}
 }
 
 func TestSecretCommand(t *testing.T) {
