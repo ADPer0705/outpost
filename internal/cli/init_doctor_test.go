@@ -417,4 +417,45 @@ func TestDoctorCommand(t *testing.T) {
 			t.Fatalf("expected write error to propagate, got: %v", err)
 		}
 	})
+
+	t.Run("vault_perms_missing_audit_pub_and_exit_error", func(t *testing.T) {
+		ws := initTestWorkspace(t)
+		binDir := t.TempDir()
+		writeMockExecutable(t, binDir, "bwrap", "#!/bin/sh\nexit 0\n")
+		t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+		if err := os.Chmod(ws.vaultPath, 0o644); err != nil {
+			t.Fatalf("Chmod(vaultPath): %v", err)
+		}
+		if err := os.Remove(ws.auditPub); err != nil {
+			t.Fatalf("Remove(auditPub): %v", err)
+		}
+
+		out, _, err := runCLI(t, "", "--config", ws.cfgPath, "--json", "doctor")
+		var exitErr *ExitError
+		if !errors.As(err, &exitErr) || !exitErr.Silent || exitErr.Code != 1 {
+			t.Fatalf("expected silent ExitError(1), got: %T %v", err, err)
+		}
+
+		var payload struct {
+			Healthy bool          `json:"healthy"`
+			Checks  []checkResult `json:"checks"`
+		}
+		if uErr := json.Unmarshal([]byte(out), &payload); uErr != nil {
+			t.Fatalf("unmarshal doctor JSON: %v\nraw:\n%s", uErr, out)
+		}
+		if payload.Healthy {
+			t.Fatalf("expected healthy=false, got %+v", payload)
+		}
+		byName := make(map[string]checkResult, len(payload.Checks))
+		for _, c := range payload.Checks {
+			byName[c.Name] = c
+		}
+		if v, ok := byName["secret_vault"]; !ok || v.OK || !strings.Contains(v.Detail, "insecure permissions 644") {
+			t.Fatalf("unexpected secret_vault check: %+v", v)
+		}
+		if p, ok := byName["audit_pub"]; !ok || p.OK {
+			t.Fatalf("expected failing audit_pub check, got: %+v", p)
+		}
+	})
 }
