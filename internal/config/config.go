@@ -1,10 +1,14 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -386,30 +390,167 @@ func ExpandPath(p string) string {
 	return os.ExpandEnv(p)
 }
 
-// Load reads the YAML file at path (after [ExpandPath]), unmarshals it into a
-// [Config], and normalizes nil `Upstreams` and `Policies` maps to non-nil empty
-// maps.
+// Load reads the YAML file at path (after [ExpandPath]), decodes it into a
+// [Config], normalizes nil `Upstreams` and `Policies` maps to non-nil empty
+// maps, and validates schema/cross-reference invariants via [Config.Validate].
 //
 // Used by internal/daemon (at boot and `Reload`) and internal/cli commands
 // (`client`, `policy`, `secret`, `tofu`, `doctor`, `audit`, `audit-config`).
-// Unknown YAML fields are tolerated by default; path values inside the returned
-// struct remain unexpanded.
+//
+// Unknown YAML fields are caught during decoding ([yaml.Decode]).
+// Path values inside the returned struct remain unexpanded.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(ExpandPath(path))
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("parse config yaml: %w", err)
+
+	// fail on unknown fields
+	if len(bytes.TrimSpace(data)) > 0 {
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true)
+		if err := dec.Decode(&cfg); err != nil {
+			return nil, fmt.Errorf("parse config yaml: %w", err)
+		}
 	}
+
 	if cfg.Upstreams == nil {
 		cfg.Upstreams = make(map[string]UpstreamConfig)
 	}
 	if cfg.Policies == nil {
 		cfg.Policies = make(map[string]PolicyProfile)
 	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
+}
+
+// Validate checks structural, enum, duration, and cross-reference invariants
+// across c without making security-severity judgments (which belong in
+// internal/preflight).
+func (c *Config) Validate() error {
+	if c == nil {
+		return fmt.Errorf("config is nil")
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(c.Upstreams)) {
+		if strings.TrimSpace(name) == "" || strings.Contains(name, "__") {
+			return fmt.Errorf("invalid upstream name %q: must be non-empty and must not contain \"__\"", name)
+		}
+		if err := validateUpstream(name, c.Upstreams[name]); err != nil {
+			return err
+		}
+	}
+
+	seenClients := make(map[string]struct{}, len(c.Auth.Clients))
+	for i, cl := range c.Auth.Clients {
+		if strings.TrimSpace(cl.ID) == "" {
+			return fmt.Errorf("auth.clients[%d].id must not be empty", i)
+		}
+		if _, dup := seenClients[cl.ID]; dup {
+			return fmt.Errorf("duplicate client id %q", cl.ID)
+		}
+		seenClients[cl.ID] = struct{}{}
+		if !strings.HasPrefix(cl.TokenHash, "sha256:") || len(cl.TokenHash) <= len("sha256:") {
+			return fmt.Errorf("client %q token_hash must have \"sha256:\" prefix", cl.ID)
+		}
+		if _, ok := c.Policies[cl.PolicyProfile]; !ok {
+			return fmt.Errorf("client %q references unknown policy_profile %q", cl.ID, cl.PolicyProfile)
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(c.Policies)) {
+		prof := c.Policies[name]
+		if err := validateEnum("policies."+name+".default", prof.Default, false, "allow", "deny", "ask"); err != nil {
+			return err
+		}
+		for i, rule := range prof.Rules {
+			if err := validateEnum(fmt.Sprintf("policies.%s.rules[%d].action", name, i), rule.Action, false, "allow", "deny", "ask"); err != nil {
+				return err
+			}
+		}
+	}
+
+	if err := validateEnum("security.detector.fail_mode", c.Security.Detector.FailMode, true, "escalate", "closed", "open"); err != nil {
+		return err
+	}
+	for _, d := range []struct {
+		field string
+		raw   string
+	}{
+		{"security.hitl.timeout", c.Security.HITL.Timeout},
+		{"security.rate_limit.loop_window", c.Security.RateLimit.LoopWindow},
+		{"security.rate_limit.idempotency_ttl", c.Security.RateLimit.IdempotencyTTL},
+	} {
+		if err := validatePositiveDuration(d.field, d.raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateUpstream(name string, u UpstreamConfig) error {
+	prefix := "upstreams." + name
+	for _, e := range []struct {
+		field      string
+		val        string
+		allowEmpty bool
+		allowed    []string
+	}{
+		{prefix + ".transport", u.Transport, false, []string{"stdio", "streamable_http"}},
+		{prefix + ".trust", u.Trust, true, []string{"trusted", "semi_trusted", "untrusted"}},
+		{prefix + ".sensitivity", u.Sensitivity, true, []string{"public", "internal", "confidential", "secret"}},
+		{prefix + ".lifecycle.mode", u.Lifecycle.Mode, true, []string{"eager", "on_demand"}},
+	} {
+		if err := validateEnum(e.field, e.val, e.allowEmpty, e.allowed...); err != nil {
+			return err
+		}
+	}
+	if u.OAuth != nil {
+		if err := validateEnum(prefix+".oauth.grant_type", u.OAuth.GrantType, true, "client_credentials", "token_exchange"); err != nil {
+			return err
+		}
+	}
+	if err := validatePositiveDuration(prefix+".lifecycle.idle_timeout", u.Lifecycle.IdleTimeout); err != nil {
+		return err
+	}
+	return validatePositiveDuration(prefix+".lifecycle.restart_window", u.Lifecycle.RestartWindow)
+}
+
+func validateEnum(field, val string, allowEmpty bool, allowed ...string) error {
+	if val == "" && allowEmpty {
+		return nil
+	}
+	if slices.Contains(allowed, val) {
+		return nil
+	}
+	return fmt.Errorf("invalid %s %q (allowed: %s)", field, val, strings.Join(allowed, ", "))
+}
+
+func validatePositiveDuration(field, raw string) error {
+	if raw == "" {
+		return nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return fmt.Errorf("invalid %s %q: %w", field, raw, err)
+	}
+	if d <= 0 {
+		return fmt.Errorf("invalid %s %q: must be positive", field, raw)
+	}
+	return nil
+}
+
+// DefaultSocketPath returns the default Unix domain socket path for Outpost's
+// control plane (`$XDG_RUNTIME_DIR/outpost/admin.sock`, falling back to
+// `os.TempDir()/outpost-<uid>.sock`).
+func DefaultSocketPath() string {
+	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(runtimeDir) {
+		return filepath.Join(runtimeDir, "outpost", "admin.sock")
+	}
+	return filepath.Join(os.TempDir(), fmt.Sprintf("outpost-%d.sock", os.Getuid()))
 }
 
 // Save marshals cfg to YAML and writes it atomically to path (after
@@ -444,6 +585,10 @@ func Save(path string, cfg *Config) error {
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("write temp config: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp config: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp config: %w", err)
@@ -492,10 +637,11 @@ func DefaultConfig(configDir, dataDir, socketPath string) *Config {
 						"/etc/crypto-policies",
 						"/etc/nsswitch.conf", "/etc/hosts", "/etc/host.conf",
 					},
-					RWBinds:  []string{},
-					Network:  true,
-					Seccomp:  new(true),
-					Landlock: new(true),
+					RWBinds:        []string{},
+					Network:        true,
+					AllowedDomains: []string{"registry.npmjs.org"},
+					Seccomp:        new(true),
+					Landlock:       new(true),
 				},
 				Lifecycle: LifecycleConfig{
 					Mode:          "on_demand",

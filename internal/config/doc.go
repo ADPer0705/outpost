@@ -37,15 +37,20 @@
 //     so [Save] round-trips portable paths back to `outpost.yaml` without
 //     baking host-specific home directories into the file. Consumers call
 //     [ExpandPath] at point of use.
-//   - Non-nil map normalization: [Load] initializes nil `Upstreams` and
-//     `Policies` maps to empty maps so callers can index or range safely.
+//   - Strict decoding, map normalization & validation: [Load] rejects unknown
+//     and duplicate YAML keys (`KnownFields`), initializes nil `Upstreams` and
+//     `Policies` maps to empty maps, and runs [Config.Validate] to catch
+//     structural, enum, duration, and client cross-reference errors at boot and
+//     reload (leaving security-severity policy audits to `internal/preflight`).
 //   - Closure-based hot reload: `internal/daemon` swaps the active `*Config`
 //     under an `RWMutex` on `outpost reload` (`POST /v1/reload` / `SIGHUP`) and
 //     passes a `func() *Config` provider into runtime pipeline stages so
 //     settings update live without reconstructing interceptors.
-//   - Atomic writes & credential separation: [Save] writes `<path>.tmp`
-//     (`0600`) inside a `0700` directory and atomically replaces the target via
-//     `os.Rename`. Secrets must not be stored in plaintext in `outpost.yaml`;
-//     use `secret://<name>` references resolved by `internal/secrets.Vault` and
-//     checked by `internal/preflight`.
+//   - Durable atomic writes, runtime socket & credential separation: [Save]
+//     writes a `0600` temp file inside a `0700` directory, calls `Sync()` to
+//     flush contents to disk before `Close()`, and atomically replaces the
+//     target via `os.Rename`. [DefaultSocketPath] uses `XDG_RUNTIME_DIR` only
+//     when it is an absolute path. Secrets must not be stored in plaintext in
+//     `outpost.yaml`; use `secret://<name>` references resolved by
+//     `internal/secrets.Vault` and checked by `internal/preflight`.
 package config
