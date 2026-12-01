@@ -8,7 +8,7 @@
 // gopkg.in/yaml.v3 and the Go standard library). It provides the shared
 // schema consumed across the codebase:
 //   - internal/daemon & internal/cli (`init`, `client`, `policy`, `secret`,
-//     `tofu`, `doctor`, `audit`, `audit-config`) load, save, and expand paths
+//     `tofu`, `doctor`, `audit`, `preflight`) load, save, and expand paths
 //   - internal/ingress reads server listener, host/origin, body limit, and
 //     session requirements
 //   - internal/interceptor evaluates client auth mappings and [PolicyProfile]

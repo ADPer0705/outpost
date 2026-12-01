@@ -17,7 +17,7 @@ embeddings.
 
 - **Multiplexing & namespacing:** Aggregates tools from `stdio` and `streamable_http`
   upstreams as `<upstream>__<tool>` behind `POST /mcp`.
-- **Pre-boot static auditing:** `outpost audit-config` flags plaintext secrets, unsandboxed
+- **Pre-boot static auditing:** `outpost preflight` flags plaintext secrets, unsandboxed
   stdio servers, toxic shell + unrestricted network combinations, broad `rw_binds`, and
   allow-default policies (`security.strict_audit_boot: true` blocks unsafe startup).
 - **Discovery sanitization, adversarial tiering & TOFU pinning:** Strips invisible Unicode
@@ -98,7 +98,7 @@ make service-install  # installs a systemd user unit
 ```bash
 outpost init
 outpost doctor
-outpost audit-config --strict
+outpost preflight --strict
 outpost client add me        # prints a bearer token once — save it
 outpost serve
 ```
@@ -190,7 +190,7 @@ Global flags: `--config/-c`, `--socket/-s`, `--json`.
 | --- | --- |
 | `outpost init [--force]` | create config, master key, vault, and Ed25519 audit keypair |
 | `outpost doctor` | verify `bwrap`, user namespaces, Landlock ABI, permissions, and vault |
-| `outpost audit-config [--strict] [--mcp-json PATH]` | static security audit of `outpost.yaml` / `mcp.json` |
+| `outpost preflight [--strict] [--mcp-json PATH]` | static security audit of `outpost.yaml` / `mcp.json` |
 | `outpost serve` | start the MCP firewall daemon and Unix control socket |
 | `outpost status` | live daemon and upstream health via control socket |
 | `outpost upstream ls\|start\|stop\|restart NAME` | manage running upstream transports |

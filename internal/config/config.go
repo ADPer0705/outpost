@@ -18,7 +18,7 @@ import (
 // Used by internal/daemon (at startup and live reload via a `func() *Config`
 // provider), internal/preflight (pre-boot security checks), internal/cli
 // commands (`init`, `client`, `policy`, `secret`, `tofu`, `doctor`, `audit`,
-// `audit-config`), and runtime pipeline stages (`ingress`, `interceptor`,
+// `preflight`), and runtime pipeline stages (`ingress`, `interceptor`,
 // `ratelimit`, `inspector`, `taint`, `session`, `dlp`, `hitl`, `multiplexer`).
 //
 // Note: [Load] guarantees `Upstreams` and `Policies` are non-nil maps, while
@@ -395,7 +395,7 @@ func ExpandPath(p string) string {
 // maps, and validates schema/cross-reference invariants via [Config.Validate].
 //
 // Used by internal/daemon (at boot and `Reload`) and internal/cli commands
-// (`client`, `policy`, `secret`, `tofu`, `doctor`, `audit`, `audit-config`).
+// (`client`, `policy`, `secret`, `tofu`, `doctor`, `audit`, `preflight`).
 //
 // Unknown YAML fields are caught during decoding ([yaml.Decode]).
 // Path values inside the returned struct remain unexpanded.

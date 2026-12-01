@@ -20,7 +20,7 @@ import (
 // Severity classifies the risk level of a preflight [Finding].
 //
 // Consumed by internal/daemon (where [SeverityCritical] aborts startup under
-// `security.strict_audit_boot`) and internal/cli (`outpost audit-config`, where
+// `security.strict_audit_boot`) and internal/cli (`outpost preflight`, where
 // `--strict` exits non-zero if [HasCritical] is true).
 type Severity string
 
@@ -42,7 +42,7 @@ const (
 // Finding describes a single static security issue reported by [CheckConfig] or
 // [CheckMCPJSON].
 //
-// Serialized as JSON by `outpost audit-config --json` and formatted into
+// Serialized as JSON by `outpost preflight --json` and formatted into
 // human-readable reports by internal/cli and internal/daemon boot error
 // messages. `Target` identifies the dotted config/JSON path (e.g.
 // `"upstreams.fs.env.GITHUB_TOKEN"`), and `Code` is a stable machine-readable
@@ -92,9 +92,11 @@ var (
 // upstream servers are launched, returning findings in deterministic order.
 //
 // Used by internal/daemon (`New` when `cfg.Security.StrictAuditBoot` is true)
-// and internal/cli (`outpost audit-config`). Returns nil if cfg is nil.
+// and internal/cli (`outpost preflight`). Returns nil if cfg is nil.
 //
 // Emitted finding codes:
+//   - `INVALID_UPSTREAM_NAME` ([SeverityCritical]): upstream key is empty/
+//     whitespace-only or contains `"__"` (tool namespace separator).
 //   - `NON_LOOPBACK_INGRESS` ([SeverityHigh]): `Server.Listen` parses via
 //     `net.SplitHostPort` to a non-loopback host (anything other than
 //     `"localhost"` or a loopback IP per `net.IP.IsLoopback`) with empty
@@ -139,6 +141,14 @@ func CheckConfig(cfg *config.Config) []Finding {
 	// 2. Check upstreams in deterministic order
 	home, _ := os.UserHomeDir()
 	for _, name := range slices.Sorted(maps.Keys(cfg.Upstreams)) {
+		if strings.TrimSpace(name) == "" || strings.Contains(name, "__") {
+			findings = append(findings, Finding{
+				Severity: SeverityCritical,
+				Code:     "INVALID_UPSTREAM_NAME",
+				Target:   "upstreams." + name,
+				Message:  fmt.Sprintf("upstream name %q must be non-empty and must not contain \"__\"", name),
+			})
+		}
 		u := cfg.Upstreams[name]
 		findings = append(findings, checkMapSecrets("upstreams."+name+".env", u.Env)...)
 		findings = append(findings, checkMapSecrets("upstreams."+name+".headers", u.Headers)...)
@@ -222,7 +232,7 @@ func isLoopbackHost(host string) bool {
 // `command` entries running outside Outpost (`UNPROXIED_MCP_STDIO`,
 // [SeverityHigh]).
 //
-// Used by internal/cli (`outpost audit-config --mcp-json`). Servers are
+// Used by internal/cli (`outpost preflight --mcp-json`). Servers are
 // traversed in sorted name order. Only `command`, `env`, and `headers` are
 // decoded and inspected.
 func CheckMCPJSON(path string) ([]Finding, error) {
@@ -261,7 +271,7 @@ func CheckMCPJSON(path string) ([]Finding, error) {
 // HasCritical reports whether any entry in findings has [SeverityCritical].
 //
 // Used by internal/daemon (boot gating under `security.strict_audit_boot`),
-// internal/cli (`outpost audit-config --strict` and JSON summary output), and
+// internal/cli (`outpost preflight --strict` and JSON summary output), and
 // unit tests.
 func HasCritical(findings []Finding) bool {
 	for _, f := range findings {

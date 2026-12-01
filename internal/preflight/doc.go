@@ -15,7 +15,7 @@
 //   - internal/daemon (`New`): invokes [CheckConfig] at startup when
 //     `security.strict_audit_boot` is enabled and aborts boot if [HasCritical]
 //     reports true.
-//   - internal/cli (`outpost audit-config`): runs [CheckConfig] and optionally
+//   - internal/cli (`outpost preflight`): runs [CheckConfig] and optionally
 //     [CheckMCPJSON] (`--mcp-json`), printing human-readable or JSON findings
 //     and exiting non-zero under `--strict` when [HasCritical] is true.
 //
@@ -26,7 +26,7 @@
 // order for deterministic output:
 //   - CRITICAL (`PLAINTEXT_SECRET`, `UNSANDBOXED_STDIO`,
 //     `TOXIC_EXEC_NETWORK_COMBO`, `BROAD_RW_BIND`): blocks daemon boot when
-//     `security.strict_audit_boot` is true and fails `outpost audit-config
+//     `security.strict_audit_boot` is true and fails `outpost preflight
 //     --strict`.
 //   - HIGH (`NON_LOOPBACK_INGRESS`, `DEFAULT_ALLOW_POLICY`,
 //     `UNPROXIED_MCP_STDIO`): highlights risky network, policy, or unproxied
