@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -111,6 +112,82 @@ func BenchmarkEd25519SignEvent(b *testing.B) {
 		evCopy := ev
 		if err := signer.signEvent(&evCopy, uint64(i+1), genesisPrevHash); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func TestLoadOrCreateSignerAtomicTempFile(t *testing.T) {
+	dir := t.TempDir()
+	privPath := filepath.Join(dir, "sub", "audit.key")
+	pubPath := filepath.Join(dir, "sub", "audit.pub")
+
+	// Pre-populate stale fixed .tmp file to ensure LoadOrCreateSigner uses unique CreateTemp files cleanly.
+	if err := os.MkdirAll(filepath.Dir(privPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staleTmp := privPath + ".tmp"
+	if err := os.WriteFile(staleTmp, []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := LoadOrCreateSigner(privPath, pubPath); err != nil {
+				t.Errorf("concurrent LoadOrCreateSigner: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	privInfo, err := os.Stat(privPath)
+	if err != nil || privInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 perms on %s, got %v (err=%v)", privPath, privInfo.Mode().Perm(), err)
+	}
+	pubInfo, err := os.Stat(pubPath)
+	if err != nil || pubInfo.Mode().Perm() != 0o644 {
+		t.Fatalf("expected 0644 perms on %s, got %v (err=%v)", pubPath, pubInfo.Mode().Perm(), err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(privPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != "audit.key" && e.Name() != "audit.pub" && e.Name() != "audit.key.tmp" {
+			t.Fatalf("unexpected leftover temp file %q", e.Name())
+		}
+	}
+}
+
+func TestLoadOrCreateSignerPubPathErrors(t *testing.T) {
+	dir := t.TempDir()
+	privPath := filepath.Join(dir, "audit.key")
+	pubPath := filepath.Join(dir, "audit.pub")
+
+	if _, err := LoadOrCreateSigner(privPath, pubPath); err != nil {
+		t.Fatalf("initial LoadOrCreateSigner: %v", err)
+	}
+
+	// Non-directory parent on pubPath surfaces stat error instead of silently succeeding.
+	notADir := filepath.Join(dir, "file-parent")
+	if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateSigner(privPath, filepath.Join(notADir, "audit.pub")); err == nil || !strings.Contains(err.Error(), "stat audit public key") {
+		t.Fatalf("expected stat audit public key error, got: %v", err)
+	}
+
+	// Read-only pubPath directory surfaces write error when reconstructing missing audit.pub.
+	if os.Geteuid() != 0 {
+		roDir := filepath.Join(dir, "ro-pub")
+		if err := os.MkdirAll(roDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+		if _, err := LoadOrCreateSigner(privPath, filepath.Join(roDir, "audit.pub")); err == nil || !strings.Contains(err.Error(), "write audit public key") {
+			t.Fatalf("expected write audit public key error, got: %v", err)
 		}
 	}
 }

@@ -55,7 +55,8 @@ func newSignerFromKey(priv ed25519.PrivateKey) (*Signer, error) {
 //     hex with `0600` permissions on privPath and `0644` on pubPath (via atomic
 //     `<path>.tmp` + `os.Rename`, creating `0700` parent directories).
 //   - If privPath exists and pubPath is non-empty but missing on disk, pubPath
-//     is automatically reconstructed from the private key.
+//     is automatically reconstructed from the private key (returning any stat
+//     or write error).
 //   - If privPath is empty, an ephemeral in-memory keypair is generated without
 //     touching disk (useful for tests/benchmarks).
 //
@@ -91,7 +92,11 @@ func LoadOrCreateSigner(privPath, pubPath string) (*Signer, error) {
 		if pubPath != "" {
 			if _, stErr := os.Stat(pubPath); errors.Is(stErr, os.ErrNotExist) {
 				pub := s.priv.Public().(ed25519.PublicKey)
-				_ = writeAtomicHex(pubPath, pub, 0o644)
+				if wErr := writeAtomicHex(pubPath, pub, 0o644); wErr != nil {
+					return nil, fmt.Errorf("write audit public key: %w", wErr)
+				}
+			} else if stErr != nil {
+				return nil, fmt.Errorf("stat audit public key: %w", stErr)
 			}
 		}
 		return s, nil
@@ -115,21 +120,38 @@ func LoadOrCreateSigner(privPath, pubPath string) (*Signer, error) {
 	return &Signer{priv: priv}, nil
 }
 
-// writeAtomicHex hex-encodes raw into `<path>.tmp` with mode inside a `0700`
+// writeAtomicHex hex-encodes raw into a temporary file with mode inside a `0700`
 // parent directory and atomically replaces path via os.Rename.
 func writeAtomicHex(path string, raw []byte, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(hex.EncodeToString(raw)+"\n"), mode); err != nil {
-		_ = os.Remove(tmp)
+	tmpFile, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	tmpName := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmpFile.Chmod(mode); err != nil {
 		return err
 	}
+	if _, err := tmpFile.Write([]byte(hex.EncodeToString(raw) + "\n")); err != nil {
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
 	return nil
 }
 
