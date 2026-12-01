@@ -102,12 +102,24 @@ func NewRootCmd(version string) *cobra.Command {
 	root.PersistentFlags().BoolVar(&GlobalOpts.JSON, "json", false, "output machine-readable JSON")
 
 	root.AddCommand(
-		newVersionCmd(), // Print build version
-		newInitCmd(),    // Initialize Outpost config, audit & secrets
+		// Print build version
+		newVersionCmd(),
+
+		// Initialize Outpost config, audit & secrets
+		newInitCmd(),
+
+		// Verify sandboxing, namespaces, permissions & config
 		newDoctorCmd(),
-		newAuditConfigCmd(),
+
+		// Static security audit of outpost.yaml and optional mcp.json
+		newPreflightCmd(),
+
+		// Hot-reload outpost.yaml without restarting active connections
 		newReloadCmd(),
+
+		// Start the Outpost MCP proxy daemon and control plane
 		newServeCmd(version),
+
 		newStatusCmd(),
 		newUpstreamCmd(),
 		newSecretCmd(),

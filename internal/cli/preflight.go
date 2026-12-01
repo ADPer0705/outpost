@@ -1,22 +1,30 @@
 package cli
 
 import (
-	"fmt"
+	"errors"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/preflight"
 	"github.com/spf13/cobra"
 )
 
-func newAuditConfigCmd() *cobra.Command {
+// newPreflightCmd builds `outpost preflight [--strict] [--mcp-json]`,
+// rejecting positional arguments ([cobra.NoArgs]), loading `outpost.yaml`
+// offline via [config.Load], running [preflight.CheckConfig] and optional
+// [preflight.CheckMCPJSON], emitting findings or JSON `{critical, count,
+// findings}`, and failing under `--strict` when [preflight.HasCritical] is
+// true (via a silent [ExitError] when `--json` is set). Registered in
+// [NewRootCmd].
+func newPreflightCmd() *cobra.Command {
 	var (
 		strict  bool
 		mcpJSON string
 	)
 
 	cmd := &cobra.Command{
-		Use:   "audit-config",
+		Use:   "preflight",
 		Short: "Static security audit of outpost.yaml and optional mcp.json before launch",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load(GlobalOpts.ConfigPath)
 			if err != nil {
@@ -30,9 +38,12 @@ func newAuditConfigCmd() *cobra.Command {
 				}
 				findings = append(findings, mcpFindings...)
 			}
+			if findings == nil {
+				findings = []preflight.Finding{}
+			}
 
 			if GlobalOpts.JSON {
-				if err := PrintJSON(map[string]any{
+				if err := printJSONTo(cmd.OutOrStdout(), map[string]any{
 					"critical": preflight.HasCritical(findings),
 					"count":    len(findings),
 					"findings": findings,
@@ -40,15 +51,19 @@ func newAuditConfigCmd() *cobra.Command {
 					return err
 				}
 			} else if len(findings) == 0 {
-				fmt.Println("No security issues found.")
+				cmd.Println("No security issues found.")
 			} else {
 				for _, f := range findings {
-					fmt.Printf("[%-8s] %-26s %-32s %s\n", f.Severity, f.Code, f.Target, f.Message)
+					cmd.Printf("[%-8s] %-26s %-32s %s\n", f.Severity, f.Code, f.Target, f.Message)
 				}
 			}
 
 			if strict && preflight.HasCritical(findings) {
-				return fmt.Errorf("strict audit failed: critical security findings detected")
+				err := errors.New("strict preflight failed: critical security findings detected")
+				if GlobalOpts.JSON {
+					return &ExitError{Code: 1, Err: err, Silent: true}
+				}
+				return err
 			}
 			return nil
 		},
