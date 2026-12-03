@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,12 +33,17 @@ type cacheEntry struct {
 	expiresAt time.Time
 }
 
+type bucketEntry struct {
+	lim      *rate.Limiter
+	lastSeen time.Time
+}
+
 // Limiter enforces per-(client, upstream, tool) token-bucket rate limits,
 // canonical-argument identical-call loop breaking, and retry idempotency
 // caching for TIER_1_WRITE+ calls.
 //
-// In the proxy, Limiter implements [core.Interceptor] at the outer layer of
-// [interceptor.Pipeline] (`internal/daemon`) and coordinates with
+// In the proxy, Limiter implements `interceptor.Interceptor` at the outer layer of
+// `interceptor.Pipeline` (`internal/daemon`) and coordinates with
 // `internal/multiplexer` via `call.Labels` (`idempotency_key`,
 // `idempotency_cached_result`, `idempotency_cache_hit`).
 //
@@ -49,7 +55,7 @@ type Limiter struct {
 	now       func() time.Time
 
 	mu      sync.Mutex
-	buckets map[string]*rate.Limiter
+	buckets map[string]*bucketEntry
 	loops   map[string][]time.Time
 	cache   map[string]cacheEntry
 }
@@ -58,14 +64,14 @@ type Limiter struct {
 // and idempotency settings from getConfig.
 //
 // In the proxy, `internal/daemon` calls NewLimiter during startup as the first
-// interceptor registered in [interceptor.Pipeline].
+// interceptor registered in `interceptor.Pipeline`.
 //
 // getConfig may be nil or return nil, in which case default limits apply.
 func NewLimiter(getConfig func() *config.Config) *Limiter {
 	return &Limiter{
 		getConfig: getConfig,
 		now:       time.Now,
-		buckets:   make(map[string]*rate.Limiter),
+		buckets:   make(map[string]*bucketEntry),
 		loops:     make(map[string][]time.Time),
 		cache:     make(map[string]cacheEntry),
 	}
@@ -107,12 +113,12 @@ func canonicalArgHash(args json.RawMessage) string {
 }
 
 func idempotencyCacheKey(call *core.CallContext, idemKey string) string {
-	return fmt.Sprintf("%s\x00%s\x00%s\x00%s", call.ClientID, call.UpstreamName, call.ToolName, idemKey)
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%s", call.SessionKey(), call.UpstreamName, call.ToolName, idemKey)
 }
 
 // Name returns the interceptor identifier `"ratelimit"`.
 //
-// In the proxy, [interceptor.Pipeline] uses Name for logging, audit
+// In the proxy, `interceptor.Pipeline` uses Name for logging, audit
 // attribution, and diagnostics.
 //
 // This value is constant and does not allocate.
@@ -124,7 +130,7 @@ func (l *Limiter) Name() string { return "ratelimit" }
 // requests.
 //
 // In the proxy, OnRequest runs first in the forward pass of
-// [interceptor.Pipeline], short-circuiting valid idempotent retries via
+// `interceptor.Pipeline`, short-circuiting valid idempotent retries via
 // `call.Labels["idempotency_cached_result"]` for `internal/multiplexer`,
 // denying idempotency key argument mismatches with [core.ErrCodeInvalidParams]
 // (-32602), and denying rate/loop violations with [core.ActionDeny] and
@@ -162,24 +168,28 @@ func (l *Limiter) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 	bKey := fmt.Sprintf("%s\x00%s\x00%s", call.ClientID, call.UpstreamName, call.ToolName)
 	l.mu.Lock()
 	if l.buckets == nil {
-		l.buckets = make(map[string]*rate.Limiter)
+		l.buckets = make(map[string]*bucketEntry)
 	}
-	lim, exists := l.buckets[bKey]
+	entry, exists := l.buckets[bKey]
 	if !exists {
 		if len(l.buckets) >= maxBucketEntries {
-			clear(l.buckets)
+			evictOldestBucketLocked(l.buckets, call.ClientID+"\x00")
 		}
-		lim = rate.NewLimiter(rate.Limit(rps), burst)
-		l.buckets[bKey] = lim
+		entry = &bucketEntry{
+			lim:      rate.NewLimiter(rate.Limit(rps), burst),
+			lastSeen: now,
+		}
+		l.buckets[bKey] = entry
 	} else {
-		if lim.Limit() != rate.Limit(rps) {
-			lim.SetLimitAt(now, rate.Limit(rps))
+		entry.lastSeen = now
+		if entry.lim.Limit() != rate.Limit(rps) {
+			entry.lim.SetLimitAt(now, rate.Limit(rps))
 		}
-		if lim.Burst() != burst {
-			lim.SetBurstAt(now, burst)
+		if entry.lim.Burst() != burst {
+			entry.lim.SetBurstAt(now, burst)
 		}
 	}
-	if !lim.AllowN(now, 1) {
+	if !entry.lim.AllowN(now, 1) {
 		l.mu.Unlock()
 		return core.Decision{
 			Action: core.ActionDeny,
@@ -195,6 +205,8 @@ func (l *Limiter) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 	l.mu.Lock()
 
 	// 2. Check idempotency cache for retried TIER_1+ mutations.
+	var cachedPayload string
+	var cacheHit bool
 	if idemKey := call.Labels["idempotency_key"]; idemKey != "" && call.CompiledTier.Rank() >= core.Tier1Write.Rank() {
 		ck := idempotencyCacheKey(call, idemKey)
 		entry, ok := l.cache[ck]
@@ -203,17 +215,16 @@ func (l *Limiter) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 			ok = false
 		}
 		if ok {
-			l.mu.Unlock()
 			if entry.argHash != argHash {
+				l.mu.Unlock()
 				return core.Decision{
 					Action: core.ActionDeny,
 					Code:   core.ErrCodeInvalidParams,
 					Reason: "idempotency key reused with different arguments",
 				}
 			}
-			call.Labels["idempotency_cached_result"] = entry.payload
-			call.Labels["idempotency_cache_hit"] = "true"
-			return core.Decision{Action: core.ActionAllow}
+			cachedPayload = entry.payload
+			cacheHit = true
 		}
 	}
 
@@ -226,7 +237,7 @@ func (l *Limiter) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 	if len(l.loops) >= maxLoopEntries {
 		l.pruneExpiredLoopsLocked(cutoff)
 		if _, exists := l.loops[loopKey]; !exists && len(l.loops) >= maxLoopEntries {
-			clear(l.loops)
+			evictOldestLoopLocked(l.loops, call.ClientID+"\x00")
 		}
 	}
 	kept := filterAfter(l.loops[loopKey], cutoff)
@@ -241,6 +252,11 @@ func (l *Limiter) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 	}
 	l.loops[loopKey] = append(kept, now)
 	l.mu.Unlock()
+
+	if cacheHit && call.Labels != nil {
+		call.Labels["idempotency_cached_result"] = cachedPayload
+		call.Labels["idempotency_cache_hit"] = "true"
+	}
 
 	return core.Decision{Action: core.ActionAllow}
 }
@@ -266,11 +282,63 @@ func (l *Limiter) pruneExpiredLoopsLocked(cutoff time.Time) {
 	}
 }
 
+func evictOldestBucketLocked(buckets map[string]*bucketEntry, clientPrefix string) {
+	var (
+		clientKey  string
+		clientTime time.Time
+		globalKey  string
+		globalTime time.Time
+	)
+	for k, e := range buckets {
+		if globalKey == "" || e.lastSeen.Before(globalTime) {
+			globalKey = k
+			globalTime = e.lastSeen
+		}
+		if strings.HasPrefix(k, clientPrefix) && (clientKey == "" || e.lastSeen.Before(clientTime)) {
+			clientKey = k
+			clientTime = e.lastSeen
+		}
+	}
+	if clientKey != "" {
+		delete(buckets, clientKey)
+	} else if globalKey != "" {
+		delete(buckets, globalKey)
+	}
+}
+
+func evictOldestLoopLocked(loops map[string][]time.Time, clientPrefix string) {
+	var (
+		clientKey  string
+		clientTime time.Time
+		globalKey  string
+		globalTime time.Time
+	)
+	for k, hist := range loops {
+		var latest time.Time
+		if len(hist) > 0 {
+			latest = hist[len(hist)-1]
+		}
+		if globalKey == "" || latest.Before(globalTime) {
+			globalKey = k
+			globalTime = latest
+		}
+		if strings.HasPrefix(k, clientPrefix) && (clientKey == "" || latest.Before(clientTime)) {
+			clientKey = k
+			clientTime = latest
+		}
+	}
+	if clientKey != "" {
+		delete(loops, clientKey)
+	} else if globalKey != "" {
+		delete(loops, globalKey)
+	}
+}
+
 // OnResponse caches successful responses for TIER_1_WRITE+ calls that carry an
 // `idempotency_key` label and sweeps expired cache entries.
 //
 // In the proxy, OnResponse runs last in the reverse pass of
-// [interceptor.Pipeline] (after `internal/sanitizer` and `internal/dlp`), so
+// `interceptor.Pipeline` (after `internal/sanitizer` and `internal/dlp`), so
 // cached payloads already reflect sanitized and DLP-redacted output when
 // replayed by `internal/multiplexer`.
 //

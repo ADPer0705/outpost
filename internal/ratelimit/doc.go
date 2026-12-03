@@ -4,8 +4,8 @@
 //
 // # Architecture role
 //
-// [Limiter] implements [core.Interceptor] and sits at the outer boundary of
-// [interceptor.Pipeline] (`rateLimit -> policy -> argInspector -> taint ->
+// [Limiter] implements `interceptor.Interceptor` and sits at the outer boundary of
+// `interceptor.Pipeline` (`rateLimit -> policy -> argInspector -> taint ->
 // sessionFSM` on requests; `sanitizer -> dlpRedactor -> sessionFSM -> taint ->
 // rateLimit` on responses), as wired by `internal/daemon`:
 //   - [Limiter.OnRequest] runs first on inbound `tools/call` requests,
@@ -32,24 +32,27 @@
 //  1. Token-bucket rate limiter: Maintains a `rate.Limiter` per
 //     `(ClientID, UpstreamName, ToolName)` (default 20 req/s, burst 40).
 //     Existing buckets dynamically apply updated `RequestsPerSec` and `Burst`
-//     values. To bound memory, `buckets` is cleared if it reaches
-//     `maxBucketEntries` (4096). Checked before idempotency replay so cached
-//     keys cannot be used to flood the pipeline.
+//     values. To bound memory, when `buckets` reaches `maxBucketEntries` (4096),
+//     the oldest bucket is evicted (preferring the current client's oldest
+//     bucket before falling back globally). Checked before idempotency replay
+//     so cached keys cannot be used to flood the pipeline.
 //  2. Retry idempotency cache: If `call.Labels["idempotency_key"]` is set and
 //     `call.CompiledTier` is at least [core.Tier1Write], looks up
-//     `(ClientID, UpstreamName, ToolName, idempotency_key)` and compares the
+//     `(SessionKey, UpstreamName, ToolName, idempotency_key)` and compares the
 //     canonical argument SHA-256 hash. Expired entries are evicted on lookup;
-//     matching retries return [core.ActionAllow] immediately without advancing
-//     loop counters, whereas reusing a live key with different arguments is
-//     denied with [core.ErrCodeInvalidParams] (-32602).
+//     matching retries remain subject to the stage-3 loop breaker before
+//     populating `idempotency_cached_result`/`idempotency_cache_hit` and
+//     returning [core.ActionAllow], whereas reusing a live key with different
+//     arguments is denied with [core.ErrCodeInvalidParams] (-32602).
 //  3. Sliding-window loop breaker: Canonicalizes `call.Arguments` via
 //     [core.CanonicalizeJSON] (falling back to raw bytes on error), hashes with
 //     SHA-256 outside `l.mu`, and tracks call timestamps per `(SessionKey,
 //     UpstreamName, ToolName, argHash)` over `LoopWindow` (default 10s). If at
 //     least `LoopThreshold` (default 3) prior calls exist in the window, the
 //     call is denied with [core.ErrCodeRateOrLoop] (-32014). Expired keys are
-//     swept when `loops` reaches `maxLoopEntries` (8192), clearing `loops` if
-//     unexpired churn still exceeds the cap.
+//     swept when `loops` reaches `maxLoopEntries` (8192), evicting the oldest
+//     loop entry (preferring the current client's oldest entry before falling
+//     back globally) if unexpired entries still reach the cap.
 //
 // When enabled, on non-error, non-cache-hit responses for `TIER_1_WRITE`+ calls
 // with an `idempotency_key`, [Limiter.OnResponse] stores the marshaled

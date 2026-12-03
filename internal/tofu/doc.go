@@ -15,7 +15,7 @@
 //     (passing pre-sanitized, compiled metadata) and [Store.Get] on
 //     `tools/call` lookups; quarantined tools are blocked by
 //     `internal/multiplexer`.
-//   - `internal/cli` (`outpost tofu ls/approve/revoke/reset`) queries the live
+//   - `internal/cli` (`outpost tofu ls/trust/revoke/reset`) queries the live
 //     daemon over the control socket when running and falls back to
 //     [OpenStore] offline.
 //

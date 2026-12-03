@@ -5,8 +5,8 @@
 //
 // # Architecture role
 //
-// [Interceptor] implements [core.Interceptor] and runs first on the reverse
-// (response) pass of [interceptor.Pipeline] (`sanitizer -> dlpRedactor ->
+// [Interceptor] implements `interceptor.Interceptor` and runs first on the reverse
+// (response) pass of `interceptor.Pipeline` (`sanitizer -> dlpRedactor ->
 // sessionFSM -> taint -> rateLimit`), as wired by `internal/daemon`:
 //   - [Interceptor.OnResponse] scrubs `resp.Result` and `resp.Error`
 //     (`Message` and `Data`) before DLP redaction, session risk tracking, or

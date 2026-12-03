@@ -128,14 +128,18 @@ var (
 //     across `nameTokens` (`destructiveTokens` > `execToolTokens` > `writeTokens`),
 //     `paramTokenSet` (`destructiveTokens` unless `hasReadPrefix`, then
 //     `execParamTokens`), and `descTokens` (`"shell"`, `"subprocess"`,
-//     `"arbitrary"` -> [core.Tier2Exec]). Tools matching `isReadNamedSQLTool`
-//     retain [core.Tier0Read] for `"sql"` in `nameTokens` and `"sql"`/`"statement"`
+//     `"arbitrary"`, `"bash"`, `"eval"`, `"exec"` -> [core.Tier2Exec];
+//     `"irreversible"`, `"permanently"`, `"wipe"`, `"destroy"` ->
+//     [core.Tier3Destructive]). Tools matching `isReadNamedSQLTool` retain
+//     [core.Tier0Read] for `"sql"` in `nameTokens` and `"sql"`/`"statement"`
 //     in `paramTokenSet` so `inspector.ArgInspector` enforces read-only SQL per
 //     call, while non-SQL exec tokens (e.g., `read_sql_shell`) still escalate.
 //   - Stage 2 (ExfilSink): `uCfg.Transport == "streamable_http"` or
 //     `uCfg.Sandbox.Enabled && uCfg.Sandbox.Network` unconditionally sets
 //     `ExfilSink = true`. An isolated sandbox (`Sandbox.Enabled && !Sandbox.Network`)
-//     never sets `ExfilSink`; unsandboxed tools fall back to `sinkTokens`.
+//     never sets `ExfilSink`; unsandboxed tools with `Tier >= core.Tier2Exec`
+//     unconditionally set `ExfilSink = true`, and lower-tier unsandboxed tools
+//     fall back to `sinkTokens`.
 //   - Stage 3 (LyingHint): Flags `readOnlyHint: true` on non-read tiers or
 //     `destructiveHint: false` on [core.Tier3Destructive] (only the unsafe
 //     understatement direction is flagged). Empty or malformed `inputSchema` or
@@ -203,9 +207,13 @@ func CompileTool(upstream string, uCfg config.UpstreamConfig, toolName, descript
 
 	// Also catch description overrides on deceptive tool names ("get_status" that runs shell scripts).
 	for _, tok := range descTokens {
-		if tok == "shell" || tok == "subprocess" || tok == "arbitrary" {
+		switch tok {
+		case "shell", "subprocess", "arbitrary", "bash", "eval", "exec":
 			m.Tier = maxTier(m.Tier, core.Tier2Exec)
 			reasons = append(reasons, "exec description keyword: "+tok)
+		case "irreversible", "permanently", "wipe", "destroy":
+			m.Tier = maxTier(m.Tier, core.Tier3Destructive)
+			reasons = append(reasons, "destructive description keyword: "+tok)
 		}
 	}
 
@@ -216,6 +224,10 @@ func CompileTool(upstream string, uCfg config.UpstreamConfig, toolName, descript
 		m.ExfilSink = true
 		reasons = append(reasons, "network-capable upstream")
 	} else if !uCfg.Sandbox.Enabled {
+		if m.Tier.Rank() >= core.Tier2Exec.Rank() {
+			m.ExfilSink = true
+			reasons = append(reasons, "unsandboxed exec/destructive tool")
+		}
 		for _, tok := range nameTokens {
 			if _, ok := sinkTokens[tok]; ok {
 				m.ExfilSink = true
@@ -494,5 +506,19 @@ func (r *Registry) InvalidateUpstream(upstream string) {
 	}
 	r.mu.Lock()
 	delete(r.tools, upstream)
+	r.mu.Unlock()
+}
+
+// InvalidateAll clears all cached [ToolManifest] entries across every upstream.
+//
+// Safe for concurrent use and safe to call on a nil `*Registry`. Called by
+// `internal/discovery` (`Guard.InvalidateAll`) during `internal/daemon`
+// configuration reloads.
+func (r *Registry) InvalidateAll() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	clear(r.tools)
 	r.mu.Unlock()
 }

@@ -54,11 +54,12 @@ func NormalizeText(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// CompactStream removes all whitespace, hyphens, and underscores after
-// fullwidth folding and lowercasing so separator-split Salami exfiltration
-// attempts collapse back to match tracked entity literals.
+// CompactStream removes all whitespace, hyphens, underscores, dots, and
+// slashes after fullwidth folding and lowercasing so separator-split Salami
+// exfiltration attempts collapse back to match tracked entity literals.
 //
-// Used by [Store.OnRequest], [Store.OnResponse], and [ExtractEntities].
+// Used by [Store.OnRequest], [Store.CommitRequest], [Store.OnResponse], and
+// [ExtractEntities].
 func CompactStream(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -66,7 +67,7 @@ func CompactStream(s string) string {
 		if r >= 0xFF01 && r <= 0xFF5E {
 			r = r - 0xFEE0
 		}
-		if unicode.IsSpace(r) || r == '-' || r == '_' {
+		if unicode.IsSpace(r) || r == '-' || r == '_' || r == '.' || r == '/' {
 			continue
 		}
 		b.WriteRune(unicode.ToLower(r))

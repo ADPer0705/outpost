@@ -282,14 +282,23 @@ func TestSemanticMaxSimThresholdsDedupAndEdgeCases(t *testing.T) {
 		t.Fatalf("expected non-ExfilSink to skip Tier-2, got %+v", decNonExfil)
 	}
 
-	// Suspend threshold check.
+	// Suspend threshold check: TIER_1_WRITE leaves RequiresOTP=false; TIER_3_DESTRUCTIVE sets RequiresOTP=true.
 	decSuspend := store.OnRequest(context.Background(), &core.CallContext{
 		ClientID: "c1", SessionID: "s1", Method: "tools/call",
 		UpstreamName: "web", CompiledTier: core.Tier1Write, ExfilSink: true,
 		Arguments: json.RawMessage(`{"body":"Here is a suspend similarity target phrase."}`),
 	})
-	if decSuspend.Action != core.ActionSuspend {
-		t.Fatalf("expected ActionSuspend for 0.84 similarity, got %+v", decSuspend)
+	if decSuspend.Action != core.ActionSuspend || decSuspend.RequiresOTP {
+		t.Fatalf("expected ActionSuspend(RequiresOTP=false) for Tier1Write at 0.84 similarity, got %+v", decSuspend)
+	}
+
+	decSuspendTier3 := store.OnRequest(context.Background(), &core.CallContext{
+		ClientID: "c1", SessionID: "s1", Method: "tools/call",
+		UpstreamName: "web", CompiledTier: core.Tier3Destructive, ExfilSink: true,
+		Arguments: json.RawMessage(`{"body":"Here is a suspend similarity target phrase."}`),
+	})
+	if decSuspendTier3.Action != core.ActionSuspend || !decSuspendTier3.RequiresOTP {
+		t.Fatalf("expected ActionSuspend(RequiresOTP=true) for Tier3Destructive at 0.84 similarity, got %+v", decSuspendTier3)
 	}
 
 	// Query clause deduplication: URL-encoded + raw variants produce duplicate clauses;

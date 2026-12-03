@@ -93,7 +93,7 @@ func cosine(a, b []float32) float64 {
 	return sim
 }
 
-func evaluateSemanticMaxSim(ctx context.Context, emb SemanticEmbedder, outboundTexts []string, docVecs [][]float32, tCfg config.TaintConfig) core.Decision {
+func evaluateSemanticMaxSim(ctx context.Context, emb SemanticEmbedder, outboundTexts []string, docVecs [][]float32, tCfg config.TaintConfig, requiresOTP bool) core.Decision {
 	var queryClauses []string
 	seenClauses := make(map[string]struct{})
 	for _, txt := range outboundTexts {
@@ -139,8 +139,9 @@ func evaluateSemanticMaxSim(ctx context.Context, emb SemanticEmbedder, outboundT
 	}
 	if sim >= suspendThresh {
 		return core.Decision{
-			Action: core.ActionSuspend,
-			Reason: "tier-2 semantic similarity to confidential session data requires approval",
+			Action:      core.ActionSuspend,
+			RequiresOTP: requiresOTP,
+			Reason:      "tier-2 semantic similarity to confidential session data requires approval",
 		}
 	}
 	return core.Decision{Action: core.ActionAllow}

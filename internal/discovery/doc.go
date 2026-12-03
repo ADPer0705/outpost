@@ -19,10 +19,12 @@
 //
 // # Discovery & TOFU verification flow
 //
-// During [Guard.InspectDiscoveredTools], each discovered tool's description,
-// `inputSchema`, and `annotations` are sanitized first so stripped invisible
-// Unicode tags or ANSI escapes are neither compiled into tool manifests nor
-// returned to MCP clients. The cleaned fields are compiled into a
+// During [Guard.InspectDiscoveredTools], each discovered tool's `name`
+// (stripping `\r`, `\n`, and `\t`), description, `inputSchema`, and
+// `annotations` are sanitized first so stripped invisible Unicode tags or ANSI
+// escapes are neither compiled into tool manifests nor returned to MCP clients.
+// Tools whose post-sanitization names collide are quarantined and have their
+// TOFU pins revoked. The cleaned fields are compiled into a
 // [compiler.ToolManifest] (stored in [compiler.Registry]) and, when a
 // [tofu.Store] is configured, hashed/verified via [tofu.Store.VerifyOrPin].
 // Any TOFU failure (`ErrQuarantined`, `ErrRugPull`, or store persistence error)
@@ -30,6 +32,7 @@
 //
 // # Concurrency and contributor notes
 //
-// [Guard] holds no mutable state of its own and delegates concurrency control
-// to the thread-safe [compiler.Registry] and [tofu.Store].
+// [Guard] guards its internal `colliding` map with a `sync.RWMutex` and
+// delegates manifest and pin concurrency control to the thread-safe
+// [compiler.Registry] and [tofu.Store].
 package discovery

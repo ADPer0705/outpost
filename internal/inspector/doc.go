@@ -4,8 +4,8 @@
 //
 // # Architecture role
 //
-// [ArgInspector] implements [core.Interceptor] and runs on the forward
-// (request) pass of [interceptor.Pipeline] (`rateLimit -> policy ->
+// [ArgInspector] implements `interceptor.Interceptor` and runs on the forward
+// (request) pass of `interceptor.Pipeline` (`rateLimit -> policy ->
 // argInspector -> taint -> sessionFSM`), as wired by `internal/daemon`:
 //   - [ArgInspector.OnRequest] inspects `tools/call` arguments after
 //     authorization/tier policy and before taint tracking and risk FSM checks,
@@ -35,7 +35,7 @@
 //     bytes)
 //
 // Base64 and hex candidates are accepted only when the decoded bytes are valid
-// UTF-8 and at least 85% printable (`\n`, `\r`, `\t`, or `0x20..0x7e`).
+// UTF-8 and at least 85% printable (`\n`, `\r`, `\t`, or `r >= 0x20 && r != 0x7f`).
 //
 // # Inspection checks
 //
@@ -61,17 +61,20 @@
 //     is enabled on the upstream.
 //  4. Read-only SQL ([core.Tier0Read] with `sqlParamKeys` or SQL-named tools
 //     matching `sql`, `query`, `read_query`, or `select_*`): Unwraps MySQL
-//     conditional comments (`/*!...*/`), strips `/* ... */` and `--` comments,
-//     blocks stacked statements (`;`), and blocks DML/DDL/exfiltration keywords
-//     (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `TRUNCATE`, `CREATE`,
-//     `REPLACE`, `MERGE`, `GRANT`, `REVOKE`, `EXEC`/`EXECUTE`/`CALL`,
-//     `ATTACH`, `PRAGMA`, `VACUUM`, `COPY`, `LOAD_FILE`, `LO_IMPORT`,
-//     `LO_EXPORT`, `PG_READ_FILE`, `PG_READ_BINARY_FILE`, `PG_LS_DIR`,
-//     `INTO OUTFILE/DUMPFILE`).
-//  5. Shell metacharacters: Blocks `$(`, `&&`, `||`, `` ` ``, `;`, and `|`
-//     unless the key is in `sqlParamKeys`, `freeformTextKeys`
-//     (prose/code/markdown fields), or `execArgKeys` on [core.Tier2Exec] or
-//     higher.
+//     conditional comments (`/*!...*/`), strips nested/unclosed `/* ... */`
+//     block comments plus `--` and `#` line comments while preserving quoted and
+//     dollar-quoted string literals, blocks stacked statements (`;`), and blocks
+//     DML/DDL/exfiltration keywords (`INSERT`, `UPDATE`, `DELETE`, `DROP`,
+//     `ALTER`, `TRUNCATE`, `CREATE`, `REPLACE`, `MERGE`, `GRANT`, `REVOKE`,
+//     `EXEC`/`EXECUTE`/`CALL`/`DO`/`PREPARE`/`DEALLOCATE`, `ATTACH`, `PRAGMA`,
+//     `VACUUM`, `COPY`, `LOAD_FILE`, `LOAD_EXTENSION`, `LO_IMPORT`,
+//     `LO_EXPORT`, `LO_GET`, `LO_PUT`, `PG_READ_FILE`, `PG_READ_BINARY_FILE`,
+//     `PG_LS_DIR`, `DBLINK`, `DBLINK_CONNECT`, `READ_CSV`, `READ_CSV_AUTO`,
+//     `READ_TEXT`, `READ_PARQUET`, `INTO OUTFILE/DUMPFILE`).
+//  5. Shell metacharacters: Blocks `$(`, `${`, `&&`, `||`, `` ` ``, `<(`, `>(`,
+//     `\n`, `\r`, `;`, `|`, `>`, `<`, and `&` (outside URL contexts) unless the
+//     key is in `sqlParamKeys`, `freeformTextKeys` (prose/code/markdown fields),
+//     or `execArgKeys` on [core.Tier2Exec] or higher.
 //
 // # Concurrency and contributor notes
 //

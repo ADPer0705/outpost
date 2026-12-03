@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/core"
@@ -17,6 +18,7 @@ import (
 
 const (
 	sessionIdleEvictTTL = 30 * time.Minute
+	maxSessions         = 1024
 	maxRecentChunks     = 4
 	maxChunkBytes       = 2048
 )
@@ -37,7 +39,7 @@ type InjectionClassifier interface {
 // and monotonic risk FSM state at a point in time.
 //
 // Returned in sorted `SessionKey` order by [Manager.List] and mapped into
-// `control.SessionView` by `internal/daemon` for `outpost session list`.
+// `control.SessionView` by `internal/daemon` for `outpost session ls`.
 type Snapshot struct {
 	SessionKey             string                `json:"session_key"`
 	ClientID               string                `json:"client_id"`
@@ -166,11 +168,6 @@ func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 		return dec
 	}
 
-	// Track outbound ExfilSink budget after untrusted ingestion.
-	if rec.untrustedInputIngested && call.ExfilSink {
-		rec.postUntrustedSinkCalls++
-	}
-
 	// 2. Lethal Trifecta IFC Gate: Untrusted input + Confidential/Secret read + ExfilSink or Exec/Destructive.
 	if rec.untrustedInputIngested && rec.maxSensitivityRead.Rank() >= core.SensitivityConfidential.Rank() {
 		if call.ExfilSink || call.CompiledTier.Rank() >= core.Tier2Exec.Rank() {
@@ -193,7 +190,7 @@ func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 	if budget <= 0 {
 		budget = 5
 	}
-	if rec.untrustedInputIngested && call.ExfilSink && rec.postUntrustedSinkCalls > budget {
+	if rec.untrustedInputIngested && call.ExfilSink && rec.postUntrustedSinkCalls+1 > budget {
 		dec := core.Decision{
 			Action:      core.ActionSuspend,
 			RequiresOTP: call.CompiledTier == core.Tier3Destructive,
@@ -221,6 +218,26 @@ func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 	return core.Decision{Action: core.ActionAllow}
 }
 
+// CommitRequest increments the session's post-untrusted `ExfilSink` call counter
+// only after all request validators and any HITL approval have succeeded.
+// Implements `interceptor.RequestCommitter`.
+func (m *Manager) CommitRequest(call *core.CallContext) {
+	if m == nil || call == nil || call.Method != "tools/call" || !call.ExfilSink {
+		return
+	}
+	sKey := call.SessionKey()
+	now := m.nowTime()
+
+	m.mu.Lock()
+	evicted := m.evictIdleLocked(now)
+	if rec, ok := m.sessions[sKey]; ok && rec.untrustedInputIngested {
+		rec.postUntrustedSinkCalls++
+		rec.lastActivity = now
+	}
+	m.mu.Unlock()
+	m.notifyResets(evicted)
+}
+
 // OnResponse updates monotonic session IFC metadata and risk score from an
 // upstream MCP response.
 //
@@ -230,8 +247,10 @@ func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 // [InjectionClassifier.ClassifyInjection] outside `m.mu`, and applies monotonic
 // risk saturation plus `sanitized_count` (+20) and `lying_hint` (+25) bumps.
 // Updates `call.Labels["risk_score"]` and `call.Labels["risk_state"]` when
-// non-nil, and always returns [core.ActionAllow] (enforcement happens on the
-// next tool call in [Manager.OnRequest]).
+// non-nil. Returns [core.ActionDeny] ([core.ErrCodeResponseBlocked]) if
+// `ClassifyInjection` returns an error under `security.detector.fail_mode: "closed"`,
+// and [core.ActionAllow] otherwise (enforcement happens on the next tool call in
+// [Manager.OnRequest]).
 func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
 	if m == nil || call == nil || resp == nil {
 		return core.Decision{Action: core.ActionAllow}
@@ -270,10 +289,7 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 	if plain != "" {
 		textsToScore = append(textsToScore, plain)
 		if call.UpstreamTrust == core.TrustUntrusted || call.UpstreamTrust == core.TrustSemiTrusted {
-			snip := plain
-			if len(snip) > maxChunkBytes {
-				snip = snip[:maxChunkBytes]
-			}
+			snip := truncateUTF8Bytes(plain, maxChunkBytes)
 			rec.recentUntrustedChunks = append(rec.recentUntrustedChunks, snip)
 			if len(rec.recentUntrustedChunks) > maxRecentChunks {
 				rec.recentUntrustedChunks = rec.recentUntrustedChunks[len(rec.recentUntrustedChunks)-maxRecentChunks:]
@@ -295,7 +311,20 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 
 	var maxInjScore float64
 	if classifier != nil && len(textsToScore) > 0 {
-		if scores, err := classifier.ClassifyInjection(ctx, textsToScore); err == nil {
+		scores, err := classifier.ClassifyInjection(ctx, textsToScore)
+		if err != nil {
+			var cfg *config.Config
+			if m.getConfig != nil {
+				cfg = m.getConfig()
+			}
+			if cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.Security.Detector.FailMode), "closed") {
+				return core.Decision{
+					Action: core.ActionDeny,
+					Code:   core.ErrCodeResponseBlocked,
+					Reason: fmt.Sprintf("detector fail_mode=closed: %v", err),
+				}
+			}
+		} else {
 			for _, sc := range scores {
 				v := float64(sc)
 				if math.IsNaN(v) {
@@ -351,7 +380,7 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 // List evicts idle sessions older than 30 minutes and returns sorted
 // [Snapshot] copies of all active sessions.
 //
-// Used by `internal/daemon` (`ListSessions`) to back `outpost session list`.
+// Used by `internal/daemon` (`ListSessions`) to back `outpost session ls`.
 func (m *Manager) List() []Snapshot {
 	if m == nil {
 		return nil
@@ -409,6 +438,39 @@ func (m *Manager) Reset(sessionID string) bool {
 	return len(resetKeys) > 0
 }
 
+// HasQuarantinedClient reports whether any active (non-idle) session belonging
+// to clientID is currently in [core.RiskQuarantine]. Nil-receiver safe.
+func (m *Manager) HasQuarantinedClient(clientID string) bool {
+	if m == nil || clientID == "" {
+		return false
+	}
+	m.mu.Lock()
+	evicted := m.evictIdleLocked(m.nowTime())
+	var quarantined bool
+	for _, r := range m.sessions {
+		if r.clientID == clientID && r.riskState() == core.RiskQuarantine {
+			quarantined = true
+			break
+		}
+	}
+	m.mu.Unlock()
+	m.notifyResets(evicted)
+	return quarantined
+}
+
+// IsProtected reports whether sessionKey currently exists in m with a
+// non-clean risk state ([core.RiskElevated] or [core.RiskQuarantine]), so
+// paired stores can avoid evicting active high-risk sessions prematurely.
+func (m *Manager) IsProtected(sessionKey string) bool {
+	if m == nil || sessionKey == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.sessions[sessionKey]
+	return ok && rec.riskState() != core.RiskClean
+}
+
 func (m *Manager) nowTime() time.Time {
 	if m.now != nil {
 		return m.now()
@@ -432,6 +494,12 @@ func (m *Manager) getOrCreateLocked(sKey, clientID, sessionID string, now time.T
 	}
 	rec, ok := m.sessions[sKey]
 	if !ok {
+		if len(m.sessions) >= maxSessions {
+			if victimKey := selectEvictionVictim(m.sessions, clientID); victimKey != "" {
+				delete(m.sessions, victimKey)
+				evicted = append(evicted, victimKey)
+			}
+		}
 		rec = &record{
 			clientID:           clientID,
 			sessionID:          sessionID,
@@ -453,4 +521,55 @@ func (m *Manager) evictIdleLocked(now time.Time) []string {
 		}
 	}
 	return evicted
+}
+
+// selectEvictionVictim picks an eviction target when m.sessions is at capacity,
+// preferring the caller's own oldest non-quarantined sessions (CLEAN before
+// ELEVATED) before touching other clients or quarantined sessions.
+func selectEvictionVictim(sessions map[string]*record, clientID string) string {
+	var (
+		bestKey   string
+		bestRank  int
+		bestTime  time.Time
+	)
+	for k, existing := range sessions {
+		state := existing.riskState()
+		// Lower rank = more preferred for eviction.
+		rank := 4
+		sameClient := existing.clientID == clientID
+		switch {
+		case sameClient && state == core.RiskClean:
+			rank = 0
+		case sameClient && state != core.RiskQuarantine:
+			rank = 1
+		case state == core.RiskClean:
+			rank = 2
+		case state != core.RiskQuarantine:
+			rank = 3
+		case sameClient:
+			rank = 4
+		default:
+			rank = 5
+		}
+		if bestKey == "" || rank < bestRank || (rank == bestRank && existing.lastActivity.Before(bestTime)) {
+			bestKey = k
+			bestRank = rank
+			bestTime = existing.lastActivity
+		}
+	}
+	return bestKey
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }

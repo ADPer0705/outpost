@@ -239,6 +239,39 @@ func TestPathSafetyRelativeBackslashAndMultilevelSymlinks(t *testing.T) {
 	}
 }
 
+func TestPathContextBackslashTraversal(t *testing.T) {
+	cfg := &config.Config{
+		Upstreams: map[string]config.UpstreamConfig{
+			"fs": {
+				Transport: "stdio",
+				Sandbox: config.SandboxConfig{
+					Enabled: true,
+					RWBinds: []string{"/srv/work"},
+				},
+			},
+		},
+	}
+	insp := NewArgInspector(func() *config.Config { return cfg })
+
+	// Backslash traversal in non-path keys (not in pathParamKeys) must still trigger isPathContext & block.
+	for _, trav := range []string{
+		`..\etc\passwd`,
+		`..\..\etc\shadow`,
+		`.\..\.env`,
+		`a\..`,
+		`~\.ssh\id_rsa`,
+	} {
+		args, _ := json.Marshal(map[string]string{"arg": trav})
+		dec := insp.OnRequest(context.Background(), &core.CallContext{
+			Method: "tools/call", UpstreamName: "fs", ToolName: "read_file", CompiledTier: core.Tier0Read,
+			Arguments: args,
+		})
+		if dec.Action != core.ActionDeny || dec.Code != core.ErrCodeArgInspection {
+			t.Fatalf("expected backslash traversal %q in non-path key denied, got %+v", trav, dec)
+		}
+	}
+}
+
 func TestURLSafetySSRFBypassesAndAllowLoopback(t *testing.T) {
 	cfg := &config.Config{
 		Upstreams: map[string]config.UpstreamConfig{

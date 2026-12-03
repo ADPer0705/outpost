@@ -47,20 +47,17 @@ var (
 	metadataPrefix = netip.MustParsePrefix("169.254.0.0/16")
 
 	disallowedURISchemes = []string{"file:", "data:", "gopher:", "dict:", "javascript:", "vbscript:", "php:", "expect:"}
-	shellDangerousTokens = []string{"$(", "&&", "||", "`"}
+	shellDangerousTokens = []string{"$(", "${", "&&", "||", "`", "<(", ">("}
 
-	sqlMySQLCondCommentRe = regexp.MustCompile(`(?s)/\*!\d*(.*?)\*/`)
-	sqlBlockCommentRe     = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	sqlLineCommentRe      = regexp.MustCompile(`--[^\r\n]*`)
-	sqlDangerousRe        = regexp.MustCompile(`\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|MERGE|GRANT|REVOKE|EXEC|EXECUTE|CALL|ATTACH|PRAGMA|VACUUM|COPY|LOAD_FILE|LO_IMPORT|LO_EXPORT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b`)
+	sqlDangerousRe = regexp.MustCompile(`\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|MERGE|GRANT|REVOKE|EXEC|EXECUTE|CALL|DO|PREPARE|DEALLOCATE|ATTACH|PRAGMA|VACUUM|COPY|LOAD_FILE|LOAD_EXTENSION|LO_IMPORT|LO_EXPORT|LO_GET|LO_PUT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|DBLINK|DBLINK_CONNECT|READ_CSV|READ_CSV_AUTO|READ_TEXT|READ_PARQUET)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b`)
 )
 
 // ArgInspector recursively unwraps tool call arguments and blocks path
 // traversal, sandbox escapes, SSRF/metadata URIs, DDL/DML SQL in read tools,
 // and shell metacharacter injection.
 //
-// In the proxy, ArgInspector implements [core.Interceptor] on the forward
-// (request) pass of [interceptor.Pipeline] (`internal/daemon`) after policy
+// In the proxy, ArgInspector implements `interceptor.Interceptor` on the forward
+// (request) pass of `interceptor.Pipeline` (`internal/daemon`) after policy
 // authorization and before `internal/taint` and `internal/session`.
 //
 // ArgInspector is stateless and safe for concurrent use; it reads upstream
@@ -73,7 +70,7 @@ type ArgInspector struct {
 // configuration from getConfig on each inspected tool call.
 //
 // In the proxy, `internal/daemon` calls NewArgInspector during startup when
-// assembling [interceptor.Pipeline].
+// assembling `interceptor.Pipeline`.
 //
 // getConfig may be nil or return nil, in which case upstream sandbox and
 // loopback checks fall back to safe defaults (sandbox disabled, loopback
@@ -96,7 +93,7 @@ func (a *ArgInspector) upstreamConfig(name string) (config.UpstreamConfig, bool)
 
 // Name returns the interceptor identifier `"arg_inspector"`.
 //
-// In the proxy, [interceptor.Pipeline] uses Name for logging, audit
+// In the proxy, `interceptor.Pipeline` uses Name for logging, audit
 // attribution, and diagnostics.
 //
 // This value is constant and does not allocate.
@@ -106,7 +103,7 @@ func (a *ArgInspector) Name() string { return "arg_inspector" }
 // arguments containing null bytes, unsafe paths, SSRF/metadata URIs, write/DDL
 // SQL on [core.Tier0Read] tools, or shell metacharacters.
 //
-// In the proxy, OnRequest runs in the forward pass of [interceptor.Pipeline]
+// In the proxy, OnRequest runs in the forward pass of `interceptor.Pipeline`
 // before `internal/taint` and `internal/session`, failing closed with
 // [core.ActionDeny] and [core.ErrCodeArgInspection] (-32011) on violations.
 //
@@ -134,8 +131,9 @@ func (a *ArgInspector) OnRequest(_ context.Context, call *core.CallContext) core
 				}
 			}
 
-			if isURLContext(lowKey, v) {
-				if reason := checkURLSafety(v, uCfg.AllowLoopback); reason != "" {
+			urlCtx := isURLContext(lowKey, v)
+			if urlCtx {
+				if reason := checkURLSafety(v, isURLParam(lowKey), uCfg.AllowLoopback); reason != "" {
 					return denyArg(fmt.Sprintf("%s in %s", reason, leaf.JSONPath))
 				}
 			}
@@ -146,7 +144,7 @@ func (a *ArgInspector) OnRequest(_ context.Context, call *core.CallContext) core
 				}
 			}
 			if !isSQLParam(lowKey) && shouldCheckShellMetachars(lowKey, call.CompiledTier) {
-				if reason := checkShellMetachars(v); reason != "" {
+				if reason := checkShellMetachars(v, urlCtx); reason != "" {
 					return denyArg(fmt.Sprintf("%s in %s", reason, leaf.JSONPath))
 				}
 			}
@@ -162,7 +160,7 @@ func (a *ArgInspector) OnRequest(_ context.Context, call *core.CallContext) core
 // response inspection is handled by `internal/sanitizer`, `internal/dlp`,
 // `internal/session`, and `internal/taint` on the reverse pipeline pass.
 //
-// This method satisfies [core.Interceptor] without inspecting resp or call.
+// This method satisfies `interceptor.Interceptor` without inspecting resp or call.
 func (a *ArgInspector) OnResponse(_ context.Context, _ *core.CallContext, _ *core.JSONRPCMessage) core.Decision {
 	return core.Decision{Action: core.ActionAllow}
 }
@@ -175,27 +173,40 @@ func denyArg(reason string) core.Decision {
 	}
 }
 
-func isPathContext(lowKey, v string) bool {
+func isPathParam(lowKey string) bool {
 	if _, ok := pathParamKeys[lowKey]; ok {
 		return true
 	}
-	return strings.HasPrefix(v, "/") ||
-		strings.HasPrefix(v, "./") ||
-		strings.HasPrefix(v, "../") ||
-		strings.HasPrefix(v, "~/") ||
-		strings.HasPrefix(strings.ToLower(v), "file://") ||
-		strings.Contains(v, "/../") ||
-		strings.Contains(v, `\..\`)
+	return strings.HasSuffix(lowKey, "_path") ||
+		strings.HasSuffix(lowKey, "_file") ||
+		strings.HasSuffix(lowKey, "_dir") ||
+		strings.HasSuffix(lowKey, "_directory")
+}
+
+func isPathContext(lowKey, v string) bool {
+	if isPathParam(lowKey) {
+		return true
+	}
+	trimmed := strings.TrimSpace(v)
+	norm := strings.ReplaceAll(trimmed, `\`, "/")
+	return strings.HasPrefix(norm, "/") ||
+		strings.HasPrefix(norm, "./") ||
+		strings.HasPrefix(norm, "../") ||
+		strings.HasPrefix(norm, "~/") ||
+		strings.HasPrefix(strings.ToLower(trimmed), "file://") ||
+		strings.Contains(norm, "/../") ||
+		strings.HasSuffix(norm, "/..")
 }
 
 func checkPathSafety(v string, tier core.BlastRadius, uCfg config.UpstreamConfig, hasUCfg bool) string {
-	low := strings.ToLower(strings.TrimSpace(v))
+	trimmed := strings.TrimSpace(v)
+	low := strings.ToLower(trimmed)
 	if strings.HasPrefix(low, "file://") {
 		return "file:// URI path access denied"
 	}
 
 	// Detect explicit traversal segments before filepath.Clean removes them.
-	normSep := strings.ReplaceAll(v, `\`, "/")
+	normSep := strings.ReplaceAll(trimmed, `\`, "/")
 	for _, seg := range strings.Split(normSep, "/") {
 		if seg == ".." {
 			return fmt.Sprintf("path traversal segment '..' blocked (%q)", v)
@@ -266,18 +277,29 @@ func underAnyRoot(target string, roots []string) bool {
 	return false
 }
 
-func isURLContext(lowKey, v string) bool {
+func isURLParam(lowKey string) bool {
 	if _, ok := urlParamKeys[lowKey]; ok {
+		return true
+	}
+	return strings.HasSuffix(lowKey, "_url") ||
+		strings.HasSuffix(lowKey, "_uri") ||
+		strings.HasSuffix(lowKey, "_endpoint") ||
+		strings.HasSuffix(lowKey, "_webhook")
+}
+
+func isURLContext(lowKey, v string) bool {
+	if isURLParam(lowKey) {
 		return true
 	}
 	low := strings.ToLower(strings.TrimSpace(v))
 	return strings.Contains(low, "://") ||
+		strings.HasPrefix(low, "//") ||
 		strings.HasPrefix(low, "data:") ||
 		strings.HasPrefix(low, "javascript:") ||
 		strings.HasPrefix(low, "vbscript:")
 }
 
-func checkURLSafety(v string, allowLoopback bool) string {
+func checkURLSafety(v string, isExplicitURLKey, allowLoopback bool) string {
 	trimmed := strings.TrimSpace(v)
 	if trimmed == "" {
 		return ""
@@ -288,8 +310,17 @@ func checkURLSafety(v string, allowLoopback bool) string {
 			return fmt.Sprintf("disallowed URI scheme %q", badScheme)
 		}
 	}
+	if strings.HasPrefix(trimmed, "//") {
+		return "scheme-relative URI blocked"
+	}
 	u, err := url.Parse(trimmed)
-	if err != nil || u.Scheme == "" {
+	if err != nil {
+		return "malformed URI blocked"
+	}
+	if u.Scheme == "" {
+		if isExplicitURLKey {
+			return "URI missing scheme"
+		}
 		return ""
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
@@ -402,9 +433,10 @@ func isSQLContext(lowKey, toolName string) bool {
 }
 
 func checkReadOnlySQL(v string) string {
-	cleaned := sqlMySQLCondCommentRe.ReplaceAllString(v, " $1 ")
-	cleaned = sqlBlockCommentRe.ReplaceAllString(cleaned, " ")
-	cleaned = sqlLineCommentRe.ReplaceAllString(cleaned, " ")
+	cleaned, closed := stripSQLComments(v)
+	if !closed {
+		return "unclosed SQL block comment blocked on TIER_0_READ tool"
+	}
 	cleaned = strings.TrimSpace(cleaned)
 	if cleaned == "" {
 		return ""
@@ -423,6 +455,156 @@ func checkReadOnlySQL(v string) string {
 	return ""
 }
 
+// stripSQLComments strips SQL line and block comments outside single-quoted,
+// double-quoted, and PostgreSQL dollar-quoted literals, preserving MySQL
+// conditional comment inner tokens while failing closed on unclosed `/*`.
+func stripSQLComments(v string) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(v))
+	condDepth := 0
+
+	for i := 0; i < len(v); {
+		switch v[i] {
+		case '\'':
+			b.WriteByte(v[i])
+			i++
+			for i < len(v) {
+				ch := v[i]
+				b.WriteByte(ch)
+				i++
+				if ch == '\\' && i < len(v) {
+					b.WriteByte(v[i])
+					i++
+					continue
+				}
+				if ch == '\'' {
+					if i < len(v) && v[i] == '\'' {
+						b.WriteByte(v[i])
+						i++
+						continue
+					}
+					break
+				}
+			}
+		case '"':
+			b.WriteByte(v[i])
+			i++
+			for i < len(v) {
+				ch := v[i]
+				b.WriteByte(ch)
+				i++
+				if ch == '"' {
+					if i < len(v) && v[i] == '"' {
+						b.WriteByte(v[i])
+						i++
+						continue
+					}
+					break
+				}
+			}
+		case '$':
+			if tag, ok := parseDollarTag(v[i:]); ok {
+				b.WriteString(tag)
+				i += len(tag)
+				endIdx := strings.Index(v[i:], tag)
+				if endIdx >= 0 {
+					b.WriteString(v[i : i+endIdx+len(tag)])
+					i += endIdx + len(tag)
+					continue
+				}
+				b.WriteString(v[i:])
+				i = len(v)
+				continue
+			}
+			b.WriteByte(v[i])
+			i++
+		case '-':
+			if i+1 < len(v) && v[i+1] == '-' {
+				b.WriteByte(' ')
+				i += 2
+				for i < len(v) && v[i] != '\n' && v[i] != '\r' {
+					i++
+				}
+				continue
+			}
+			b.WriteByte(v[i])
+			i++
+		case '#':
+			b.WriteByte(' ')
+			i++
+			for i < len(v) && v[i] != '\n' && v[i] != '\r' {
+				i++
+			}
+		case '/':
+			if i+2 < len(v) && v[i+1] == '*' && v[i+2] == '!' {
+				condDepth++
+				b.WriteByte(' ')
+				i += 3
+				for i < len(v) && v[i] >= '0' && v[i] <= '9' {
+					i++
+				}
+				continue
+			}
+			if i+1 < len(v) && v[i+1] == '*' {
+				depth := 1
+				i += 2
+				for i < len(v) && depth > 0 {
+					if i+1 < len(v) && v[i] == '/' && v[i+1] == '*' {
+						depth++
+						i += 2
+						continue
+					}
+					if i+1 < len(v) && v[i] == '*' && v[i+1] == '/' {
+						depth--
+						i += 2
+						continue
+					}
+					i++
+				}
+				if depth > 0 {
+					return "", false
+				}
+				b.WriteByte(' ')
+				continue
+			}
+			b.WriteByte(v[i])
+			i++
+		case '*':
+			if condDepth > 0 && i+1 < len(v) && v[i+1] == '/' {
+				condDepth--
+				b.WriteByte(' ')
+				i += 2
+				continue
+			}
+			b.WriteByte(v[i])
+			i++
+		default:
+			b.WriteByte(v[i])
+			i++
+		}
+	}
+	if condDepth > 0 {
+		return "", false
+	}
+	return b.String(), true
+}
+
+func parseDollarTag(s string) (string, bool) {
+	if len(s) < 2 || s[0] != '$' {
+		return "", false
+	}
+	for i := 1; i < len(s); i++ {
+		ch := s[i]
+		if ch == '$' {
+			return s[:i+1], true
+		}
+		if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_' || (i > 1 && ch >= '0' && ch <= '9')) {
+			return "", false
+		}
+	}
+	return "", false
+}
+
 func shouldCheckShellMetachars(lowKey string, tier core.BlastRadius) bool {
 	if tier.Rank() >= core.Tier2Exec.Rank() {
 		if _, isExplicitCode := execArgKeys[lowKey]; isExplicitCode {
@@ -437,14 +619,20 @@ func shouldCheckShellMetachars(lowKey string, tier core.BlastRadius) bool {
 	return true
 }
 
-func checkShellMetachars(v string) string {
+func checkShellMetachars(v string, allowAmpersand bool) string {
 	for _, token := range shellDangerousTokens {
 		if strings.Contains(v, token) {
 			return fmt.Sprintf("shell injection metacharacter %q blocked", token)
 		}
 	}
-	if strings.ContainsRune(v, ';') || strings.ContainsRune(v, '|') {
-		return "shell command separator (';' or '|') blocked"
+	if strings.ContainsAny(v, "\n\r") {
+		return "shell newline separator blocked"
+	}
+	if strings.ContainsAny(v, ";|><") {
+		return "shell command separator or redirection (';', '|', '>', '<') blocked"
+	}
+	if !allowAmpersand && strings.ContainsRune(v, '&') {
+		return "shell background operator ('&') blocked"
 	}
 	return ""
 }

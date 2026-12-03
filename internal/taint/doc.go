@@ -5,7 +5,7 @@
 //
 // # Architecture role
 //
-// [Store] implements `core.Interceptor` inside `interceptor.Pipeline` and
+// [Store] implements `interceptor.Interceptor` inside `interceptor.Pipeline` and
 // coordinates with surrounding security and session stages:
 //   - `internal/daemon`: constructs [Store] via [NewStore], attaches
 //     `detector.Service` as [SemanticEmbedder] via [Store.SetEmbedder], registers
@@ -41,9 +41,11 @@
 //     separator-stripped compact (`>= 10` chars), and unpadded standard/URL
 //     Base64 (`RawStdEncoding` / `RawURLEncoding`) variants of tracked entities
 //     against precomputed argument variants and per-upstream cumulative Salami
-//     drip buffers (`64 KiB` UTF-8-bounded). Cumulative buffers are committed
-//     only when Tier-1 checks allow the call so denied attempts never poison
-//     subsequent benign calls.
+//     drip buffers (`64 KiB` UTF-8-bounded). Cumulative buffers are checked
+//     against candidate increments without mutating state in [Store.OnRequest],
+//     and committed via [Store.CommitRequest] only after all request checks and
+//     any HITL approval succeed so denied attempts never poison subsequent
+//     benign calls.
 //  2. Tier-1 Winnowing shingle containment: blocks on `>= 2` matching
 //     fingerprints, or `>= 1` fingerprint sourced from [core.SensitivitySecret].
 //  3. Tier-2 clause-window [AsymmetricMaxSim]: runs only on `ExfilSink` calls

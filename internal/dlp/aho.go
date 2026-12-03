@@ -2,12 +2,16 @@ package dlp
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"net/url"
 	"sort"
 	"strings"
 )
 
-const minVaultPatternBytes = 6
+const (
+	minVaultPatternBytes    = 6
+	minHexVaultPatternBytes = 12
+)
 
 type patternTag struct {
 	key    string
@@ -34,7 +38,8 @@ type Matcher struct {
 }
 
 // BuildMatcher compiles an Aho-Corasick automaton covering every secret value
-// in entries along with its Base64, Base64URL, and URL-escaped encodings.
+// in entries along with its Base64 / Base64URL (padded and unpadded),
+// URL-escaped, and (for values >= 12 bytes) hex encodings.
 //
 // In the proxy, [NewRedactor] and [Redactor.ReloadFromVault] call BuildMatcher
 // with the map returned by `Vault.Snapshot()` at startup and on config reload.
@@ -73,11 +78,29 @@ func BuildMatcher(entries map[string]string) *Matcher {
 		if len(val) < minVaultPatternBytes {
 			continue
 		}
-		addPattern(key, []byte(val))
-		addPattern(key, []byte(base64.StdEncoding.EncodeToString([]byte(val))))
-		addPattern(key, []byte(base64.RawURLEncoding.EncodeToString([]byte(val))))
-		if escaped := url.QueryEscape(val); escaped != val {
-			addPattern(key, []byte(escaped))
+		rawBytes := []byte(val)
+		seen := make(map[string]struct{}, 8)
+		addUnique := func(candidate string) {
+			if len(candidate) < minVaultPatternBytes {
+				return
+			}
+			if _, ok := seen[candidate]; ok {
+				return
+			}
+			seen[candidate] = struct{}{}
+			addPattern(key, []byte(candidate))
+		}
+
+		addUnique(val)
+		addUnique(base64.StdEncoding.EncodeToString(rawBytes))
+		addUnique(base64.RawStdEncoding.EncodeToString(rawBytes))
+		addUnique(base64.URLEncoding.EncodeToString(rawBytes))
+		addUnique(base64.RawURLEncoding.EncodeToString(rawBytes))
+		addUnique(url.QueryEscape(val))
+		if len(rawBytes) >= minHexVaultPatternBytes {
+			hexLower := hex.EncodeToString(rawBytes)
+			addUnique(hexLower)
+			addUnique(strings.ToUpper(hexLower))
 		}
 	}
 

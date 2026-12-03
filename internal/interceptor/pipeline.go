@@ -26,6 +26,13 @@ type Interceptor interface {
 	OnResponse(ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision
 }
 
+// RequestCommitter is an optional interface implemented by interceptors that
+// defer stateful request mutations until all request checks and any HITL
+// approval succeed.
+type RequestCommitter interface {
+	CommitRequest(call *core.CallContext)
+}
+
 // ConfigProvider returns the latest hot-reloaded proxy configuration.
 //
 // Supplied by `internal/daemon` (`daemon.New`) and consumed by
@@ -95,9 +102,9 @@ func (p *Pipeline) RunRequest(ctx context.Context, call *core.CallContext) core.
 			entry := ic.Name()
 			if dec.Reason != "" {
 				entry += ":" + dec.Reason
-				if call != nil {
-					call.Mutations = append(call.Mutations, entry)
-				}
+			}
+			if call != nil {
+				call.Mutations = append(call.Mutations, entry)
 			}
 			mutatedMsgs = append(mutatedMsgs, entry)
 		case core.ActionSuspend:
@@ -131,6 +138,20 @@ func (p *Pipeline) RunRequest(ctx context.Context, call *core.CallContext) core.
 	return core.Decision{Action: core.ActionAllow}
 }
 
+// CommitRequest notifies interceptors implementing [RequestCommitter] that the
+// inbound call passed all request validators and any HITL approval and is ready
+// to execute upstream. Safe on nil receivers.
+func (p *Pipeline) CommitRequest(call *core.CallContext) {
+	if p == nil || call == nil {
+		return
+	}
+	for _, ic := range p.interceptors {
+		if committer, ok := ic.(RequestCommitter); ok {
+			committer.CommitRequest(call)
+		}
+	}
+}
+
 // RunResponse executes response interceptors in reverse registration order
 // (onion model). [core.ActionDeny] (and any unhandled post-execution action
 // such as [core.ActionSuspend], failing closed) short-circuits immediately;
@@ -161,9 +182,9 @@ func (p *Pipeline) RunResponse(ctx context.Context, call *core.CallContext, resp
 			entry := ic.Name()
 			if dec.Reason != "" {
 				entry += ":" + dec.Reason
-				if call != nil {
-					call.Mutations = append(call.Mutations, entry)
-				}
+			}
+			if call != nil {
+				call.Mutations = append(call.Mutations, entry)
 			}
 			mutatedMsgs = append(mutatedMsgs, entry)
 		default:

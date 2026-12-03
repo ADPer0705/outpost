@@ -269,8 +269,8 @@ func sanitizeValue(v any, seen map[string]struct{}) (any, int) {
 // Interceptor sanitizes outbound tool responses before DLP, session risk,
 // taint extraction, and LLM ingestion.
 //
-// In the proxy, Interceptor implements [core.Interceptor] as the innermost
-// response handler of [interceptor.Pipeline] (`internal/daemon`), running
+// In the proxy, Interceptor implements `interceptor.Interceptor` as the innermost
+// response handler of `interceptor.Pipeline` (`internal/daemon`), running
 // before `internal/dlp`, `internal/session`, `internal/taint`, and
 // `internal/ratelimit`.
 //
@@ -280,14 +280,14 @@ type Interceptor struct{}
 // NewInterceptor constructs a stateless [Interceptor].
 //
 // In the proxy, `internal/daemon` registers NewInterceptor at the end of
-// [interceptor.Pipeline] so it runs first on outbound responses.
+// `interceptor.Pipeline` so it runs first on outbound responses.
 //
 // Multiple goroutines may share a single Interceptor instance safely.
 func NewInterceptor() *Interceptor { return &Interceptor{} }
 
 // Name returns the interceptor identifier `"sanitizer"`.
 //
-// In the proxy, [interceptor.Pipeline] uses Name for logging, audit
+// In the proxy, `interceptor.Pipeline` uses Name for logging, audit
 // attribution, and diagnostics.
 //
 // This value is constant and does not allocate.
@@ -298,7 +298,7 @@ func (i *Interceptor) Name() string { return "sanitizer" }
 // In the proxy, inbound request arguments are unwrapped and validated by
 // `internal/inspector` and `internal/taint` rather than sanitized here.
 //
-// This satisfies [core.Interceptor] on the forward pipeline pass without
+// This satisfies `interceptor.Interceptor` on the forward pipeline pass without
 // inspecting call.
 func (i *Interceptor) OnRequest(_ context.Context, _ *core.CallContext) core.Decision {
 	return core.Decision{Action: core.ActionAllow}
@@ -308,7 +308,7 @@ func (i *Interceptor) OnRequest(_ context.Context, _ *core.CallContext) core.Dec
 // `resp.Result` and `resp.Error` (`Message` and `Data`).
 //
 // In the proxy, OnResponse runs first in the reverse pass of
-// [interceptor.Pipeline] so downstream interceptors (`internal/dlp`,
+// `interceptor.Pipeline` so downstream interceptors (`internal/dlp`,
 // `internal/session`, `internal/taint`) and the MCP client see clean text.
 //
 // When characters are stripped, it updates `resp` in place, records totals and

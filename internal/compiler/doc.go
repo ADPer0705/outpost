@@ -53,7 +53,9 @@
 //     sandboxes with `Network: true` always set `ExfilSink = true` (even for
 //     `TIER_0_READ` search/fetch tools). Isolated `stdio` sandboxes
 //     (`Sandbox.Enabled && !Sandbox.Network`) keep `ExfilSink = false` even
-//     when sink tokens appear; unsandboxed tools fall back to `sinkTokens`.
+//     when sink tokens appear; unsandboxed tools with `Tier >= TIER_2_EXEC`
+//     unconditionally set `ExfilSink = true`, and lower-tier unsandboxed tools
+//     fall back to `sinkTokens`.
 //   - Tokenizer & schema traversal bounds: `tokenize` splits on non-alphanumeric
 //     runes, camelCase boundaries (`"rawSQL"` -> `["raw","sql"]`), and
 //     acronym-to-word transitions (`"SQLQuery"` -> `["sql","query"]`) while

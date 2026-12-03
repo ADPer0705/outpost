@@ -1,6 +1,9 @@
 package discovery
 
 import (
+	"strings"
+	"sync"
+
 	"github.com/ADPer0705/outpost/internal/compiler"
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/multiplexer"
@@ -16,8 +19,10 @@ import (
 // [multiplexer.Multiplexer] via [multiplexer.Multiplexer.SetSecurityHooks].
 // Safe for concurrent use by multiple request and sync goroutines.
 type Guard struct {
-	registry *compiler.Registry
-	tofu     *tofu.Store
+	registry  *compiler.Registry
+	tofu      *tofu.Store
+	mu        sync.RWMutex
+	colliding map[string]string
 }
 
 // Compile-time check that *Guard satisfies multiplexer.ToolGuard.
@@ -33,18 +38,21 @@ func NewGuard(reg *compiler.Registry, store *tofu.Store) *Guard {
 		reg = compiler.NewRegistry()
 	}
 	return &Guard{
-		registry: reg,
-		tofu:     store,
+		registry:  reg,
+		tofu:      store,
+		colliding: make(map[string]string),
 	}
 }
 
-// InspectDiscoveredTools sanitizes metadata, compiles capability manifests,
-// caches them in [compiler.Registry], and verifies/pins canonical definitions in
-// [tofu.Store] for all tools returned by an upstream's `tools/list`.
+// InspectDiscoveredTools sanitizes metadata (including stripping `\r`, `\n`,
+// and `\t` from tool names), compiles capability manifests, caches them in
+// [compiler.Registry], and verifies/pins canonical definitions in [tofu.Store]
+// for all tools returned by an upstream's `tools/list`.
 //
 // Returns cleaned tool definitions alongside per-tool [multiplexer.ToolMeta]
-// keyed by bare upstream tool name. Any TOFU pin failure marks the tool's
-// `Quarantined` flag true and populates `QuarantineReason`, causing
+// keyed by bare upstream tool name. Any TOFU pin failure or post-sanitization
+// tool-name collision marks the tool's `Quarantined` flag true and populates
+// `QuarantineReason` (revoking any colliding tool's TOFU pin), causing
 // [multiplexer.Multiplexer] to hide the tool from `tools/list` and fail-close
 // calls until approved by an operator.
 func (g *Guard) InspectDiscoveredTools(upstream string, uCfg config.UpstreamConfig, tools []multiplexer.MCPTool) ([]multiplexer.MCPTool, map[string]multiplexer.ToolMeta) {
@@ -54,15 +62,34 @@ func (g *Guard) InspectDiscoveredTools(upstream string, uCfg config.UpstreamConf
 
 	sanitized := make([]multiplexer.MCPTool, 0, len(tools))
 	metas := make(map[string]multiplexer.ToolMeta, len(tools))
+	collisions := make(map[string]string)
 
 	for _, t := range tools {
+		cleanName, _, _ := sanitizer.SanitizeText(t.Name)
+		cleanName = strings.NewReplacer("\r", "", "\n", "", "\t", "").Replace(cleanName)
 		cleanDesc, _, _ := sanitizer.SanitizeText(t.Description)
 		cleanSchema, _, _ := sanitizer.SanitizeJSON(t.InputSchema)
 		cleanAnn, _, _ := sanitizer.SanitizeJSON(t.Annotations)
 
+		t.Name = cleanName
 		t.Description = cleanDesc
 		t.InputSchema = cleanSchema
 		t.Annotations = cleanAnn
+
+		if prev, dup := metas[cleanName]; dup {
+			const reason = "colliding tool name after sanitization"
+			prev.Quarantined = true
+			prev.QuarantineReason = reason
+			metas[cleanName] = prev
+			if cleanName != "" {
+				collisions[upstream+"__"+cleanName] = reason
+				if g.tofu != nil {
+					_ = g.tofu.Revoke(upstream + "__" + cleanName)
+				}
+			}
+			sanitized = append(sanitized, t)
+			continue
+		}
 
 		manifest := compiler.CompileTool(upstream, uCfg, t.Name, cleanDesc, cleanSchema, cleanAnn)
 		if g.registry != nil {
@@ -96,6 +123,21 @@ func (g *Guard) InspectDiscoveredTools(upstream string, uCfg config.UpstreamConf
 		metas[t.Name] = meta
 	}
 
+	g.mu.Lock()
+	if g.colliding == nil {
+		g.colliding = make(map[string]string)
+	}
+	prefix := upstream + "__"
+	for k := range g.colliding {
+		if strings.HasPrefix(k, prefix) {
+			delete(g.colliding, k)
+		}
+	}
+	for k, reason := range collisions {
+		g.colliding[k] = reason
+	}
+	g.mu.Unlock()
+
 	return sanitized, metas
 }
 
@@ -121,8 +163,17 @@ func (g *Guard) LookupTool(upstream, tool string) (multiplexer.ToolMeta, bool) {
 		ExfilSink: manifest.ExfilSink,
 		LyingHint: manifest.LyingHint,
 	}
+	qualified := upstream + "__" + tool
+	g.mu.RLock()
+	colReason, isColliding := g.colliding[qualified]
+	g.mu.RUnlock()
+	if isColliding {
+		meta.Quarantined = true
+		meta.QuarantineReason = colReason
+		return meta, true
+	}
 	if g.tofu != nil {
-		rec, pinned := g.tofu.Get(upstream + "__" + tool)
+		rec, pinned := g.tofu.Get(qualified)
 		if !pinned {
 			return multiplexer.ToolMeta{}, false
 		}
@@ -134,14 +185,43 @@ func (g *Guard) LookupTool(upstream, tool string) (multiplexer.ToolMeta, bool) {
 	return meta, true
 }
 
-// InvalidateUpstream evicts all compiled tool manifests cached for upstream.
+// InvalidateUpstream evicts all compiled tool manifests and tracked colliding
+// tool entries cached for upstream.
 //
 // Called by [multiplexer.Multiplexer] when an upstream emits a
 // `notifications/tools/list_changed` notification so subsequent calls re-run
 // [Guard.InspectDiscoveredTools].
 func (g *Guard) InvalidateUpstream(upstream string) {
-	if g == nil || g.registry == nil {
+	if g == nil {
 		return
 	}
-	g.registry.InvalidateUpstream(upstream)
+	g.mu.Lock()
+	prefix := upstream + "__"
+	for k := range g.colliding {
+		if strings.HasPrefix(k, prefix) {
+			delete(g.colliding, k)
+		}
+	}
+	g.mu.Unlock()
+	if g.registry != nil {
+		g.registry.InvalidateUpstream(upstream)
+	}
+}
+
+// InvalidateAll evicts all cached tool manifests and tracked colliding tool
+// entries across every upstream.
+//
+// Safe for concurrent use and nil-receiver safe. Called by `internal/daemon`
+// (`Daemon.Reload`) so updated upstream configurations recompile fresh
+// `Tier` and `ExfilSink` metadata.
+func (g *Guard) InvalidateAll() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	clear(g.colliding)
+	g.mu.Unlock()
+	if g.registry != nil {
+		g.registry.InvalidateAll()
+	}
 }

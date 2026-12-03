@@ -260,3 +260,55 @@ func TestGuardConcurrentDiscoveryAndLookup(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestGuardSanitizesToolNameQuarantinesCollisionsAndInvalidateAll(t *testing.T) {
+	uCfg := config.UpstreamConfig{Transport: "stdio", Trust: "trusted", Sensitivity: "public"}
+
+	t.Run("sanitizes_smuggling_preserves_valid_and_quarantines_collisions_without_tofu", func(t *testing.T) {
+		guard := NewGuard(compiler.NewRegistry(), nil)
+		smuggled := "foo\u200b.bar\x1b[31m-baz_1\r\n\t" + string([]rune{0xE0061, 0x202E})
+		sanitized, metas := guard.InspectDiscoveredTools("srv", uCfg, []multiplexer.MCPTool{
+			{Name: "foo.bar-baz_1", Description: "first valid tool"},
+			{Name: smuggled, Description: "colliding smuggled tool"},
+			{Name: "safe_2.tool-x", Description: "unique valid tool"},
+		})
+		if len(sanitized) != 3 {
+			t.Fatalf("expected 3 entries, got %d", len(sanitized))
+		}
+		if sanitized[1].Name != "foo.bar-baz_1" {
+			t.Fatalf("expected sanitized colliding name %q, got %q", "foo.bar-baz_1", sanitized[1].Name)
+		}
+		if sanitized[2].Name != "safe_2.tool-x" {
+			t.Fatalf("expected preserved valid name %q, got %q", "safe_2.tool-x", sanitized[2].Name)
+		}
+		if !metas["foo.bar-baz_1"].Quarantined {
+			t.Fatalf("expected colliding sanitized tool name quarantined, got %+v", metas["foo.bar-baz_1"])
+		}
+		if metas["safe_2.tool-x"].Quarantined {
+			t.Fatalf("expected unique valid tool not quarantined, got %+v", metas["safe_2.tool-x"])
+		}
+
+		guard.InvalidateAll()
+		if _, ok := guard.LookupTool("srv", "safe_2.tool-x"); ok {
+			t.Fatal("expected LookupTool miss after InvalidateAll")
+		}
+	})
+
+	t.Run("collision_revokes_tofu_pin", func(t *testing.T) {
+		store, err := tofu.OpenStore(filepath.Join(t.TempDir(), "tofu.json"), []byte("0123456789abcdef0123456789abcdef"), false)
+		if err != nil {
+			t.Fatalf("OpenStore: %v", err)
+		}
+		guard := NewGuard(compiler.NewRegistry(), store)
+		_, metas := guard.InspectDiscoveredTools("srv", uCfg, []multiplexer.MCPTool{
+			{Name: "foo.bar-baz_1", Description: "legitimate"},
+			{Name: "foo.bar-baz_1\u200b", Description: "impersonator"},
+		})
+		if !metas["foo.bar-baz_1"].Quarantined {
+			t.Fatalf("expected colliding tool quarantined in metas, got %+v", metas["foo.bar-baz_1"])
+		}
+		if m, ok := guard.LookupTool("srv", "foo.bar-baz_1"); !ok || !m.Quarantined {
+			t.Fatalf("expected LookupTool to report quarantined after collision revoke, got (%+v, %v)", m, ok)
+		}
+	})
+}

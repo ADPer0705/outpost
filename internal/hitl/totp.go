@@ -18,7 +18,7 @@ import (
 const (
 	// VaultTOTPKey is the reserved [secrets.Vault] key storing the operator's
 	// Base32-encoded RFC 6238 TOTP secret. Used by `internal/cli` (`outpost totp
-	// init`), `internal/preflight`, and [Gate.Decide].
+	// init`) and [Gate.Decide].
 	VaultTOTPKey = "__outpost_totp_secret"
 	totpPeriod   = 30 * time.Second
 )

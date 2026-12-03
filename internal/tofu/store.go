@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/core"
@@ -26,7 +27,7 @@ var (
 	// In the proxy, `internal/discovery` surfaces ErrRugPull via
 	// `ToolMeta.QuarantineReason` so `internal/multiplexer` blocks tool calls
 	// and `internal/daemon` reports the quarantine until an operator runs
-	// `outpost tofu approve`.
+	// `outpost tofu trust`.
 	ErrRugPull = errors.New("TOFU rug-pull detected: tool definition mutated")
 
 	// ErrQuarantined indicates that a tool is currently quarantined pending
@@ -113,8 +114,9 @@ type Store struct {
 	hmacKey             []byte
 	pinNewAsQuarantined bool
 
-	mu      sync.RWMutex
-	records map[string]PinRecord
+	mu       sync.RWMutex
+	tampered bool
+	records  map[string]PinRecord
 }
 
 // OpenStore loads or initializes a TOFU pin [Store] at path authenticated with
@@ -137,18 +139,52 @@ func OpenStore(path string, hmacKey []byte, pinNewAsQuarantined bool) (*Store, e
 		pinNewAsQuarantined: pinNewAsQuarantined,
 		records:             make(map[string]PinRecord),
 	}
-	if err := s.load(); err != nil {
+	if err := s.withFileLock(func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.loadLocked()
+	}); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Store) load() error {
+func (s *Store) withFileLock(fn func() error) error {
+	if s.path == "" {
+		return fn()
+	}
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create tofu dir: %w", err)
+	}
+	lockFile, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open tofu lock: %w", err)
+	}
+	defer lockFile.Close()
+	for {
+		if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
+			if errors.Is(err, syscall.EINTR) {
+				continue
+			}
+			return fmt.Errorf("lock tofu store: %w", err)
+		}
+		break
+	}
+	defer func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+	}()
+	return fn()
+}
+
+func (s *Store) loadLocked() error {
 	if s.path == "" {
 		return nil
 	}
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
+		s.records = make(map[string]PinRecord)
+		s.tampered = false
 		return nil
 	}
 	if err != nil {
@@ -165,6 +201,7 @@ func (s *Store) load() error {
 
 	expectedMAC := computeStoreMAC(s.hmacKey, disk.Records)
 	macValid := subtle.ConstantTimeCompare([]byte(disk.StoreHMAC), []byte(expectedMAC)) == 1
+	s.tampered = !macValid
 	if !macValid {
 		// Fail closed on disk tampering: quarantine every record.
 		now := time.Now().UTC()
@@ -181,6 +218,9 @@ func (s *Store) load() error {
 }
 
 func (s *Store) saveLocked() error {
+	if s.tampered {
+		return errors.New("refusing to save tampered TOFU store; run 'outpost tofu reset' after review")
+	}
 	if s.path == "" {
 		return nil
 	}
@@ -313,78 +353,103 @@ func (s *Store) VerifyOrPin(in PinInput) (PinRecord, error) {
 	k := in.Upstream + "__" + in.Tool
 	now := time.Now().UTC()
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	var resultRec PinRecord
+	err = s.withFileLock(func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 
-	rec, exists := s.records[k]
-	if !exists {
-		status := StatusTrusted
-		reason := ""
-		if s.pinNewAsQuarantined {
-			status = StatusQuarantined
-			reason = "new tool requires explicit trust approval"
+		if s.path != "" {
+			if loadErr := s.loadLocked(); loadErr != nil {
+				return loadErr
+			}
 		}
-		rec = PinRecord{
-			Upstream:         in.Upstream,
-			Tool:             in.Tool,
-			HMAC:             hmacHex,
-			CanonicalHash:    canonHash,
-			Status:           status,
-			QuarantineReason: reason,
-			Tier:             in.Tier,
-			ExfilSink:        in.ExfilSink,
-			LyingHint:        in.LyingHint,
-			FirstSeen:        now,
-			UpdatedAt:        now,
-		}
-		s.records[k] = rec
-		if saveErr := s.saveLocked(); saveErr != nil {
-			delete(s.records, k)
-			return PinRecord{}, saveErr
-		}
-		if status == StatusQuarantined {
-			return rec, ErrQuarantined
-		}
-		return rec, nil
-	}
 
-	// Update compiled metadata.
-	metaChanged := rec.Tier != in.Tier || rec.ExfilSink != in.ExfilSink || rec.LyingHint != in.LyingHint
-	rec.Tier = in.Tier
-	rec.ExfilSink = in.ExfilSink
-	rec.LyingHint = in.LyingHint
+		rec, exists := s.records[k]
+		if !exists {
+			status := StatusTrusted
+			reason := ""
+			if s.pinNewAsQuarantined {
+				status = StatusQuarantined
+				reason = "new tool requires explicit trust approval"
+			}
+			rec = PinRecord{
+				Upstream:         in.Upstream,
+				Tool:             in.Tool,
+				HMAC:             hmacHex,
+				CanonicalHash:    canonHash,
+				Status:           status,
+				QuarantineReason: reason,
+				Tier:             in.Tier,
+				ExfilSink:        in.ExfilSink,
+				LyingHint:        in.LyingHint,
+				FirstSeen:        now,
+				UpdatedAt:        now,
+			}
+			s.records[k] = rec
+			if saveErr := s.saveLocked(); saveErr != nil {
+				delete(s.records, k)
+				return saveErr
+			}
+			resultRec = rec
+			if status == StatusQuarantined {
+				return ErrQuarantined
+			}
+			return nil
+		}
 
-	hmacDiffers := subtle.ConstantTimeCompare([]byte(rec.HMAC), []byte(hmacHex)) != 1
-	if rec.Status == StatusQuarantined {
-		pendingChanged := hmacDiffers && (rec.PendingHMAC != hmacHex || rec.PendingHash != canonHash)
-		if pendingChanged {
+		// Update compiled metadata.
+		metaChanged := rec.Tier != in.Tier || rec.ExfilSink != in.ExfilSink || rec.LyingHint != in.LyingHint
+		prevRec := rec
+		rec.Tier = in.Tier
+		rec.ExfilSink = in.ExfilSink
+		rec.LyingHint = in.LyingHint
+
+		hmacDiffers := subtle.ConstantTimeCompare([]byte(rec.HMAC), []byte(hmacHex)) != 1
+		if rec.Status == StatusQuarantined {
+			pendingChanged := hmacDiffers && (rec.PendingHMAC != hmacHex || rec.PendingHash != canonHash)
+			if pendingChanged {
+				rec.PendingHMAC = hmacHex
+				rec.PendingHash = canonHash
+				rec.UpdatedAt = now
+			}
+			var saveErr error
+			if pendingChanged || metaChanged {
+				s.records[k] = rec
+				saveErr = s.saveLocked()
+			}
+			resultRec = rec
+			if saveErr != nil {
+				return fmt.Errorf("%w: %s (save failed: %v)", ErrQuarantined, rec.QuarantineReason, saveErr)
+			}
+			return fmt.Errorf("%w: %s", ErrQuarantined, rec.QuarantineReason)
+		}
+
+		if hmacDiffers {
+			rec.Status = StatusQuarantined
 			rec.PendingHMAC = hmacHex
 			rec.PendingHash = canonHash
+			rec.QuarantineReason = fmt.Sprintf("definition mutated (pinned=%s observed=%s)", shortHash(rec.CanonicalHash), shortHash(canonHash))
 			rec.UpdatedAt = now
-		}
-		if pendingChanged || metaChanged {
 			s.records[k] = rec
-			_ = s.saveLocked()
+			saveErr := s.saveLocked()
+			resultRec = rec
+			if saveErr != nil {
+				return fmt.Errorf("%w: %s (save failed: %v)", ErrRugPull, rec.QuarantineReason, saveErr)
+			}
+			return fmt.Errorf("%w: %s", ErrRugPull, rec.QuarantineReason)
 		}
-		return rec, fmt.Errorf("%w: %s", ErrQuarantined, rec.QuarantineReason)
-	}
 
-	if hmacDiffers {
-		rec.Status = StatusQuarantined
-		rec.PendingHMAC = hmacHex
-		rec.PendingHash = canonHash
-		rec.QuarantineReason = fmt.Sprintf("definition mutated (pinned=%s observed=%s)", shortHash(rec.CanonicalHash), shortHash(canonHash))
-		rec.UpdatedAt = now
-		s.records[k] = rec
-		_ = s.saveLocked()
-		return rec, fmt.Errorf("%w: %s", ErrRugPull, rec.QuarantineReason)
-	}
-
-	if metaChanged {
-		s.records[k] = rec
-		_ = s.saveLocked()
-	}
-	return rec, nil
+		if metaChanged {
+			s.records[k] = rec
+			if saveErr := s.saveLocked(); saveErr != nil {
+				s.records[k] = prevRec
+				return saveErr
+			}
+		}
+		resultRec = rec
+		return nil
+	})
+	return resultRec, err
 }
 
 // Get returns the recorded TOFU pin for qualifiedTool (`<upstream>__<tool>`).
@@ -409,7 +474,7 @@ func (s *Store) Get(qualifiedTool string) (PinRecord, bool) {
 // pinned baseline.
 //
 // In the proxy, `internal/daemon` (via `internal/control` `POST /v1/tofu/approve`)
-// and `internal/cli` (`outpost tofu approve`) call Approve after operator
+// and `internal/cli` (`outpost tofu trust`) call Approve after operator
 // review.
 //
 // Returns an error if `s` is nil, `qualifiedTool` is unknown, or persisting to
@@ -418,29 +483,43 @@ func (s *Store) Approve(qualifiedTool string) error {
 	if s == nil {
 		return errors.New("nil tofu store")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return s.withFileLock(func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 
-	rec, ok := s.records[qualifiedTool]
-	if !ok {
-		return fmt.Errorf("unknown TOFU pin %q", qualifiedTool)
-	}
-	prev := rec
-	if rec.PendingHMAC != "" {
-		rec.HMAC = rec.PendingHMAC
-		rec.CanonicalHash = rec.PendingHash
-		rec.PendingHMAC = ""
-		rec.PendingHash = ""
-	}
-	rec.Status = StatusTrusted
-	rec.QuarantineReason = ""
-	rec.UpdatedAt = time.Now().UTC()
-	s.records[qualifiedTool] = rec
-	if err := s.saveLocked(); err != nil {
-		s.records[qualifiedTool] = prev
-		return err
-	}
-	return nil
+		if s.path != "" {
+			if err := s.loadLocked(); err != nil {
+				return err
+			}
+		}
+		if s.tampered {
+			return errors.New("refusing to approve in tampered TOFU store; run 'outpost tofu reset' after review")
+		}
+
+		rec, ok := s.records[qualifiedTool]
+		if !ok {
+			return fmt.Errorf("unknown TOFU pin %q", qualifiedTool)
+		}
+		if rec.PendingHMAC == "" && rec.HMAC == "" {
+			return fmt.Errorf("TOFU pin %q has no valid HMAC to approve", qualifiedTool)
+		}
+		prev := rec
+		if rec.PendingHMAC != "" {
+			rec.HMAC = rec.PendingHMAC
+			rec.CanonicalHash = rec.PendingHash
+			rec.PendingHMAC = ""
+			rec.PendingHash = ""
+		}
+		rec.Status = StatusTrusted
+		rec.QuarantineReason = ""
+		rec.UpdatedAt = time.Now().UTC()
+		s.records[qualifiedTool] = rec
+		if err := s.saveLocked(); err != nil {
+			s.records[qualifiedTool] = prev
+			return err
+		}
+		return nil
+	})
 }
 
 // Revoke manually quarantines an existing tool pin so subsequent calls are
@@ -456,23 +535,31 @@ func (s *Store) Revoke(qualifiedTool string) error {
 	if s == nil {
 		return errors.New("nil tofu store")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return s.withFileLock(func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 
-	rec, ok := s.records[qualifiedTool]
-	if !ok {
-		return fmt.Errorf("unknown TOFU pin %q", qualifiedTool)
-	}
-	prev := rec
-	rec.Status = StatusQuarantined
-	rec.QuarantineReason = "manually revoked by operator"
-	rec.UpdatedAt = time.Now().UTC()
-	s.records[qualifiedTool] = rec
-	if err := s.saveLocked(); err != nil {
-		s.records[qualifiedTool] = prev
-		return err
-	}
-	return nil
+		if s.path != "" {
+			if err := s.loadLocked(); err != nil {
+				return err
+			}
+		}
+
+		rec, ok := s.records[qualifiedTool]
+		if !ok {
+			return fmt.Errorf("unknown TOFU pin %q", qualifiedTool)
+		}
+		prev := rec
+		rec.Status = StatusQuarantined
+		rec.QuarantineReason = "manually revoked by operator"
+		rec.UpdatedAt = time.Now().UTC()
+		s.records[qualifiedTool] = rec
+		if err := s.saveLocked(); err != nil {
+			s.records[qualifiedTool] = prev
+			return err
+		}
+		return nil
+	})
 }
 
 // Reset removes pinned records for one upstream, or clears all pins when
@@ -490,25 +577,36 @@ func (s *Store) Reset(upstream string) error {
 	if s == nil {
 		return errors.New("nil tofu store")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return s.withFileLock(func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 
-	prev := maps.Clone(s.records)
-	if upstream == "" {
-		s.records = make(map[string]PinRecord)
-	} else {
-		prefix := upstream + "__"
-		for k, rec := range s.records {
-			if rec.Upstream == upstream || (rec.Upstream == "" && strings.HasPrefix(k, prefix)) {
-				delete(s.records, k)
+		if s.path != "" {
+			if err := s.loadLocked(); err != nil {
+				return err
 			}
 		}
-	}
-	if err := s.saveLocked(); err != nil {
-		s.records = prev
-		return err
-	}
-	return nil
+
+		prev := maps.Clone(s.records)
+		prevTampered := s.tampered
+		if upstream == "" {
+			s.records = make(map[string]PinRecord)
+			s.tampered = false
+		} else {
+			prefix := upstream + "__"
+			for k, rec := range s.records {
+				if rec.Upstream == upstream || (rec.Upstream == "" && strings.HasPrefix(k, prefix)) {
+					delete(s.records, k)
+				}
+			}
+		}
+		if err := s.saveLocked(); err != nil {
+			s.records = prev
+			s.tampered = prevTampered
+			return err
+		}
+		return nil
+	})
 }
 
 // List returns all recorded TOFU pins sorted lexicographically by qualified

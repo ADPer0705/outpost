@@ -43,12 +43,14 @@ type taintEntity struct {
 }
 
 type sessionState struct {
-	lastSeen    time.Time
-	entities    map[string]taintEntity
-	shingleSens map[uint64]core.Sensitivity
-	vectors     [][]float32
-	sinkStream  map[string]string
-	compactSink map[string]string
+	lastSeen     time.Time
+	entities     map[string]taintEntity
+	entityOrder  []string
+	shingleSens  map[uint64]core.Sensitivity
+	shingleOrder []uint64
+	vectors      [][]float32
+	sinkStream   map[string]string
+	compactSink  map[string]string
 }
 
 type precomputedVariant struct {
@@ -57,16 +59,17 @@ type precomputedVariant struct {
 	compact string
 }
 
-// Store implements `core.Interceptor` to track Tier-1 deterministic entities,
+// Store implements `interceptor.Interceptor` to track Tier-1 deterministic entities,
 // Winnowing shingles, and Salami drip buffers alongside Tier-2 semantic clause
 // vectors across conversation turns for each client session.
 //
 // Constructed by `internal/daemon` (`daemon.New`) via [NewStore] and safe for
 // concurrent use and nil-receiver calls.
 type Store struct {
-	getConfig func() *config.Config
-	embedder  SemanticEmbedder
-	now       func() time.Time
+	getConfig   func() *config.Config
+	embedder    SemanticEmbedder
+	isProtected func(sessionKey string) bool
+	now         func() time.Time
 
 	mu       sync.Mutex
 	sessions map[string]*sessionState
@@ -112,6 +115,18 @@ func (s *Store) SetEmbedder(emb SemanticEmbedder) {
 	s.mu.Unlock()
 }
 
+// SetProtectedCheck attaches an optional callback reporting whether a session
+// key is elevated or quarantined in `internal/session.Manager`, preventing
+// premature LRU eviction of active high-risk taint state. Nil-receiver safe.
+func (s *Store) SetProtectedCheck(fn func(sessionKey string) bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.isProtected = fn
+	s.mu.Unlock()
+}
+
 // ResetSession deletes all accumulated Tier-1 and Tier-2 taint state for
 // sessionKey.
 //
@@ -139,16 +154,8 @@ func (s *Store) getOrCreateLocked(sessionKey string, now time.Time) *sessionStat
 	st, ok := s.sessions[sessionKey]
 	if !ok {
 		if len(s.sessions) >= maxSessions {
-			var oldestKey string
-			var oldestTime time.Time
-			for k, existing := range s.sessions {
-				if oldestKey == "" || existing.lastSeen.Before(oldestTime) {
-					oldestKey = k
-					oldestTime = existing.lastSeen
-				}
-			}
-			if oldestKey != "" {
-				delete(s.sessions, oldestKey)
+			if victimKey := selectTaintEvictionVictim(s.sessions, sessionKey, s.isProtected); victimKey != "" {
+				delete(s.sessions, victimKey)
 			}
 		}
 		st = &sessionState{
@@ -164,6 +171,43 @@ func (s *Store) getOrCreateLocked(sessionKey string, now time.Time) *sessionStat
 	return st
 }
 
+// selectTaintEvictionVictim picks a taint session to evict at capacity,
+// preferring unprotected sessions (especially belonging to the same client)
+// before falling back to protected elevated/quarantined sessions.
+func selectTaintEvictionVictim(sessions map[string]*sessionState, sessionKey string, isProtected func(string) bool) string {
+	clientPrefix := ""
+	if idx := strings.IndexByte(sessionKey, '\x00'); idx >= 0 {
+		clientPrefix = sessionKey[:idx+1]
+	}
+
+	var (
+		bestKey  string
+		bestRank int
+		bestTime time.Time
+	)
+	for k, existing := range sessions {
+		sameClient := clientPrefix != "" && strings.HasPrefix(k, clientPrefix)
+		protected := isProtected != nil && isProtected(k)
+		var rank int
+		switch {
+		case !protected && sameClient:
+			rank = 0
+		case !protected:
+			rank = 1
+		case sameClient:
+			rank = 2
+		default:
+			rank = 3
+		}
+		if bestKey == "" || rank < bestRank || (rank == bestRank && existing.lastSeen.Before(bestTime)) {
+			bestKey = k
+			bestRank = rank
+			bestTime = existing.lastSeen
+		}
+	}
+	return bestKey
+}
+
 // Name returns the interceptor identifier `"taint"` used in pipeline audit and
 // diagnostic logs.
 func (s *Store) Name() string { return "taint" }
@@ -172,12 +216,13 @@ func (s *Store) Name() string { return "taint" }
 // `TIER_1_WRITE+` tools for Tier-1 entity/Base64/Salami/Winnowing-shingle
 // leaks and (for `ExfilSink` tools) Tier-2 semantic clause similarity.
 //
-// Called by `interceptor.Pipeline.EvalRequest` after `argInspector` and before
+// Called by `interceptor.Pipeline.RunRequest` after `argInspector` and before
 // `sessionFSM`. Argument normalization, compacting, and query shingle extraction
-// run lock-free before acquiring `s.mu`, and cumulative per-upstream Salami
-// buffers are updated only when Tier-1 checks allow the call so denied attempts
-// never poison subsequent benign requests. Returns [core.ActionAllow],
-// [core.ActionSuspend], or [core.ActionDeny] ([core.ErrCodeTaintExfil]).
+// run lock-free before acquiring `s.mu`; cumulative per-upstream Salami buffers
+// are checked against candidate increments without mutating state, and are
+// committed via [Store.CommitRequest] only after all request checks and HITL
+// approval succeed. Returns [core.ActionAllow], [core.ActionSuspend], or
+// [core.ActionDeny] ([core.ErrCodeTaintExfil]).
 func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Decision {
 	if s == nil || call == nil || call.Method != "tools/call" {
 		return core.Decision{Action: core.ActionAllow}
@@ -220,9 +265,9 @@ func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Deci
 		}
 	}
 
-	rawCombined := collectRawLeaves(leaves)
-	normAdd := NormalizeText(rawCombined)
-	compactAdd := CompactStream(rawCombined)
+	combined := collectLeafVariants(leaves)
+	normAdd := NormalizeText(combined)
+	compactAdd := CompactStream(combined)
 
 	sKey := call.SessionKey()
 	now := s.nowFn()
@@ -304,31 +349,77 @@ func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Deci
 		}
 	}
 
-	// Commit Salami buffers only after Tier-1 allows the outbound request.
-	if normAdd != "" {
-		st.sinkStream[call.UpstreamName] = nextNorm
-	}
-	if compactAdd != "" {
-		st.compactSink[call.UpstreamName] = nextCompact
-	}
-
 	vectorsCopy := append([][]float32(nil), st.vectors...)
 	emb := s.embedder
 	s.mu.Unlock()
 
 	// 3. Tier-2 Clause-Window Asymmetric MaxSim (only on ExfilSink calls when embeddings exist)
 	if call.ExfilSink && emb != nil && emb.Healthy() && len(vectorsCopy) > 0 {
-		return evaluateSemanticMaxSim(ctx, emb, outboundTexts, vectorsCopy, cfg.Security.Taint)
+		return evaluateSemanticMaxSim(ctx, emb, outboundTexts, vectorsCopy, cfg.Security.Taint, call.CompiledTier == core.Tier3Destructive)
 	}
 
 	return core.Decision{Action: core.ActionAllow}
+}
+
+// CommitRequest appends outbound argument variants into the session's
+// cumulative per-upstream Salami buffers once all request validators and any
+// HITL approval have allowed the call. Implements `interceptor.RequestCommitter`.
+func (s *Store) CommitRequest(call *core.CallContext) {
+	if s == nil || call == nil || call.Method != "tools/call" {
+		return
+	}
+	cfg := s.configOrDefault()
+	if !config.BoolVal(cfg.Security.Taint.Enabled, true) {
+		return
+	}
+	if !call.ExfilSink && call.CompiledTier.Rank() < core.Tier1Write.Rank() {
+		return
+	}
+	leaves := inspector.UnwrapArguments(call.Arguments)
+	if len(leaves) == 0 {
+		return
+	}
+	combined := collectLeafVariants(leaves)
+	normAdd := NormalizeText(combined)
+	compactAdd := CompactStream(combined)
+	if normAdd == "" && compactAdd == "" {
+		return
+	}
+
+	sKey := call.SessionKey()
+	now := s.nowFn()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.sessions[sKey]
+	if !ok {
+		return
+	}
+	if now.Sub(st.lastSeen) > defaultSessionIdleTTL {
+		delete(s.sessions, sKey)
+		return
+	}
+	st.lastSeen = now
+	if len(st.entities) == 0 && len(st.shingleSens) == 0 && len(st.vectors) == 0 {
+		return
+	}
+	if normAdd != "" {
+		if cur := st.sinkStream[call.UpstreamName]; cur != "" {
+			st.sinkStream[call.UpstreamName] = appendBounded(cur, " "+normAdd, maxSinkBufferBytes)
+		} else {
+			st.sinkStream[call.UpstreamName] = appendBounded(cur, normAdd, maxSinkBufferBytes)
+		}
+	}
+	if compactAdd != "" {
+		st.compactSink[call.UpstreamName] = appendBounded(st.compactSink[call.UpstreamName], compactAdd, maxSinkBufferBytes)
+	}
 }
 
 // OnResponse ingests confidential entities, Winnowing shingles, and optional
 // Tier-2 semantic clause vectors from non-error tool responses into the
 // caller's session state.
 //
-// Called by `interceptor.Pipeline.EvalResponse` on the reverse pass after
+// Called by `interceptor.Pipeline.RunResponse` on the reverse pass after
 // `sanitizer`, `dlpRedactor`, and `sessionFSM` so DLP placeholders are stripped
 // prior to fingerprinting. Shingle sensitivity updates monotonically (never
 // downgrading `SensitivitySecret` to `SensitivityConfidential`), and async
@@ -369,10 +460,15 @@ func (s *Store) OnResponse(ctx context.Context, call *core.CallContext, resp *co
 	s.mu.Lock()
 	st := s.getOrCreateLocked(sKey, now)
 	for _, e := range entities {
-		if len(st.entities) >= maxEntitiesPerSession {
-			break
-		}
 		norm := NormalizeText(e)
+		if _, exists := st.entities[norm]; !exists {
+			if len(st.entities) >= maxEntitiesPerSession && len(st.entityOrder) > 0 {
+				victim := st.entityOrder[0]
+				st.entityOrder = st.entityOrder[1:]
+				delete(st.entities, victim)
+			}
+			st.entityOrder = append(st.entityOrder, norm)
+		}
 		st.entities[norm] = taintEntity{
 			norm:    norm,
 			compact: CompactStream(e),
@@ -383,10 +479,19 @@ func (s *Store) OnResponse(ctx context.Context, call *core.CallContext, resp *co
 	if isConfidential {
 		for _, h := range shingles {
 			if existing, exists := st.shingleSens[h]; !exists {
-				if len(st.shingleSens) >= maxShinglesPerSession {
-					break
+				if len(st.shingleSens) >= maxShinglesPerSession && len(st.shingleOrder) > 0 {
+					evictIdx := 0
+					for idx, cand := range st.shingleOrder {
+						if st.shingleSens[cand].Rank() < effSens.Rank() {
+							evictIdx = idx
+							break
+						}
+					}
+					delete(st.shingleSens, st.shingleOrder[evictIdx])
+					st.shingleOrder = append(st.shingleOrder[:evictIdx], st.shingleOrder[evictIdx+1:]...)
 				}
 				st.shingleSens[h] = effSens
+				st.shingleOrder = append(st.shingleOrder, h)
 			} else if effSens.Rank() > existing.Rank() {
 				st.shingleSens[h] = effSens
 			}
@@ -418,10 +523,28 @@ func (s *Store) OnResponse(ctx context.Context, call *core.CallContext, resp *co
 	return core.Decision{Action: core.ActionAllow}
 }
 
-func collectRawLeaves(leaves []inspector.LeafValue) string {
+func collectLeafVariants(leaves []inspector.LeafValue) string {
 	var parts []string
+	seen := make(map[string]struct{})
 	for _, l := range leaves {
-		parts = append(parts, l.Raw)
+		if len(l.Variants) == 0 {
+			if l.Raw != "" {
+				if _, ok := seen[l.Raw]; !ok {
+					seen[l.Raw] = struct{}{}
+					parts = append(parts, l.Raw)
+				}
+			}
+			continue
+		}
+		for _, v := range l.Variants {
+			if v == "" {
+				continue
+			}
+			if _, ok := seen[v]; !ok {
+				seen[v] = struct{}{}
+				parts = append(parts, v)
+			}
+		}
 	}
 	return strings.Join(parts, " ")
 }

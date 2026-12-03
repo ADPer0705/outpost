@@ -16,6 +16,7 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/control"
 	"github.com/ADPer0705/outpost/internal/core"
+	"github.com/ADPer0705/outpost/internal/sanitizer"
 	"github.com/ADPer0705/outpost/internal/secrets"
 )
 
@@ -161,6 +162,12 @@ func (g *Gate) WaitApproval(ctx context.Context, call *core.CallContext, reason 
 		if scrubbedReason != "" {
 			scrubbedReason = g.scrubber(scrubbedReason)
 		}
+	}
+	if rawArgs != "" {
+		rawArgs, _, _ = sanitizer.SanitizeText(rawArgs)
+	}
+	if scrubbedReason != "" {
+		scrubbedReason, _, _ = sanitizer.SanitizeText(scrubbedReason)
 	}
 	rawArgs = truncateUTF8(rawArgs, maxRedactedArgsBytes)
 
@@ -330,11 +337,18 @@ func (g *Gate) Decide(id string, approve bool, otpCode, reason string) error {
 		return errors.New("HITL gate unavailable")
 	}
 
+	now := g.nowFn()
 	g.mu.Lock()
 	entry, ok := g.pending[id]
 	if !ok || entry.resolved {
 		g.mu.Unlock()
 		return fmt.Errorf("approval %q not found or already resolved", id)
+	}
+	if !entry.view.ExpiresAt.IsZero() && now.After(entry.view.ExpiresAt) {
+		entry.resolved = true
+		delete(g.pending, id)
+		g.mu.Unlock()
+		return fmt.Errorf("approval %q has expired", id)
 	}
 	vault := g.vault
 	requiresOTP := entry.view.RequiresOTP
@@ -360,10 +374,46 @@ func (g *Gate) Decide(id string, approve bool, otpCode, reason string) error {
 		g.mu.Unlock()
 		return fmt.Errorf("approval %q not found or already resolved", id)
 	}
+	view := entry.view
+	auditLog := g.auditLog
+	scrubber := g.scrubber
 	entry.resolved = true
 	delete(g.pending, id)
 	entry.ch <- approvalResult{approved: approve, reason: reason}
 	g.mu.Unlock()
+
+	if auditLog != nil {
+		scrubbed := reason
+		if scrubber != nil && scrubbed != "" {
+			scrubbed = scrubber(scrubbed)
+		}
+		if scrubbed != "" {
+			scrubbed, _, _ = sanitizer.SanitizeText(scrubbed)
+		}
+		method := "control/hitl/deny"
+		verdict := "DENY"
+		auditReason := fmt.Sprintf("operator denied approval id=%s", id)
+		if approve {
+			method = "control/hitl/approve"
+			verdict = "ALLOW"
+			auditReason = fmt.Sprintf("operator approved approval id=%s", id)
+		}
+		if scrubbed != "" {
+			auditReason += ": " + scrubbed
+		}
+		auditLog.Record(audit.Event{
+			Timestamp: g.nowFn().UTC(),
+			TraceID:   "admin",
+			ClientID:  view.ClientID,
+			SessionID: view.SessionID,
+			Method:    method,
+			Upstream:  view.Upstream,
+			Tool:      view.Tool,
+			Tier:      view.Tier,
+			Verdict:   verdict,
+			Reason:    auditReason,
+		})
+	}
 	return nil
 }
 
