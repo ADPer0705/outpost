@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -71,21 +72,26 @@ var (
 		"ACCESSKEY": {}, "PRIVATEKEY": {}, "CLIENTSECRET": {}, "BEARER": {},
 	}
 
-	// shellExecBins lists executable basenames considered interactive shells or
-	// script interpreters for TOXIC_EXEC_NETWORK_COMBO detection.
+	// shellExecBins lists executable basenames considered interactive shells,
+	// script interpreters, or package-runner executors for TOXIC_EXEC_NETWORK_COMBO detection.
 	shellExecBins = map[string]struct{}{
 		"sh": {}, "bash": {}, "zsh": {}, "dash": {}, "fish": {},
 		"python": {}, "python3": {}, "node": {}, "ruby": {}, "perl": {}, "pwsh": {},
+		"npx": {}, "uvx": {}, "bun": {}, "bunx": {}, "deno": {}, "pipx": {},
+		"php": {}, "lua": {}, "tsx": {}, "ts-node": {},
 	}
 
 	// sensitiveSystemDirs lists top-level OS directories flagged (along with
 	// any nested subpath) as BROAD_RW_BIND when mounted read-write into a stdio
 	// sandbox.
-	sensitiveSystemDirs = []string{"/etc", "/usr", "/var", "/bin", "/lib", "/lib64", "/sbin"}
+	sensitiveSystemDirs = []string{
+		"/etc", "/usr", "/var", "/bin", "/lib", "/lib64", "/sbin",
+		"/root", "/proc", "/sys", "/dev",
+	}
 
 	// sensitiveHomeDirs lists user home subdirectories flagged (along with any
 	// nested subpath) as BROAD_RW_BIND when mounted read-write.
-	sensitiveHomeDirs = []string{".ssh", ".gnupg", ".aws", ".kube", ".config"}
+	sensitiveHomeDirs = []string{".ssh", ".gnupg", ".aws", ".kube", ".config", ".local"}
 )
 
 // CheckConfig statically inspects cfg for insecure settings before any
@@ -104,14 +110,20 @@ var (
 //   - `PLAINTEXT_SECRET` ([SeverityCritical]): `Upstream.Env`,
 //     `Upstream.Headers`, or `Upstream.OAuth` (`ClientSecret`/`SubjectToken`)
 //     contain plaintext credentials without a valid `secret://<name>` ref.
+//   - `RESERVED_SECRET_REF` ([SeverityCritical]): `Upstream.Env`,
+//     `Upstream.Headers`, or `Upstream.OAuth` (`ClientSecret`/`SubjectToken`)
+//     reference an internal reserved `secret://__outpost_*` key.
 //   - `UNSANDBOXED_STDIO` ([SeverityCritical]): `stdio` upstream has
 //     `Sandbox.Enabled == false`.
 //   - `TOXIC_EXEC_NETWORK_COMBO` ([SeverityCritical]): `stdio` upstream runs a
 //     shell/interpreter command without sandbox isolation or with unrestricted
-//     outbound network (`Sandbox.Network && len(AllowedDomains) == 0`).
-//   - `BROAD_RW_BIND` ([SeverityCritical]): `stdio` upstream mounts `/`, `$HOME`,
-//     system directories (`/etc`, `/usr`, `/var`, `/bin`, `/lib`, `/lib64`,
-//     `/sbin`) or their subpaths, or sensitive home dotfiles read-write.
+//     outbound network (`Sandbox.Network` without restrictive
+//     `AllowedDomains`, rejecting blank/wildcard/catch-all entries).
+//   - `BROAD_RW_BIND` ([SeverityCritical]): `stdio` upstream mounts `/`, `/home`,
+//     `$HOME`, system directories (`/etc`, `/usr`, `/var`, `/bin`, `/lib`,
+//     `/lib64`, `/sbin`, `/root`, `/proc`, `/sys`, `/dev`) or their subpaths,
+//     sensitive home dotfiles (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.config`,
+//     `.local`), or configured Outpost protected files read-write.
 //   - `DEFAULT_ALLOW_POLICY` ([SeverityHigh]): policy profile sets `Default` to
 //     `"allow"` (case-insensitive).
 //   - `UNSIGNED_AUDIT_LOG` ([SeverityWarn]): `Security.AuditSign.Enabled`
@@ -140,6 +152,7 @@ func CheckConfig(cfg *config.Config) []Finding {
 
 	// 2. Check upstreams in deterministic order
 	home, _ := os.UserHomeDir()
+	protectedFiles := configuredProtectedPaths(cfg)
 	for _, name := range slices.Sorted(maps.Keys(cfg.Upstreams)) {
 		if strings.TrimSpace(name) == "" || strings.Contains(name, "__") {
 			findings = append(findings, Finding{
@@ -168,7 +181,7 @@ func CheckConfig(cfg *config.Config) []Finding {
 			}
 
 			if isShellOrInterpreter(u.Command, u.Args) {
-				if !u.Sandbox.Enabled || (u.Sandbox.Network && len(u.Sandbox.AllowedDomains) == 0) {
+				if !u.Sandbox.Enabled || (u.Sandbox.Network && !hasRestrictiveAllowedDomains(u.Sandbox.AllowedDomains)) {
 					findings = append(findings, Finding{
 						Severity: SeverityCritical,
 						Code:     "TOXIC_EXEC_NETWORK_COMBO",
@@ -179,7 +192,7 @@ func CheckConfig(cfg *config.Config) []Finding {
 			}
 
 			for _, rw := range u.Sandbox.RWBinds {
-				if isBroadOrSensitivePath(rw, home) {
+				if isBroadOrSensitivePath(rw, home, protectedFiles) {
 					findings = append(findings, Finding{
 						Severity: SeverityCritical,
 						Code:     "BROAD_RW_BIND",
@@ -227,22 +240,24 @@ func isLoopbackHost(host string) bool {
 }
 
 // CheckMCPJSON scans an external Claude/Cursor/OpenCode `mcp.json` file (after
-// expanding path via `config.ExpandPath`) for plaintext secrets in `env` or
-// `headers` (`PLAINTEXT_SECRET`, [SeverityCritical]) and direct `stdio`
-// `command` entries running outside Outpost (`UNPROXIED_MCP_STDIO`,
-// [SeverityHigh]).
+// expanding path via `config.ExpandPath`) for plaintext secrets in `env`,
+// `headers`, `url` userinfo, or `url` query parameters (`PLAINTEXT_SECRET`,
+// [SeverityCritical]), reserved internal secret references
+// (`RESERVED_SECRET_REF`, [SeverityCritical]), and direct `stdio` `command`
+// entries running outside Outpost (`UNPROXIED_MCP_STDIO`, [SeverityHigh]).
 //
 // Used by internal/cli (`outpost preflight --mcp-json`). Servers are
-// traversed in sorted name order. Only `command`, `env`, and `headers` are
-// decoded and inspected.
+// traversed in sorted name order. Only `command`, `url`, `env`, and `headers`
+// are decoded and inspected.
 func CheckMCPJSON(path string) ([]Finding, error) {
-	data, err := os.ReadFile(config.ExpandPath(path))
+	data, err := os.ReadFile(config.ExpandPath(strings.TrimSpace(path)))
 	if err != nil {
 		return nil, err
 	}
 	var doc struct {
 		MCPServers map[string]struct {
 			Command string            `json:"command"`
+			URL     string            `json:"url"`
 			Env     map[string]string `json:"env"`
 			Headers map[string]string `json:"headers"`
 		} `json:"mcpServers"`
@@ -256,6 +271,27 @@ func CheckMCPJSON(path string) ([]Finding, error) {
 		srv := doc.MCPServers[name]
 		findings = append(findings, checkMapSecrets("mcpServers."+name+".env", srv.Env)...)
 		findings = append(findings, checkMapSecrets("mcpServers."+name+".headers", srv.Headers)...)
+		if strings.TrimSpace(srv.URL) != "" {
+			if u, parseErr := url.Parse(strings.TrimSpace(srv.URL)); parseErr == nil {
+				if u.User != nil {
+					findings = append(findings, Finding{
+						Severity: SeverityCritical,
+						Code:     "PLAINTEXT_SECRET",
+						Target:   "mcpServers." + name + ".url",
+						Message:  fmt.Sprintf("plaintext userinfo credentials embedded in mcpServers.%s.url", name),
+					})
+				}
+				if q := u.Query(); len(q) > 0 {
+					qMap := make(map[string]string, len(q))
+					for qk, vals := range q {
+						if len(vals) > 0 {
+							qMap[qk] = vals[0]
+						}
+					}
+					findings = append(findings, checkMapSecrets("mcpServers."+name+".url.query", qMap)...)
+				}
+			}
+		}
 		if srv.Command != "" {
 			findings = append(findings, Finding{
 				Severity: SeverityHigh,
@@ -282,13 +318,27 @@ func HasCritical(findings []Finding) bool {
 	return false
 }
 
-// checkPlaintextSecretField emits a CRITICAL PLAINTEXT_SECRET finding when a
-// known credential field has a non-empty value without a valid secret://<name>
-// reference.
+// checkPlaintextSecretField emits a CRITICAL finding when a known credential
+// field has a non-empty value that is not a single valid non-reserved
+// secret://<name> reference.
 func checkPlaintextSecretField(target, val string) []Finding {
 	trimmed := strings.TrimSpace(val)
-	if trimmed == "" || validSecretRefRe.MatchString(trimmed) {
+	if trimmed == "" {
 		return nil
+	}
+	if strings.HasPrefix(trimmed, secrets.SecretPrefix) {
+		name := strings.TrimPrefix(trimmed, secrets.SecretPrefix)
+		if err := secrets.ValidateName(name); err == nil {
+			if secrets.IsReservedName(name) {
+				return []Finding{{
+					Severity: SeverityCritical,
+					Code:     "RESERVED_SECRET_REF",
+					Target:   target,
+					Message:  fmt.Sprintf("%s references reserved internal secret %q", target, name),
+				}}
+			}
+			return nil
+		}
 	}
 	return []Finding{{
 		Severity: SeverityCritical,
@@ -299,8 +349,9 @@ func checkPlaintextSecretField(target, val string) []Finding {
 }
 
 // checkMapSecrets inspects string key-value pairs (env vars or HTTP headers) in
-// sorted key order and emits PLAINTEXT_SECRET for non-empty values that do not
-// match validSecretRefRe ("secret://<name>") and match looksLikePlaintextSecret.
+// sorted key order and emits PLAINTEXT_SECRET for non-empty values that contain
+// plaintext secrets even if mixed with valid secret://<name> references, and
+// RESERVED_SECRET_REF if any reference targets an internal reserved secret.
 func checkMapSecrets(target string, m map[string]string) []Finding {
 	if len(m) == 0 {
 		return nil
@@ -308,10 +359,32 @@ func checkMapSecrets(target string, m map[string]string) []Finding {
 	var out []Finding
 	for _, k := range slices.Sorted(maps.Keys(m)) {
 		val := strings.TrimSpace(m[k])
-		if val == "" || validSecretRefRe.MatchString(val) {
+		if val == "" {
 			continue
 		}
-		if looksLikePlaintextSecret(k, val) {
+		var reservedHit bool
+		for _, match := range validSecretRefRe.FindAllString(val, -1) {
+			name := strings.TrimPrefix(match, secrets.SecretPrefix)
+			if secrets.IsReservedName(name) {
+				reservedHit = true
+				break
+			}
+		}
+		if reservedHit {
+			out = append(out, Finding{
+				Severity: SeverityCritical,
+				Code:     "RESERVED_SECRET_REF",
+				Target:   target + "." + k,
+				Message:  fmt.Sprintf("%s.%s references reserved internal secret", target, k),
+			})
+			continue
+		}
+
+		remainder := strings.TrimSpace(validSecretRefRe.ReplaceAllString(val, ""))
+		if remainder == "" || isAuthSchemePrefix(remainder) {
+			continue
+		}
+		if looksLikePlaintextSecret(k, remainder) {
 			out = append(out, Finding{
 				Severity: SeverityCritical,
 				Code:     "PLAINTEXT_SECRET",
@@ -323,9 +396,15 @@ func checkMapSecrets(target string, m map[string]string) []Finding {
 	return out
 }
 
+func isAuthSchemePrefix(s string) bool {
+	return strings.EqualFold(s, "Bearer") ||
+		strings.EqualFold(s, "Basic") ||
+		strings.EqualFold(s, "Token")
+}
+
 // looksLikePlaintextSecret returns true if key matches secretKeySubstrings or
 // contains an exact token in secretKeyTokens, val starts with a known token
-// prefix, or len(val) >= 20 with Shannon entropy > 4.2 bits/byte.
+// prefix, or val looks like a high-entropy or long hex credential.
 func looksLikePlaintextSecret(key, val string) bool {
 	upperKey := strings.ToUpper(key)
 	for _, sub := range secretKeySubstrings {
@@ -340,12 +419,25 @@ func looksLikePlaintextSecret(key, val string) bool {
 			return true
 		}
 	}
-	for _, prefix := range []string{"ghp_", "github_pat_", "sk-", "AKIA", "xoxb-", "xoxp-", "AIza", "Bearer "} {
+	for _, prefix := range []string{"ghp_", "github_pat_", "sk-", "AKIA", "xoxb-", "xoxp-", "AIza", "Bearer ", "op_live_"} {
 		if strings.HasPrefix(val, prefix) {
 			return true
 		}
 	}
+	if len(val) >= 32 && isHexString(val) && shannonEntropy(val) >= 3.5 {
+		return true
+	}
 	return len(val) >= 20 && shannonEntropy(val) > 4.2
+}
+
+func isHexString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return len(s) > 0
 }
 
 // shannonEntropy computes byte-level Shannon entropy in bits per byte.
@@ -369,19 +461,185 @@ func shannonEntropy(s string) float64 {
 	return h
 }
 
-// isShellOrInterpreter reports whether cmd matches a known shell/interpreter
-// binary basename or args includes inline evaluation flags (-c, -e, --eval).
+// isShellOrInterpreter reports whether cmd (or a wrapped target under env,
+// timeout, nice, stdbuf, or nohup) matches a known shell/interpreter binary
+// basename or args includes inline evaluation flags (-c, -e, --eval).
 func isShellOrInterpreter(cmd string, args []string) bool {
-	base := strings.ToLower(filepath.Base(strings.TrimSpace(cmd)))
-	if _, ok := shellExecBins[base]; ok {
+	base, rest := unwrapCommandWrapper(cmd, args)
+	if isShellOrInterpreterBin(base) {
 		return true
 	}
-	for _, a := range args {
+	for _, a := range rest {
 		if a == "-c" || a == "-e" || a == "--eval" {
 			return true
 		}
 	}
 	return false
+}
+
+func isShellOrInterpreterBin(base string) bool {
+	if _, ok := shellExecBins[base]; ok {
+		return true
+	}
+	for _, prefix := range []string{"python", "node", "ruby", "perl", "php", "lua", "pwsh"} {
+		if strings.HasPrefix(base, prefix) && isVersionSuffix(base[len(prefix):]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isVersionSuffix(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func unwrapCommandWrapper(cmd string, args []string) (string, []string) {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(cmd)))
+	rest := args
+	for depth := 0; depth < 4; depth++ {
+		switch base {
+		case "env":
+			i := 0
+			for i < len(rest) {
+				a := strings.TrimSpace(rest[i])
+				if a == "--" {
+					i++
+					break
+				}
+				if a == "-u" || a == "-C" || a == "-S" {
+					i += 2
+					continue
+				}
+				if strings.HasPrefix(a, "-") || strings.Contains(a, "=") {
+					i++
+					continue
+				}
+				break
+			}
+			if i >= len(rest) {
+				return base, rest
+			}
+			base = strings.ToLower(filepath.Base(strings.TrimSpace(rest[i])))
+			rest = rest[i+1:]
+		case "nice":
+			i := 0
+			for i < len(rest) {
+				a := strings.TrimSpace(rest[i])
+				if a == "--" {
+					i++
+					break
+				}
+				if a == "-n" {
+					i += 2
+					continue
+				}
+				if strings.HasPrefix(a, "-") {
+					i++
+					continue
+				}
+				break
+			}
+			if i >= len(rest) {
+				return base, rest
+			}
+			base = strings.ToLower(filepath.Base(strings.TrimSpace(rest[i])))
+			rest = rest[i+1:]
+		case "timeout":
+			i := 0
+			for i < len(rest) {
+				a := strings.TrimSpace(rest[i])
+				if a == "--" {
+					i++
+					break
+				}
+				if a == "-s" || a == "-k" || a == "--signal" || a == "--kill-after" {
+					i += 2
+					continue
+				}
+				if strings.HasPrefix(a, "-") {
+					i++
+					continue
+				}
+				break
+			}
+			// Skip the mandatory duration argument after flags.
+			i++
+			if i >= len(rest) {
+				return base, rest
+			}
+			base = strings.ToLower(filepath.Base(strings.TrimSpace(rest[i])))
+			rest = rest[i+1:]
+		case "stdbuf", "nohup":
+			i := 0
+			for i < len(rest) {
+				a := strings.TrimSpace(rest[i])
+				if a == "--" {
+					i++
+					break
+				}
+				if base == "stdbuf" && (a == "-i" || a == "-o" || a == "-e") {
+					i += 2
+					continue
+				}
+				if strings.HasPrefix(a, "-") {
+					i++
+					continue
+				}
+				break
+			}
+			if i >= len(rest) {
+				return base, rest
+			}
+			base = strings.ToLower(filepath.Base(strings.TrimSpace(rest[i])))
+			rest = rest[i+1:]
+		default:
+			return base, rest
+		}
+	}
+	return base, rest
+}
+
+func hasRestrictiveAllowedDomains(domains []string) bool {
+	if len(domains) == 0 {
+		return false
+	}
+	for _, d := range domains {
+		trimmed := strings.TrimSpace(d)
+		if trimmed == "" || trimmed == "*" || trimmed == "*.*" || trimmed == "0.0.0.0" {
+			return false
+		}
+	}
+	return true
+}
+
+func configuredProtectedPaths(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	rawPaths := []string{
+		cfg.Secrets.MasterKeyPath,
+		cfg.Secrets.VaultPath,
+		cfg.Security.AuditSign.PrivateKeyPath,
+		cfg.Security.TOFU.StorePath,
+		cfg.Observability.AuditLog,
+	}
+	var out []string
+	for _, raw := range rawPaths {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		out = append(out, filepath.Clean(config.ExpandPath(raw)))
+	}
+	return out
 }
 
 // isPathOrSubpath reports whether clean path equals base or sits inside base.
@@ -390,11 +648,12 @@ func isPathOrSubpath(path, base string) bool {
 }
 
 // isBroadOrSensitivePath reports whether raw (expanded and lexically cleaned
-// without symlink resolution) equals `/` or home, or equals/descends from
-// sensitiveSystemDirs or $HOME/{.ssh,.gnupg,.aws,.kube,.config}.
-func isBroadOrSensitivePath(raw, home string) bool {
+// without symlink resolution) equals `/`, `/home`, or home, or equals/descends
+// from sensitiveSystemDirs or $HOME/{.ssh,.gnupg,.aws,.kube,.config,.local},
+// or exposes any configured Outpost key/vault/state file.
+func isBroadOrSensitivePath(raw, home string, protectedFiles []string) bool {
 	expanded := filepath.Clean(config.ExpandPath(raw))
-	if expanded == "/" {
+	if expanded == "/" || expanded == "/home" {
 		return true
 	}
 	for _, p := range sensitiveSystemDirs {
@@ -410,6 +669,11 @@ func isBroadOrSensitivePath(raw, home string) bool {
 			if isPathOrSubpath(expanded, filepath.Join(home, sub)) {
 				return true
 			}
+		}
+	}
+	for _, pf := range protectedFiles {
+		if isPathOrSubpath(pf, expanded) {
+			return true
 		}
 	}
 	return false

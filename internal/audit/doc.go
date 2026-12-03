@@ -50,8 +50,10 @@
 //     without `fsync`. Inside the background loop, `lastSeq` and `lastHash`
 //     advance only if the file write succeeds cleanly, avoiding permanent
 //     sequence gaps on transient write errors. On startup, `preloadRing`
-//     returns read/scanner errors (such as lines exceeding 4 MiB) instead of
-//     silently resetting the chain head.
+//     returns read/scanner errors (such as lines exceeding 4 MiB) and, when
+//     signing is enabled, strictly verifies every existing entry's JSON,
+//     sequence, hash, and Ed25519 signature instead of silently resetting the
+//     chain head.
 //   - Log & key rotation: [VerifyChain] expects a contiguous `seq = 1..N` chain
 //     from `genesisPrevHash` verifiable under a single Ed25519 public key (with
 //     lines up to 4 MiB). Mixing unsigned and signed entries, or rotating
@@ -60,8 +62,8 @@
 //   - OTLP trace export: W3C trace/span IDs are validated as non-zero hex
 //     strings (16- or 32-char trace IDs, 16-char span IDs) with random hex
 //     fallbacks, and HTTP response bodies are drained for connection reuse.
-//   - Shutdown & reload: [Logger.Close] drains already-queued channel events and
-//     closes subscribers and the log file, but does not wait for in-flight OTLP
-//     HTTP goroutines. `internal/daemon` builds [Signer] and [Logger] once at
-//     boot; configuration hot-reload does not swap them.
+//   - Shutdown & reload: [Logger.Close] drains already-queued channel events,
+//     waits for dispatched in-flight OTLP HTTP exports (`l.otel.wait()`), and
+//     closes subscribers and the log file. `internal/daemon` builds [Signer] and
+//     [Logger] once at boot; configuration hot-reload does not swap them.
 package audit

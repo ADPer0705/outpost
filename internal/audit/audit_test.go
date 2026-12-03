@@ -110,3 +110,19 @@ func TestOTLPExporterSend(t *testing.T) {
 		t.Fatalf("unexpected OTLP request: hits=%d path=%v status=%d", hits.Load(), gotPath.Load(), gotStatus.Load())
 	}
 }
+
+func TestLoggerNilReceiverSafe(t *testing.T) {
+	var l *Logger
+	l.Record(Event{ClientID: "c1", Method: "tools/call", Verdict: "ALLOW"})
+	hist, ch, unsub := l.Subscribe(10)
+	if hist != nil {
+		t.Fatalf("expected nil history from nil Logger.Subscribe, got %+v", hist)
+	}
+	if _, ok := <-ch; ok {
+		t.Fatal("expected closed channel from nil Logger.Subscribe")
+	}
+	unsub()
+	if err := l.Close(); err != nil {
+		t.Fatalf("nil Logger.Close() = %v, want nil", err)
+	}
+}

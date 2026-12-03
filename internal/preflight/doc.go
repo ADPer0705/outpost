@@ -10,8 +10,8 @@
 //
 // preflight is a Layer-1 package whose only internal Outpost dependencies are
 // internal/config (`Config`, `BoolVal`, `ExpandPath`) and internal/secrets
-// (`SecretPrefix`); all other imports are from the Go standard library. It is
-// used across Outpost by:
+// (`SecretPrefix`, `ValidateName`, `IsReservedName`); all other imports are
+// from the Go standard library. It is used across Outpost by:
 //   - internal/daemon (`New`): invokes [CheckConfig] at startup when
 //     `security.strict_audit_boot` is enabled and aborts boot if [HasCritical]
 //     reports true.
@@ -24,10 +24,10 @@
 // Findings are classified into three severities — [SeverityCritical],
 // [SeverityHigh], and [SeverityWarn] — and maps are traversed in sorted key
 // order for deterministic output:
-//   - CRITICAL (`PLAINTEXT_SECRET`, `UNSANDBOXED_STDIO`,
-//     `TOXIC_EXEC_NETWORK_COMBO`, `BROAD_RW_BIND`): blocks daemon boot when
-//     `security.strict_audit_boot` is true and fails `outpost preflight
-//     --strict`.
+//   - CRITICAL (`INVALID_UPSTREAM_NAME`, `PLAINTEXT_SECRET`,
+//     `RESERVED_SECRET_REF`, `UNSANDBOXED_STDIO`, `TOXIC_EXEC_NETWORK_COMBO`,
+//     `BROAD_RW_BIND`): blocks daemon boot when `security.strict_audit_boot` is
+//     true and fails `outpost preflight --strict`.
 //   - HIGH (`NON_LOOPBACK_INGRESS`, `DEFAULT_ALLOW_POLICY`,
 //     `UNPROXIED_MCP_STDIO`): highlights risky network, policy, or unproxied
 //     client configurations.
@@ -35,18 +35,22 @@
 //
 // # Design notes & caveats
 //
-//   - Heuristic secret detection: `checkMapSecrets` flags non-empty env/header
-//     values unless the value contains a valid `secrets.SecretPrefix` reference
+//   - Heuristic secret detection: `checkMapSecrets` flags reserved internal
+//     `secret://` references (`secrets.IsReservedName`) as
+//     `RESERVED_SECRET_REF` and strips valid `secrets.SecretPrefix` references
 //     (`secret://<name>` matching `[A-Za-z0-9_.-]+`, so bare `"secret://"`
-//     still triggers `PLAINTEXT_SECRET`). It checks unambiguous key substrings
-//     (`TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `AUTHORIZATION`),
-//     exact non-alphanumeric-delimited key tokens (`PAT`, `KEY`, `AUTH`,
-//     `APIKEY`, `ACCESSKEY`, `PRIVATEKEY`, `CLIENTSECRET`, `BEARER`) so
-//     `PATH`/`GOPATH`/`KEYBOARD_LAYOUT`/`AUTHOR` do not false-positive,
-//     well-known token prefixes (`ghp_`, `github_pat_`, `sk-`, `AKIA`, `xoxb-`,
-//     `xoxp-`, `AIza`, `Bearer `), or values of length >= 20 with byte-level
-//     Shannon entropy > 4.2 bits/byte. Dedicated OAuth secret fields
-//     (`OAuth.ClientSecret`, `OAuth.SubjectToken`) are flagged whenever
+//     still triggers `PLAINTEXT_SECRET`) to inspect any non-auth-scheme
+//     (`Bearer`/`Basic`/`Token`) remainder for plaintext secrets. It checks
+//     unambiguous key substrings (`TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`,
+//     `CREDENTIAL`, `AUTHORIZATION`), exact non-alphanumeric-delimited key
+//     tokens (`PAT`, `KEY`, `AUTH`, `APIKEY`, `ACCESSKEY`, `PRIVATEKEY`,
+//     `CLIENTSECRET`, `BEARER`) so `PATH`/`GOPATH`/`KEYBOARD_LAYOUT`/`AUTHOR`
+//     do not false-positive, well-known token prefixes (`ghp_`, `github_pat_`,
+//     `sk-`, `AKIA`, `xoxb-`, `xoxp-`, `AIza`, `op_live_`, `Bearer `), values
+//     of length >= 20 with byte-level Shannon entropy > 4.2 bits/byte, or
+//     hex-only values of length >= 32 with entropy >= 3.5 bits/byte. Dedicated
+//     OAuth secret fields (`OAuth.ClientSecret`, `OAuth.SubjectToken`) emit
+//     `RESERVED_SECRET_REF` for reserved names or `PLAINTEXT_SECRET` whenever
 //     non-empty without a valid `secret://<name>` reference.
 //   - Scope limits of [CheckConfig]: checks `Upstream.Env`, `Upstream.Headers`,
 //     and `Upstream.OAuth` secrets, flags `NON_LOOPBACK_INGRESS` when
@@ -57,11 +61,14 @@
 //     `Sandbox.Seccomp`/`Sandbox.Landlock`). Unparseable `Server.Listen`
 //     strings bypass `NON_LOOPBACK_INGRESS`.
 //   - Path matching limits: `isBroadOrSensitivePath` cleans `config.ExpandPath`
-//     output lexically without resolving filesystem symlinks. `/` and `$HOME`
-//     use exact equality, whereas `/etc`, `/usr`, `/var`, `/bin`, `/lib`,
-//     `/lib64`, `/sbin` and `$HOME/{.ssh,.gnupg,.aws,.kube,.config}` match both
-//     the directory and any nested subpath.
-//   - Scope of [CheckMCPJSON]: decodes only `command`, `env`, and `headers`,
-//     scanning `env`/`headers` for plaintext secrets and flagging any server
-//     with a non-empty `command` as `UNPROXIED_MCP_STDIO`.
+//     output lexically without resolving filesystem symlinks. `/`, `/home`, and
+//     `$HOME` use exact equality, whereas `/etc`, `/usr`, `/var`, `/bin`,
+//     `/lib`, `/lib64`, `/sbin`, `/root`, `/proc`, `/sys`, `/dev`,
+//     `$HOME/{.ssh,.gnupg,.aws,.kube,.config,.local}`, and configured Outpost
+//     protected files (`MasterKeyPath`, `VaultPath`, `AuditSign.PrivateKeyPath`,
+//     `TOFU.StorePath`, `AuditLog`) match both the path and any nested subpath.
+//   - Scope of [CheckMCPJSON]: decodes `command`, `url`, `env`, and `headers`,
+//     scanning `env`/`headers`, embedded `url` userinfo (`u.User != nil`), and
+//     `url` query parameters for plaintext/reserved secrets, and flagging any
+//     server with a non-empty `command` as `UNPROXIED_MCP_STDIO`.
 package preflight

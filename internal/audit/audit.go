@@ -2,8 +2,10 @@ package audit
 
 import (
 	"bufio"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +36,7 @@ const (
 // (the OTLP exporter maps anything other than `"ALLOW"` to `STATUS_CODE_ERROR`).
 // If `Timestamp` is zero when passed to [Logger.Record], it is populated with
 // `time.Now().UTC()`. When signing is enabled, `Seq`, `PrevHash`, `Hash`, and
-// `Sig` are overwritten by `Signer.signEvent` inside [Logger.loop].
+// `Sig` are overwritten by `Signer.signEvent` inside `Logger.loop`.
 type Event struct {
 	Seq        uint64    `json:"seq,omitempty"`
 	Timestamp  time.Time `json:"timestamp"`
@@ -95,8 +97,10 @@ type Logger struct {
 // Used primarily by internal/daemon at startup (and in security/chain tests).
 // When logPath is non-empty, it creates parent directories with `0700`
 // permissions, preloads up to `ringCapacity` (100) trailing events and the
-// highest signed `(Seq, Hash)` pair so hash chaining continues across restarts,
-// and opens logPath for append-only writes with `0600` permissions.
+// highest signed `(Seq, Hash)` pair so hash chaining continues across restarts
+// (when `signer != nil`, strictly decoding and verifying every existing entry's
+// sequence, hash, and Ed25519 signature, aborting startup on corruption or
+// tampering), and opens logPath for append-only writes with `0600` permissions.
 //
 // Caveat: assumes exclusive writer ownership of logPath; running multiple
 // [Logger] instances against the same file will corrupt the sequence/hash
@@ -133,9 +137,11 @@ func NewSignedLogger(logPath, otelEndpoint string, signer *Signer) (*Logger, err
 
 // preloadRing reads an existing JSONL log during startup to seed the in-memory
 // ring buffer and recover the latest signed `(lastSeq, lastHash)` chain head.
-// Missing files return nil, malformed lines are skipped, and read or scanner
-// errors (including lines exceeding 4 MiB) are returned to abort startup rather
-// than silently resetting the chain head.
+// Missing files return nil; malformed lines are skipped only when `l.signer == nil`.
+// When signing is enabled (`l.signer != nil`), malformed JSON, unknown fields,
+// trailing tokens, or sequence/hash/signature verification failures abort
+// startup rather than silently resetting the chain head, and read or scanner
+// errors (including lines exceeding 4 MiB) are always returned.
 func (l *Logger) preloadRing(logPath string) error {
 	f, err := os.Open(logPath)
 	if err != nil {
@@ -148,9 +154,34 @@ func (l *Logger) preloadRing(logPath string) error {
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	var pub ed25519.PublicKey
+	if l.signer != nil {
+		pub = l.signer.priv.Public().(ed25519.PublicKey)
+	}
+	var (
+		lineNum      uint64
+		expectedSeq  uint64 = 1
+		expectedPrev        = genesisPrevHash
+	)
 	for scanner.Scan() {
+		lineNum++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
+			continue
+		}
+		if l.signer != nil {
+			ev, err := decodeAuditEventStrict(line)
+			if err != nil {
+				return fmt.Errorf("preload audit log line %d: %w", lineNum, err)
+			}
+			if err := verifyEventEntry(ev, pub, expectedSeq, expectedPrev); err != nil {
+				return fmt.Errorf("preload audit log line %d: %w", lineNum, err)
+			}
+			l.appendRing(ev)
+			l.lastSeq = ev.Seq
+			l.lastHash = ev.Hash
+			expectedSeq++
+			expectedPrev = ev.Hash
 			continue
 		}
 		var ev Event
@@ -176,6 +207,9 @@ func (l *Logger) preloadRing(logPath string) error {
 // has already been called or the 256-entry internal queue is full, ev is
 // dropped silently without error.
 func (l *Logger) Record(ev Event) {
+	if l == nil {
+		return
+	}
 	if ev.Timestamp.IsZero() {
 		ev.Timestamp = time.Now().UTC()
 	}
@@ -194,18 +228,23 @@ func (l *Logger) Record(ev Event) {
 // stream channel for subsequent events, and an idempotent unsubscribe callback.
 //
 // Used by internal/daemon (`SubscribeAudit`) to back the admin Unix-socket
-// streaming endpoint in internal/control (`GET /v1/audit` / `outpost audit`).
+// streaming endpoint in internal/control (`GET /v1/audit/tail` / `outpost audit`).
 //
 // Caveats:
 //   - History is bounded by `ringCapacity` (100 events), even if `lines` is
 //     larger.
 //   - Each subscriber channel has a 64-event buffer; slow consumers lose frames
-//     rather than blocking [Logger.loop].
+//     rather than blocking `Logger.loop`.
 //   - If the logger is already closed, Subscribe returns a nil slice, an
 //     already-closed channel, and a no-op unsubscribe function.
 //   - Callers must invoke the returned unsubscribe function when done to avoid
 //     leaking subscriber entries.
 func (l *Logger) Subscribe(lines int) ([]Event, <-chan Event, func()) {
+	if l == nil {
+		ch := make(chan Event)
+		close(ch)
+		return nil, ch, func() {}
+	}
 	ch := make(chan Event, 64)
 
 	l.mu.Lock()
@@ -241,10 +280,12 @@ func (l *Logger) Subscribe(lines int) ([]Event, <-chan Event, func()) {
 // underlying log file (if any).
 //
 // Called by internal/daemon during graceful shutdown and in tests. Safe to
-// call multiple times (`sync.Once`); returns any error from closing the log
-// file. Note that Close does not wait for already-dispatched OTLP HTTP
-// goroutines to finish.
+// call multiple times (`sync.Once`); waits for dispatched OTLP exports and
+// returns any error from closing the log file.
 func (l *Logger) Close() error {
+	if l == nil {
+		return nil
+	}
 	l.closeOnce.Do(func() {
 		l.sendMu.Lock()
 		l.closed = true
@@ -252,6 +293,7 @@ func (l *Logger) Close() error {
 		l.sendMu.Unlock()
 
 		<-l.done
+		l.otel.wait()
 
 		l.mu.Lock()
 		l.subsClosed = true
@@ -278,21 +320,31 @@ func (l *Logger) loop() {
 		signedOK := false
 		if l.signer != nil {
 			nextSeq := l.lastSeq + 1
-			if err := l.signer.signEvent(&ev, nextSeq, l.lastHash); err == nil {
+			if err := l.signer.signEvent(&ev, nextSeq, l.lastHash); err != nil {
+				fmt.Fprintf(os.Stderr, "audit sign error: %v\n", err)
+			} else {
 				signedOK = true
 			}
 		}
 		writeOK := true
 		if l.file != nil {
 			writeOK = false
-			if raw, err := json.Marshal(ev); err == nil {
+			raw, err := json.Marshal(ev)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "audit marshal error: %v\n", err)
+			} else {
 				raw = append(raw, '\n')
-				if n, wErr := l.file.Write(raw); wErr == nil && n == len(raw) {
+				if n, wErr := l.file.Write(raw); wErr != nil || n != len(raw) {
+					fmt.Fprintf(os.Stderr, "audit write error (wrote=%d/%d): %v\n", n, len(raw), wErr)
+				} else {
 					writeOK = true
 				}
 			}
 		}
-		if signedOK && writeOK {
+		if !writeOK {
+			continue
+		}
+		if signedOK {
 			l.lastSeq = ev.Seq
 			l.lastHash = ev.Hash
 		}

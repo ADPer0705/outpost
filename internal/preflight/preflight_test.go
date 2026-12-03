@@ -243,3 +243,36 @@ func TestCheckConfigEdgeCases(t *testing.T) {
 		t.Fatalf("expected PLAINTEXT_SECRET and BROAD_RW_BIND, got %v", codes)
 	}
 }
+
+func TestCheckConfigExampleYAML(t *testing.T) {
+	cfg, err := config.Load(filepath.Join("..", "config", "outpost.example.yaml"))
+	if err != nil {
+		t.Fatalf("config.Load(outpost.example.yaml): %v", err)
+	}
+	if findings := CheckConfig(cfg); len(findings) != 0 {
+		t.Fatalf("expected outpost.example.yaml to pass preflight with 0 findings, got %+v", findings)
+	}
+}
+
+func TestCheckConfigInvalidUpstreamNames(t *testing.T) {
+	cfg := &config.Config{
+		Server: config.ServerConfig{Listen: "127.0.0.1:8080"},
+		Upstreams: map[string]config.UpstreamConfig{
+			"a__b": {Transport: "streamable_http", URL: "https://example.com/mcp"},
+			"":     {Transport: "streamable_http", URL: "https://example.com/mcp"},
+		},
+	}
+	findings := CheckConfig(cfg)
+	if !HasCritical(findings) {
+		t.Fatalf("expected critical findings for invalid upstream names, got %+v", findings)
+	}
+	var count int
+	for _, f := range findings {
+		if f.Code == "INVALID_UPSTREAM_NAME" && f.Severity == SeverityCritical {
+			count++
+		}
+	}
+	if count != 2 {
+		t.Fatalf("expected 2 CRITICAL INVALID_UPSTREAM_NAME findings, got %d in %+v", count, findings)
+	}
+}

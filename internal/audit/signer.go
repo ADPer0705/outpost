@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,12 +53,15 @@ func newSignerFromKey(priv ed25519.PrivateKey) (*Signer, error) {
 //
 // Key format & permissions:
 //   - Accepts either a 128-char hex-encoded key (whitespace-trimmed) or raw
-//     64-byte binary private key on read; newly generated keys are written as
-//     hex with `0600` permissions on privPath and `0644` on pubPath (via atomic
-//     `<path>.tmp` + `os.Rename`, creating `0700` parent directories).
-//   - If privPath exists and pubPath is non-empty but missing on disk, pubPath
-//     is automatically reconstructed from the private key (returning any stat
-//     or write error).
+//     64-byte binary private key on read; an existing privPath must be a regular
+//     file with no group/other permissions (`perm&0o077 == 0`, expecting
+//     `0600`). Newly generated keys are written as hex with `0600` permissions
+//     on privPath and `0644` on pubPath (via atomic `<path>.*.tmp` via
+//     `os.CreateTemp` + `os.Rename`, creating `0700` parent directories).
+//   - If privPath exists and pubPath is non-empty, a missing pubPath is
+//     automatically reconstructed from the private key, while an existing
+//     pubPath is loaded and verified against the derived public key (returning
+//     an error on mismatch).
 //   - If privPath is empty, an ephemeral in-memory keypair is generated without
 //     touching disk (useful for tests/benchmarks).
 //
@@ -69,6 +74,17 @@ func LoadOrCreateSigner(privPath, pubPath string) (*Signer, error) {
 			return nil, err
 		}
 		return newSignerFromKey(priv)
+	}
+
+	if privInfo, stErr := os.Stat(privPath); stErr == nil {
+		if !privInfo.Mode().IsRegular() {
+			return nil, fmt.Errorf("audit private key %s is not a regular file", privPath)
+		}
+		if perm := privInfo.Mode().Perm(); perm&0o077 != 0 {
+			return nil, fmt.Errorf("audit private key %s has insecure permissions %04o (want 0600)", privPath, perm)
+		}
+	} else if !errors.Is(stErr, os.ErrNotExist) {
+		return nil, fmt.Errorf("stat audit key: %w", stErr)
 	}
 
 	data, err := os.ReadFile(privPath)
@@ -97,6 +113,15 @@ func LoadOrCreateSigner(privPath, pubPath string) (*Signer, error) {
 				}
 			} else if stErr != nil {
 				return nil, fmt.Errorf("stat audit public key: %w", stErr)
+			} else {
+				diskPub, pErr := LoadPublicKey(pubPath)
+				if pErr != nil {
+					return nil, fmt.Errorf("load audit public key: %w", pErr)
+				}
+				derivedPub := s.priv.Public().(ed25519.PublicKey)
+				if !bytes.Equal(diskPub, derivedPub) {
+					return nil, fmt.Errorf("audit public key %s does not match private key %s", pubPath, privPath)
+				}
 			}
 		}
 		return s, nil
@@ -266,28 +291,12 @@ func VerifyChain(logPath string, pubKey ed25519.PublicKey) (uint64, error) {
 			continue
 		}
 
-		var ev Event
-		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+		ev, err := decodeAuditEventStrict(line)
+		if err != nil {
 			return verified, fmt.Errorf("line %d: invalid JSON: %w", lineNum, err)
 		}
-		if ev.Seq != expectedSeq {
-			return verified, fmt.Errorf("line %d: sequence break (got seq=%d, expected=%d)", lineNum, ev.Seq, expectedSeq)
-		}
-		if ev.PrevHash != expectedPrev {
-			return verified, fmt.Errorf("line %d (seq=%d): prev_hash mismatch (got=%s expected=%s)", lineNum, ev.Seq, ev.PrevHash, expectedPrev)
-		}
-
-		expectedHash, err := computeEventHash(ev)
-		if err != nil {
-			return verified, fmt.Errorf("line %d (seq=%d): canonicalize failed: %w", lineNum, ev.Seq, err)
-		}
-		if ev.Hash != expectedHash {
-			return verified, fmt.Errorf("line %d (seq=%d): payload hash mismatch (tampered entry)", lineNum, ev.Seq)
-		}
-
-		sigBytes, err := hex.DecodeString(ev.Sig)
-		if err != nil || !ed25519.Verify(pubKey, []byte(ev.Hash), sigBytes) {
-			return verified, fmt.Errorf("line %d (seq=%d): Ed25519 signature verification failed", lineNum, ev.Seq)
+		if err := verifyEventEntry(ev, pubKey, expectedSeq, expectedPrev); err != nil {
+			return verified, fmt.Errorf("line %d: %w", lineNum, err)
 		}
 
 		expectedPrev = ev.Hash
@@ -298,4 +307,39 @@ func VerifyChain(logPath string, pubKey ed25519.PublicKey) (uint64, error) {
 		return verified, fmt.Errorf("scan audit log: %w", err)
 	}
 	return verified, nil
+}
+
+func decodeAuditEventStrict(line string) (Event, error) {
+	var ev Event
+	dec := json.NewDecoder(strings.NewReader(line))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&ev); err != nil {
+		return Event{}, err
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return Event{}, errors.New("unexpected trailing tokens")
+	}
+	return ev, nil
+}
+
+func verifyEventEntry(ev Event, pubKey ed25519.PublicKey, expectedSeq uint64, expectedPrev string) error {
+	if ev.Seq != expectedSeq {
+		return fmt.Errorf("sequence break (got seq=%d, expected=%d)", ev.Seq, expectedSeq)
+	}
+	if ev.PrevHash != expectedPrev {
+		return fmt.Errorf("(seq=%d): prev_hash mismatch (got=%s expected=%s)", ev.Seq, ev.PrevHash, expectedPrev)
+	}
+	expectedHash, err := computeEventHash(ev)
+	if err != nil {
+		return fmt.Errorf("(seq=%d): canonicalize failed: %w", ev.Seq, err)
+	}
+	if ev.Hash != expectedHash {
+		return fmt.Errorf("(seq=%d): payload hash mismatch (tampered entry)", ev.Seq)
+	}
+	sigBytes, err := hex.DecodeString(ev.Sig)
+	if err != nil || !ed25519.Verify(pubKey, []byte(ev.Hash), sigBytes) {
+		return fmt.Errorf("(seq=%d): Ed25519 signature verification failed", ev.Seq)
+	}
+	return nil
 }

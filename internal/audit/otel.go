@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,6 +23,7 @@ type otlpExporter struct {
 	endpoint string
 	client   *http.Client
 	sem      chan struct{}
+	wg       sync.WaitGroup
 }
 
 // newOTLPExporter builds an OTLP/HTTP trace exporter for endpoint, returning
@@ -56,10 +58,19 @@ func (e *otlpExporter) export(ev Event) {
 		return
 	}
 
+	e.wg.Add(1)
 	go func() {
+		defer e.wg.Done()
 		defer func() { <-e.sem }()
 		e.send(ev)
 	}()
+}
+
+func (e *otlpExporter) wait() {
+	if e == nil {
+		return
+	}
+	e.wg.Wait()
 }
 
 // send encodes ev as an OTLP `ExportTraceServiceRequest` JSON payload (service
@@ -134,7 +145,7 @@ func (e *otlpExporter) send(ev Event) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := e.client.Do(req)
 	if err == nil {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
 		_ = resp.Body.Close()
 	}
 }
