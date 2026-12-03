@@ -25,7 +25,11 @@ func newSessionCmd() *cobra.Command {
 		Short: "List active client sessions and their risk posture",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := control.NewClient(resolveSocketPath(cmd))
+			sock, err := resolveSocketPath(cmd)
+			if err != nil {
+				return err
+			}
+			client := control.NewClient(sock)
 			list, err := client.ListSessions()
 			if err != nil {
 				return err
@@ -48,8 +52,8 @@ func newSessionCmd() *cobra.Command {
 				return nil
 			}
 			for _, s := range list {
-				cmd.Printf("%-36s client=%-14s state=%-10s risk=%3.0f untrusted=%-5v max_sens=%s\n",
-					s.SessionID, s.ClientID, s.State, s.RiskScore, s.UntrustedInputIngested, s.MaxSensitivityRead)
+				cmd.Printf("%-36s key=%-24s client=%-14s state=%-10s risk=%3.0f untrusted=%-5v sink_calls=%d max_sens=%s\n",
+					s.SessionID, s.SessionKey, s.ClientID, s.State, s.RiskScore, s.UntrustedInputIngested, s.PostUntrustedSinkCalls, s.MaxSensitivityRead)
 			}
 			return nil
 		},
@@ -65,7 +69,11 @@ func newSessionCmd() *cobra.Command {
 				return errors.New("session id must not be empty")
 			}
 
-			client := control.NewClient(resolveSocketPath(cmd))
+			sock, err := resolveSocketPath(cmd)
+			if err != nil {
+				return err
+			}
+			client := control.NewClient(sock)
 			if err := client.ResetSession(sessionID); err != nil {
 				return err
 			}

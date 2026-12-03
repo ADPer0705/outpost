@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -20,7 +21,11 @@ func newStatusCmd() *cobra.Command {
 		Short: "Show live daemon and upstream status",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := control.NewClient(resolveSocketPath(cmd))
+			sock, err := resolveSocketPath(cmd)
+			if err != nil {
+				return err
+			}
+			client := control.NewClient(sock)
 			st, err := client.Status()
 			if err != nil {
 				return err
@@ -31,7 +36,11 @@ func newStatusCmd() *cobra.Command {
 
 			uptime := time.Duration(st.UptimeSec) * time.Second
 			cmd.Printf("Outpost %s  (PID %d, uptime %s)\n", st.Version, st.PID, uptime)
-			cmd.Printf("Ingress: http://%s\n", st.ListenAddr)
+			ingress := st.ListenAddr
+			if !strings.Contains(ingress, "://") {
+				ingress = "http://" + ingress
+			}
+			cmd.Printf("Ingress: %s\n", ingress)
 			cmd.Printf("Socket:  %s\n\n", st.SocketPath)
 			if len(st.Upstreams) == 0 {
 				cmd.Println("No upstreams configured.")
@@ -39,8 +48,12 @@ func newStatusCmd() *cobra.Command {
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			for _, u := range st.Upstreams {
-				if _, err := fmt.Fprintf(tw, "  %s\t%s\tstate=%s\ttools=%d\trestarts=%d\n",
-					u.Name, u.Transport, u.State, u.ToolCount, u.RestartCount); err != nil {
+				errCol := ""
+				if u.LastError != "" {
+					errCol = "\terror=" + u.LastError
+				}
+				if _, err := fmt.Fprintf(tw, "  %s\t%s\tstate=%s\tpid=%d\ttools=%d\trestarts=%d%s\n",
+					u.Name, u.Transport, u.State, u.PID, u.ToolCount, u.RestartCount, errCol); err != nil {
 					return err
 				}
 			}

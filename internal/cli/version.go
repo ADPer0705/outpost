@@ -12,6 +12,7 @@ func newVersionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Short: "Print build version",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]string{

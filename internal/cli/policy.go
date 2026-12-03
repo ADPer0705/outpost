@@ -38,7 +38,13 @@ func newPolicyCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if _, ok := cfg.Upstreams[upstream]; !ok {
+				cmd.PrintErrf("warning: upstream %q is not defined in config\n", upstream)
+			}
 			res := interceptor.EvaluatePolicy(cfg, clientID, upstream, tool)
+			if ruleMaxTier := findRuleMaxTier(cfg, res.Profile, res.Rule); ruleMaxTier != "" {
+				cmd.PrintErrf("warning: matched rule enforces max_tier=%s at runtime (depends on discovered tool schema)\n", ruleMaxTier)
+			}
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), res)
 			}
@@ -55,4 +61,29 @@ func newPolicyCmd() *cobra.Command {
 
 	cmd.AddCommand(checkCmd)
 	return cmd
+}
+
+func findRuleMaxTier(cfg *config.Config, profileName, ruleDesc string) string {
+	if cfg == nil || profileName == "" || !strings.HasPrefix(ruleDesc, "rule[") {
+		return ""
+	}
+	prof, ok := cfg.Policies[profileName]
+	if !ok {
+		return ""
+	}
+	endIdx := strings.IndexByte(ruleDesc, ']')
+	if endIdx <= len("rule[") {
+		return ""
+	}
+	var idx int
+	for _, ch := range ruleDesc[len("rule["):endIdx] {
+		if ch < '0' || ch > '9' {
+			return ""
+		}
+		idx = idx*10 + int(ch-'0')
+	}
+	if idx < 0 || idx >= len(prof.Rules) {
+		return ""
+	}
+	return strings.TrimSpace(prof.Rules[idx].MaxTier)
 }

@@ -1,13 +1,15 @@
 // Package cli implements Outpost's Cobra command-line interface
 // ([NewRootCmd]), global flags ([Options], [GlobalOpts]), and JSON output
-// formatter ([PrintJSON]).
+// formatter (`printJSONTo`).
 //
 // # Architecture role
 //
 // `cmd/outpost` (`main` / `run`) constructs the root command via [NewRootCmd]
 // with [version.Version], binds standard streams, invokes `Execute()`, and
 // renders returned errors either to stdout as `{"error": "..."}` (when
-// [GlobalOpts].JSON is true) or to stderr as `error: ...` before exiting `1`.
+// [GlobalOpts].JSON is true) or to stderr as `error: ...` before exiting `1`
+// (or `ExitError.Code` without extra formatting when a command returns a
+// silent [ExitError]).
 //
 // Subcommands orchestrate Outpost's runtime and offline subsystems across
 // downstream `internal/*` packages:
@@ -52,12 +54,13 @@
 //     `status`, `upstream ls|start|stop|restart`, `reload`,
 //     `audit tail [-n] [-f]`, `approvals ls`, `approve <id> [--otp]`,
 //     `deny <id> [--reason]`, `session ls|reset`, and
-//     `tofu ls|trust|revoke|reset` (live-first, falling back to `tofu.json`
-//     only when the daemon socket is unreachable).
+//     `tofu ls|trust|revoke|reset [upstream] [--yes]` (live-first, falling back
+//     to `tofu.json` only when `--socket` was not explicitly set and the daemon
+//     socket is unreachable).
 //   - Local and offline commands (no running daemon required):
 //     `init [--force]`, `doctor`, `preflight [--strict] [--mcp-json]`,
 //     `audit verify [--file] [--pub]`, `client add|ls|rm`,
-//     `secret set|ls|rm`, `totp init [--force]`,
+//     `secret set|ls|rm`, `totp init [--force] [--account]`,
 //     `policy check <client> <upstream> <tool>`, `models ls|pull`, `version`,
 //     and `serve` (which starts the daemon itself).
 //   - Internal sandbox shim (hidden): `__sandbox-exec` (`Hidden: true`,
@@ -68,13 +71,13 @@
 // # Global flags and JSON output contract
 //
 // [NewRootCmd] registers persistent flags `--config`/`-c` (defaulting to
-// `defaultConfigPath()`), `--socket`/`-s` (defaulting to `defaultSocketPath()`),
+// `defaultConfigPath()`), `--socket`/`-s` (defaulting to [config.DefaultSocketPath]),
 // and `--json` (`false`), plus Cobra's `--version` and `--help`.
 //
 // Every user subcommand checks [GlobalOpts].JSON. Human mode renders aligned
 // tables and status lines to `cmd.OutOrStdout()`; JSON mode writes 2-space
 // indented JSON with `SetEscapeHTML(false)` via `printJSONTo(cmd.OutOrStdout(),
-// ...)` (or [PrintJSON] to `os.Stdout`) and propagates encoding/write errors.
+// ...)` and propagates encoding/write errors.
 // Empty list results normalize `nil` slices to `[]` rather than `null`.
 //
 // `SilenceUsage` and `SilenceErrors` are enabled on the root command so
@@ -94,16 +97,19 @@
 //
 // Control-plane Unix socket resolution (`resolveSocketPath`) follows strict
 // precedence:
-//  1. Explicit `--socket`/`-s` (`cmd.Flags().Changed("socket")`) -> [GlobalOpts].SocketPath.
-//  2. Configured `server.admin_socket` expanded via [config.ExpandPath] from a
-//     best-effort [config.Load] of [GlobalOpts].ConfigPath (config load errors
-//     fall through so control commands can still reach a default-socket daemon).
-//  3. `defaultSocketPath()` (`$XDG_RUNTIME_DIR/outpost/admin.sock` if set,
-//     otherwise `filepath.Join(os.TempDir(), fmt.Sprintf("outpost-%d.sock", os.Getuid()))`).
+//  1. Explicit `--socket`/`-s` (`cmd.Flags().Changed("socket")`) -> expanded
+//     [GlobalOpts].SocketPath.
+//  2. Configured `server.admin_socket` expanded via [config.ExpandPath] from
+//     [config.Load] of [GlobalOpts].ConfigPath (missing default config falls
+//     through cleanly, while invalid YAML or explicit `--config` errors fail fast).
+//  3. Expanded [GlobalOpts].SocketPath when non-empty.
+//  4. [config.DefaultSocketPath] (`$XDG_RUNTIME_DIR/outpost/admin.sock` when
+//     `XDG_RUNTIME_DIR` is an absolute path, otherwise
+//     `filepath.Join(os.TempDir(), fmt.Sprintf("outpost-%d", os.Getuid()), "admin.sock")`).
 //
 // `outpost serve` passes `""` to [daemon.New] unless `--socket` was explicitly
 // changed so `internal/daemon` honors `cfg.Server.AdminSocket`; `outpost init`
-// uses [GlobalOpts].SocketPath (explicit `--socket` or `defaultSocketPath()`)
+// uses [GlobalOpts].SocketPath (explicit `--socket` or [config.DefaultSocketPath])
 // to populate `server.admin_socket` and `defaultDataDir()` (`$XDG_DATA_HOME/outpost`
 // when `XDG_DATA_HOME` is absolute, otherwise `~/.local/share/outpost`) for
 // data artifacts before writing `outpost.yaml` as the final step.

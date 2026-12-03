@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/secrets"
@@ -56,6 +58,7 @@ func newSecretCmd() *cobra.Command {
 
 			var val string
 			if len(args) == 2 {
+				cmd.PrintErrln("warning: passing secret values as CLI arguments exposes them in process listings and shell history; omit [value] to read from stdin")
 				val = args[1]
 			} else {
 				var err error
@@ -97,17 +100,20 @@ func newSecretCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if keys == nil {
-				keys = []string{}
+			visible := make([]string, 0, len(keys))
+			for _, k := range keys {
+				if !secrets.IsReservedName(k) {
+					visible = append(visible, k)
+				}
 			}
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), map[string]any{"secrets": keys})
+				return printJSONTo(cmd.OutOrStdout(), map[string]any{"secrets": visible})
 			}
-			if len(keys) == 0 {
+			if len(visible) == 0 {
 				cmd.Println("No secrets stored.")
 				return nil
 			}
-			for _, k := range keys {
+			for _, k := range visible {
 				cmd.Printf("%s\t(secret://%s)\n", k, k)
 			}
 			return nil
@@ -151,9 +157,9 @@ func validateUserSecretName(name string) error {
 	return nil
 }
 
-// readSecretStdin reads a single-line secret from cmd.InOrStdin(), disabling
-// terminal echo via termios when stdin is an interactive TTY and supporting
-// piped input without a trailing newline (clean io.EOF after non-empty reads).
+// readSecretStdin reads a single masked line when stdin is an interactive TTY
+// (restoring terminal echo even on SIGINT/SIGTERM) or up to 1 MiB from piped
+// stdin (preserving multiline secrets while stripping a single trailing newline).
 func readSecretStdin(cmd *cobra.Command) (string, error) {
 	in := cmd.InOrStdin()
 	if f, ok := in.(*os.File); ok {
@@ -163,18 +169,45 @@ func readSecretStdin(cmd *cobra.Command) (string, error) {
 			masked.Lflag &^= unix.ECHO
 			if setErr := unix.IoctlSetTermios(fd, unix.TCSETS, &masked); setErr == nil {
 				_, _ = fmt.Fprint(cmd.ErrOrStderr(), "Secret value: ")
+				sigCh := make(chan os.Signal, 2)
+				done := make(chan struct{})
+				signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+				go func() {
+					select {
+					case sig := <-sigCh:
+						_ = unix.IoctlSetTermios(fd, unix.TCSETS, termios)
+						_, _ = fmt.Fprintln(cmd.ErrOrStderr())
+						signal.Reset(sig)
+						if p, pErr := os.FindProcess(os.Getpid()); pErr == nil {
+							_ = p.Signal(sig)
+						}
+					case <-done:
+					}
+				}()
 				defer func() {
+					close(done)
+					signal.Stop(sigCh)
 					_ = unix.IoctlSetTermios(fd, unix.TCSETS, termios)
 					_, _ = fmt.Fprintln(cmd.ErrOrStderr())
 				}()
+
+				reader := bufio.NewReader(in)
+				line, err := reader.ReadString('\n')
+				if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
+					return "", fmt.Errorf("read secret from stdin: %w", err)
+				}
+				return strings.TrimRight(line, "\r\n"), nil
 			}
 		}
 	}
 
-	reader := bufio.NewReader(in)
-	line, err := reader.ReadString('\n')
-	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
+	const maxPipeSecretBytes = 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(in, maxPipeSecretBytes+1))
+	if err != nil {
 		return "", fmt.Errorf("read secret from stdin: %w", err)
 	}
-	return strings.TrimRight(line, "\r\n"), nil
+	if len(data) > maxPipeSecretBytes {
+		return "", errors.New("secret value exceeds 1 MiB limit")
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r"), nil
 }

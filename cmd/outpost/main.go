@@ -11,14 +11,14 @@ import (
 	"github.com/ADPer0705/outpost/internal/version"
 )
 
-// main is the OS entrypoint for the outpost bin parsing and execution to [run] with standard streams and [version.Version].
+// main is the OS entrypoint for the outpost binary, delegating argument parsing and execution to [run] with standard streams and [version.Version].
 func main() {
 	os.Exit(run(os.Args[1:], version.Version, os.Stdout, os.Stderr))
 }
 
-// run executes the root Cobra command from [cli.NewRootCmd] with args, ver, stdout, and stderr, returning process exit code 0 on success or 1 on error.
+// run executes the root Cobra command from [cli.NewRootCmd] with args, ver, stdout, and stderr, returning 0 on success, exitErr.Code when the error wraps [cli.ExitError], or 1 otherwise.
 //
-// When [cli.GlobalOpts].JSON is set, errors are encoded to stdout as `{"error": "..."}` (unless the command returned a silent [*cli.ExitError] after writing its own structured JSON); otherwise errors are formatted to stderr as `error: ...`.
+// When [cli.GlobalOpts].JSON is set, errors are encoded to stdout as `{"error": "..."}` (unless the command returned a silent [cli.ExitError] after writing its own structured JSON); otherwise errors are formatted to stderr as `error: ...`.
 // Thus, when a human is running outpost in cli, a pipe would still show the error on the terminal, and an agent running outpost --json will still get the errors through stdout.
 func run(args []string, ver string, stdout, stderr io.Writer) int {
 	cmd := cli.NewRootCmd(ver)

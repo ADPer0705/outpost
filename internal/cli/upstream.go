@@ -1,6 +1,11 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
+	"strings"
+	"text/tabwriter"
+
 	"github.com/ADPer0705/outpost/internal/control"
 	"github.com/spf13/cobra"
 )
@@ -22,7 +27,11 @@ func newUpstreamCmd() *cobra.Command {
 		Short: "List configured upstreams and their live states",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := control.NewClient(resolveSocketPath(cmd))
+			sock, err := resolveSocketPath(cmd)
+			if err != nil {
+				return err
+			}
+			client := control.NewClient(sock)
 			list, err := client.Upstreams()
 			if err != nil {
 				return err
@@ -37,11 +46,18 @@ func newUpstreamCmd() *cobra.Command {
 				cmd.Println("No upstreams configured.")
 				return nil
 			}
+			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			for _, u := range list {
-				cmd.Printf("%-18s %-16s state=%-12s pid=%-6d tools=%d\n",
-					u.Name, u.Transport, u.State, u.PID, u.ToolCount)
+				errCol := ""
+				if u.LastError != "" {
+					errCol = "\terror=" + u.LastError
+				}
+				if _, err := fmt.Fprintf(tw, "%s\t%s\tstate=%s\tpid=%d\ttools=%d\trestarts=%d%s\n",
+					u.Name, u.Transport, u.State, u.PID, u.ToolCount, u.RestartCount, errCol); err != nil {
+					return err
+				}
 			}
-			return nil
+			return tw.Flush()
 		},
 	}
 
@@ -51,14 +67,22 @@ func newUpstreamCmd() *cobra.Command {
 			Short: desc,
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				client := control.NewClient(resolveSocketPath(cmd))
-				if err := client.UpstreamAction(args[0], action); err != nil {
+				name := strings.TrimSpace(args[0])
+				if name == "" {
+					return errors.New("upstream name must not be empty")
+				}
+				sock, err := resolveSocketPath(cmd)
+				if err != nil {
+					return err
+				}
+				client := control.NewClient(sock)
+				if err := client.UpstreamAction(name, action); err != nil {
 					return err
 				}
 				if GlobalOpts.JSON {
-					return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "ok", "upstream": args[0], "action": action})
+					return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "ok", "upstream": name, "action": action})
 				}
-				cmd.Printf("Upstream %q: %s OK\n", args[0], action)
+				cmd.Printf("Upstream %q: %s OK\n", name, action)
 				return nil
 			},
 		}

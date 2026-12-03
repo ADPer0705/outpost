@@ -18,7 +18,11 @@ func newReloadCmd() *cobra.Command {
 		Short: "Hot-reload outpost.yaml without restarting active connections",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client := control.NewClient(resolveSocketPath(cmd))
+			sock, err := resolveSocketPath(cmd)
+			if err != nil {
+				return err
+			}
+			client := control.NewClient(sock)
 			if err := client.Reload(); err != nil {
 				return err
 			}

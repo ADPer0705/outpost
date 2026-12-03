@@ -18,7 +18,11 @@ import (
 // Registered in [NewRootCmd].
 func newApprovalsCmd() *cobra.Command {
 	listApprovals := func(cmd *cobra.Command, args []string) error {
-		client := control.NewClient(resolveSocketPath(cmd))
+		sock, err := resolveSocketPath(cmd)
+		if err != nil {
+			return err
+		}
+		client := control.NewClient(sock)
 		list, err := client.ListApprovals()
 		if err != nil {
 			return err
@@ -39,7 +43,15 @@ func newApprovalsCmd() *cobra.Command {
 				otpNote = " [OTP REQUIRED]"
 			}
 			cmd.Printf("%-16s [%s] %s__%s tier=%s%s\n  reason: %s\n  args:   %s\n",
-				a.ID, a.ClientID, a.Upstream, a.Tool, a.Tier, otpNote, a.Reason, a.RedactedArgs)
+				escapeTerminalText(a.ID),
+				escapeTerminalText(a.ClientID),
+				escapeTerminalText(a.Upstream),
+				escapeTerminalText(a.Tool),
+				escapeTerminalText(a.Tier),
+				otpNote,
+				escapeTerminalText(a.Reason),
+				escapeTerminalText(a.RedactedArgs),
+			)
 		}
 		return nil
 	}
@@ -79,7 +91,11 @@ func newApproveCmd() *cobra.Command {
 				return errors.New("approval id must not be empty")
 			}
 
-			client := control.NewClient(resolveSocketPath(cmd))
+			sock, err := resolveSocketPath(cmd)
+			if err != nil {
+				return err
+			}
+			client := control.NewClient(sock)
 			if err := client.DecideApproval(approvalID, true, strings.TrimSpace(otp), ""); err != nil {
 				return err
 			}
@@ -110,7 +126,11 @@ func newDenyCmd() *cobra.Command {
 				return errors.New("approval id must not be empty")
 			}
 
-			client := control.NewClient(resolveSocketPath(cmd))
+			sock, err := resolveSocketPath(cmd)
+			if err != nil {
+				return err
+			}
+			client := control.NewClient(sock)
 			if err := client.DecideApproval(approvalID, false, "", strings.TrimSpace(reason)); err != nil {
 				return err
 			}
@@ -125,24 +145,33 @@ func newDenyCmd() *cobra.Command {
 	return cmd
 }
 
-// newTOTPCmd builds `outpost totp` (`init [--force]`), rejecting positional
-// arguments via [cobra.NoArgs], generating an RFC 6238 Base32 secret via
-// [hitl.GenerateTOTPSecret], storing it in the configured encrypted vault under
-// [hitl.VaultTOTPKey], and printing the provisioning URI from
-// [hitl.FormatOTPAuthURI]. Refuses to overwrite an existing TOTP secret unless
-// `--force` is passed. Registered in [NewRootCmd].
+// newTOTPCmd builds `outpost totp` (`init [--force] [--account]`), rejecting
+// positional arguments via [cobra.NoArgs], generating an RFC 6238 Base32 secret
+// via [hitl.GenerateTOTPSecret], storing it in the configured encrypted vault
+// under [hitl.VaultTOTPKey], and printing the provisioning URI from
+// [hitl.FormatOTPAuthURI]. `--account` (default `"admin"`, trimmed and required
+// non-empty) sets the account label embedded in the `otpauth://` URI. Refuses
+// to overwrite an existing TOTP secret unless `--force` is passed. Registered
+// in [NewRootCmd].
 func newTOTPCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "totp",
 		Short: "Manage RFC 6238 TOTP second-factor secrets for destructive HITL approvals",
 	}
 
-	var force bool
+	var (
+		force   bool
+		account string
+	)
 	initCmd := &cobra.Command{
 		Use:   "init",
 		Short: "Generate and store a new TOTP secret in the encrypted vault",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			acct := strings.TrimSpace(account)
+			if acct == "" {
+				return errors.New("account label must not be empty")
+			}
 			vault, err := openConfiguredVault()
 			if err != nil {
 				return err
@@ -161,9 +190,9 @@ func newTOTPCmd() *cobra.Command {
 			if err := vault.Set(hitl.VaultTOTPKey, secret); err != nil {
 				return err
 			}
-			uri := hitl.FormatOTPAuthURI(secret, "admin")
+			uri := hitl.FormatOTPAuthURI(secret, acct)
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "initialized", "secret": secret, "otpauth_uri": uri})
+				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "initialized", "account": acct, "secret": secret, "otpauth_uri": uri})
 			}
 			cmd.Printf("Stored TOTP secret in vault under %s\n", hitl.VaultTOTPKey)
 			cmd.Printf("Secret (Base32): %s\n", secret)
@@ -172,7 +201,31 @@ func newTOTPCmd() *cobra.Command {
 		},
 	}
 	initCmd.Flags().BoolVar(&force, "force", false, "overwrite existing TOTP secret in the vault")
+	initCmd.Flags().StringVar(&account, "account", "admin", "account label embedded in the otpauth:// provisioning URI")
 
 	cmd.AddCommand(initCmd)
 	return cmd
+}
+
+func escapeTerminalText(s string) string {
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -48,6 +49,7 @@ func newDoctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
 		Short: "Verify bwrap sandboxing, user namespaces, permissions, and config",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r := doctorReport{
 				checks: []checkResult{},
@@ -60,8 +62,20 @@ func newDoctorCmd() *cobra.Command {
 			cfg, err := config.Load(GlobalOpts.ConfigPath)
 			if err != nil {
 				r.record("config_file", false, err.Error())
+				r.record("downstream_checks", false, "secrets, audit, and detector checks skipped due to config load error")
 			} else {
-				r.record("config_file", true, config.ExpandPath(GlobalOpts.ConfigPath))
+				cfgPath := config.ExpandPath(GlobalOpts.ConfigPath)
+				r.record("config_file", true, cfgPath)
+				if detail, ok := checkStrictDirPerms(filepath.Dir(cfgPath)); !ok {
+					r.record("config_dir", false, detail)
+				} else {
+					r.record("config_dir", true, detail)
+				}
+				if detail, ok := checkStrictFilePerms(cfgPath); !ok {
+					r.record("config_perms", false, detail)
+				} else {
+					r.record("config_perms", true, detail)
+				}
 				r.checkSecrets(cfg)
 				r.checkAuditKeys(cfg)
 				r.checkDetector(cfg)
@@ -139,12 +153,18 @@ func (r *doctorReport) checkLandlock() {
 		r.record("landlock_abi", true, fmt.Sprintf("Linux Landlock ABI v%d available", abi))
 		return
 	}
-	r.record("landlock_abi", true, "Landlock unsupported on kernel (bwrap+seccomp active)")
+	r.record("landlock_abi", true, "WARN: Landlock unsupported on kernel (bwrap+seccomp active; Landlock VFS defense-in-depth unavailable)")
 }
 
 func (r *doctorReport) checkSecrets(cfg *config.Config) {
 	keyPath := config.ExpandPath(cfg.Secrets.MasterKeyPath)
 	vaultPath := config.ExpandPath(cfg.Secrets.VaultPath)
+
+	if dirDetail, dirOK := checkStrictDirPerms(filepath.Dir(keyPath)); !dirOK {
+		r.record("secrets_dir", false, dirDetail)
+	} else {
+		r.record("secrets_dir", true, dirDetail)
+	}
 
 	detail, ok := checkStrictFilePerms(keyPath)
 	r.record("master_key", ok, detail)
@@ -216,14 +236,7 @@ func (r *doctorReport) checkDetector(cfg *config.Config) {
 		return
 	}
 
-	bin := config.ExpandPath(cfg.Security.Detector.BinaryPath)
-	if bin == "" {
-		if p, lookErr := exec.LookPath("outpost-detector"); lookErr == nil {
-			bin = p
-		} else {
-			bin = filepath.Join(".", "detector", "target", "release", "outpost-detector")
-		}
-	}
+	bin := detector.ResolveBinaryPath(cfg.Security.Detector.BinaryPath)
 	if resolvedBin, binErr := exec.LookPath(bin); binErr != nil {
 		r.record("detector_binary", false, fmt.Sprintf("detector binary %q not executable: %v", bin, binErr))
 	} else {
@@ -232,7 +245,7 @@ func (r *doctorReport) checkDetector(cfg *config.Config) {
 
 	modelDir := config.ExpandPath(cfg.Security.Detector.ModelDir)
 	embDir := config.ExpandPath(cfg.Security.Detector.EmbedModelDir)
-	explicitClassifier := strings.TrimSpace(cfg.Security.Detector.Model) != "" || modelDir != ""
+	explicitClassifier := strings.TrimSpace(cfg.Security.Detector.Model) != "" || strings.TrimSpace(cfg.Security.Detector.Variant) != "" || modelDir != ""
 	res, resolveErr := detector.Resolve(cfg.Security.Detector.Model, cfg.Security.Detector.Variant, modelDir)
 	if resolveErr == nil {
 		r.record("detector_model", true, fmt.Sprintf("%s (%s) in %s", res.Model.ID, res.Variant.Name, res.Dir))
@@ -245,14 +258,42 @@ func (r *doctorReport) checkDetector(cfg *config.Config) {
 	if embDir != "" {
 		embModel := filepath.Join(embDir, "model.onnx")
 		embTok := filepath.Join(embDir, "tokenizer.json")
-		if _, mErr := os.Stat(embModel); mErr != nil {
-			r.record("detector_embed_model", false, fmt.Sprintf("missing embed model %s: %v", embModel, mErr))
-		} else if _, tErr := os.Stat(embTok); tErr != nil {
-			r.record("detector_embed_model", false, fmt.Sprintf("missing embed tokenizer %s: %v", embTok, tErr))
+		if err := checkNonEmptyRegularFile(embModel); err != nil {
+			r.record("detector_embed_model", false, fmt.Sprintf("invalid embed model %s: %v", embModel, err))
+		} else if err := checkNonEmptyRegularFile(embTok); err != nil {
+			r.record("detector_embed_model", false, fmt.Sprintf("invalid embed tokenizer %s: %v", embTok, err))
 		} else {
 			r.record("detector_embed_model", true, embDir)
 		}
 	}
+}
+
+func checkNonEmptyRegularFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("not a regular file")
+	}
+	if info.Size() <= 0 {
+		return errors.New("file is empty")
+	}
+	return nil
+}
+
+func checkStrictDirPerms(dir string) (string, bool) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err.Error(), false
+	}
+	if !info.IsDir() {
+		return fmt.Sprintf("%s is not a directory", dir), false
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Sprintf("insecure permissions %04o on directory %s (expected 0700)", perm, dir), false
+	}
+	return fmt.Sprintf("%s (%04o)", dir, info.Mode().Perm()), true
 }
 
 func checkStrictFilePerms(path string) (string, bool) {
@@ -260,8 +301,11 @@ func checkStrictFilePerms(path string) (string, bool) {
 	if err != nil {
 		return err.Error(), false
 	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return fmt.Sprintf("insecure permissions %o on %s (expected 0600)", info.Mode().Perm(), path), false
+	if !info.Mode().IsRegular() {
+		return fmt.Sprintf("%s is not a regular file", path), false
 	}
-	return fmt.Sprintf("%s (0600)", path), true
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Sprintf("insecure permissions %04o on %s (expected 0600)", perm, path), false
+	}
+	return fmt.Sprintf("%s (%04o)", path, info.Mode().Perm()), true
 }

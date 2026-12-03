@@ -42,41 +42,44 @@ func newClientCmd() *cobra.Command {
 				return errors.New("policy profile must not be empty")
 			}
 
-			cfg, err := config.Load(GlobalOpts.ConfigPath)
-			if err != nil {
-				return err
-			}
-			if _, ok := cfg.Policies[profile]; !ok {
-				available := make([]string, 0, len(cfg.Policies))
-				for k := range cfg.Policies {
-					available = append(available, k)
+			var token string
+			if err := config.WithLock(GlobalOpts.ConfigPath, func() error {
+				cfg, err := config.Load(GlobalOpts.ConfigPath)
+				if err != nil {
+					return err
 				}
-				slices.Sort(available)
-				if len(available) == 0 {
-					return fmt.Errorf("unknown policy profile %q (no policies defined in config)", profile)
+				if _, ok := cfg.Policies[profile]; !ok {
+					available := make([]string, 0, len(cfg.Policies))
+					for k := range cfg.Policies {
+						available = append(available, k)
+					}
+					slices.Sort(available)
+					if len(available) == 0 {
+						return fmt.Errorf("unknown policy profile %q (no policies defined in config)", profile)
+					}
+					return fmt.Errorf("unknown policy profile %q (available: %s)", profile, strings.Join(available, ", "))
 				}
-				return fmt.Errorf("unknown policy profile %q (available: %s)", profile, strings.Join(available, ", "))
-			}
-			for _, c := range cfg.Auth.Clients {
-				if c.ID == clientID {
-					return fmt.Errorf("client %q already exists", clientID)
+				for _, c := range cfg.Auth.Clients {
+					if c.ID == clientID {
+						return fmt.Errorf("client %q already exists", clientID)
+					}
 				}
-			}
 
-			raw := make([]byte, 24)
-			if _, err := io.ReadFull(rand.Reader, raw); err != nil {
-				return err
-			}
-			token := "op_live_" + hex.EncodeToString(raw)
-			sum := sha256.Sum256([]byte(token))
-			hashStr := "sha256:" + hex.EncodeToString(sum[:])
+				raw := make([]byte, 24)
+				if _, err := io.ReadFull(rand.Reader, raw); err != nil {
+					return err
+				}
+				token = "op_live_" + hex.EncodeToString(raw)
+				sum := sha256.Sum256([]byte(token))
+				hashStr := "sha256:" + hex.EncodeToString(sum[:])
 
-			cfg.Auth.Clients = append(cfg.Auth.Clients, config.ClientConfig{
-				ID:            clientID,
-				TokenHash:     hashStr,
-				PolicyProfile: profile,
-			})
-			if err := config.Save(GlobalOpts.ConfigPath, cfg); err != nil {
+				cfg.Auth.Clients = append(cfg.Auth.Clients, config.ClientConfig{
+					ID:            clientID,
+					TokenHash:     hashStr,
+					PolicyProfile: profile,
+				})
+				return config.Save(GlobalOpts.ConfigPath, cfg)
+			}); err != nil {
 				return err
 			}
 
@@ -89,6 +92,7 @@ func newClientCmd() *cobra.Command {
 			}
 			cmd.Printf("Client %q registered (profile: %s)\n", clientID, profile)
 			cmd.Printf("Bearer Token (save now, shown once): %s\n", token)
+			cmd.Println("Note: run 'outpost reload' if the daemon is running to activate the new client.")
 			return nil
 		},
 	}
@@ -131,30 +135,33 @@ func newClientCmd() *cobra.Command {
 				return errors.New("client id must not be empty")
 			}
 
-			cfg, err := config.Load(GlobalOpts.ConfigPath)
-			if err != nil {
-				return err
-			}
-			filtered := make([]config.ClientConfig, 0, len(cfg.Auth.Clients))
-			found := false
-			for _, c := range cfg.Auth.Clients {
-				if c.ID == clientID {
-					found = true
-					continue
+			if err := config.WithLock(GlobalOpts.ConfigPath, func() error {
+				cfg, err := config.Load(GlobalOpts.ConfigPath)
+				if err != nil {
+					return err
 				}
-				filtered = append(filtered, c)
-			}
-			if !found {
-				return fmt.Errorf("client %q not found", clientID)
-			}
-			cfg.Auth.Clients = filtered
-			if err := config.Save(GlobalOpts.ConfigPath, cfg); err != nil {
+				filtered := make([]config.ClientConfig, 0, len(cfg.Auth.Clients))
+				found := false
+				for _, c := range cfg.Auth.Clients {
+					if c.ID == clientID {
+						found = true
+						continue
+					}
+					filtered = append(filtered, c)
+				}
+				if !found {
+					return fmt.Errorf("client %q not found", clientID)
+				}
+				cfg.Auth.Clients = filtered
+				return config.Save(GlobalOpts.ConfigPath, cfg)
+			}); err != nil {
 				return err
 			}
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "deleted", "id": clientID})
 			}
 			cmd.Printf("Revoked client %q\n", clientID)
+			cmd.Println("Note: run 'outpost reload' if the daemon is running so the revoked token is rejected immediately.")
 			return nil
 		},
 	}

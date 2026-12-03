@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,7 +20,7 @@ type Options struct {
 	// defaultConfigPath(). Consumers expand ~ prefixes via config.ExpandPath.
 	ConfigPath string
 	// SocketPath is the control-plane Unix socket path (--socket/-s),
-	// initialized to defaultSocketPath(). It overrides cfg.Server.AdminSocket
+	// initialized to [config.DefaultSocketPath]. It overrides cfg.Server.AdminSocket
 	// only when --socket/-s is explicitly passed on the command line.
 	SocketPath string
 	// JSON enables machine-readable JSON output on stdout (--json); checked by
@@ -45,41 +46,34 @@ func defaultConfigPath() string {
 	return filepath.Join(cfgDir, "outpost", "outpost.yaml")
 }
 
-// defaultSocketPath resolves the default control-plane Unix domain socket path
-// as `$XDG_RUNTIME_DIR/outpost/admin.sock` when `XDG_RUNTIME_DIR` is set, or
-// `filepath.Join(os.TempDir(), fmt.Sprintf("outpost-%d.sock", os.Getuid()))`
-// otherwise. Used by [NewRootCmd], [resolveSocketPath], and `outpost init`.
-func defaultSocketPath() string {
-	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
-		return filepath.Join(runtimeDir, "outpost", "admin.sock")
-	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("outpost-%d.sock", os.Getuid()))
-}
-
 // resolveSocketPath determines the control-plane Unix socket path for live
 // daemon client commands (`status`, `upstream`, `reload`, `audit tail`, `tofu`,
 // `approvals`, `approve`, `deny`, `session`).
 //
 // Precedence is:
-// -- explicit `--socket`/`-s` flag (`cmd.Flags().Changed("socket")`)
-// -- `server.admin_socket` from best-effort [config.Load] of [GlobalOpts].ConfigPath
-// -- [GlobalOpts].SocketPath
-// -- [defaultSocketPath].
-// Config load errors fall through silently so control commands still work
-// against a default-socket daemon when no local config is present.
-func resolveSocketPath(cmd *cobra.Command) string {
+// -- explicit `--socket`/`-s` flag (`cmd.Flags().Changed("socket")`, expanded)
+// -- `server.admin_socket` from [config.Load] of [GlobalOpts].ConfigPath
+// -- [GlobalOpts].SocketPath (expanded)
+// -- [config.DefaultSocketPath].
+// Missing default config falls through cleanly so commands still work when no
+// local config exists, while invalid YAML or explicit `--config` load errors
+// are returned rather than silently targeting the wrong daemon.
+func resolveSocketPath(cmd *cobra.Command) (string, error) {
 	if cmd != nil && cmd.Flags().Changed("socket") {
-		return GlobalOpts.SocketPath
+		return config.ExpandPath(strings.TrimSpace(GlobalOpts.SocketPath)), nil
 	}
-	if cfg, err := config.Load(GlobalOpts.ConfigPath); err == nil {
+	cfg, err := config.Load(GlobalOpts.ConfigPath)
+	if err == nil {
 		if sock := config.ExpandPath(strings.TrimSpace(cfg.Server.AdminSocket)); sock != "" {
-			return sock
+			return sock, nil
 		}
+	} else if (cmd != nil && cmd.Flags().Changed("config")) || !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("load config %s: %w", GlobalOpts.ConfigPath, err)
 	}
-	if GlobalOpts.SocketPath != "" {
-		return GlobalOpts.SocketPath
+	if sock := config.ExpandPath(strings.TrimSpace(GlobalOpts.SocketPath)); sock != "" {
+		return sock, nil
 	}
-	return defaultSocketPath()
+	return config.DefaultSocketPath(), nil
 }
 
 // NewRootCmd constructs the root `outpost` Cobra command with persistent
@@ -98,7 +92,7 @@ func NewRootCmd(version string) *cobra.Command {
 	}
 
 	root.PersistentFlags().StringVarP(&GlobalOpts.ConfigPath, "config", "c", defaultConfigPath(), "path to outpost.yaml")
-	root.PersistentFlags().StringVarP(&GlobalOpts.SocketPath, "socket", "s", defaultSocketPath(), "path to control plane unix socket")
+	root.PersistentFlags().StringVarP(&GlobalOpts.SocketPath, "socket", "s", config.DefaultSocketPath(), "path to control plane unix socket")
 	root.PersistentFlags().BoolVar(&GlobalOpts.JSON, "json", false, "output machine-readable JSON")
 
 	root.AddCommand(
@@ -120,18 +114,37 @@ func NewRootCmd(version string) *cobra.Command {
 		// Start the Outpost MCP proxy daemon and control plane
 		newServeCmd(version),
 
+		// Show live daemon and upstream status
 		newStatusCmd(),
+
+		// Manage running MCP upstream servers
 		newUpstreamCmd(),
+
+		// Manage encrypted secrets in the Outpost vault
 		newSecretCmd(),
+
+		// Manage MCP client credentials and policy bindings
 		newClientCmd(),
+
+		// Inspect and simulate access control policies
 		newPolicyCmd(),
+
+		// Inspect and manage TOFU tool pins and rug-pull quarantines
 		newTOFUCmd(),
+
+		// HITL requests management
 		newApprovalsCmd(),
 		newApproveCmd(),
 		newDenyCmd(),
 		newTOTPCmd(),
+
+		// Inspect and manage per-session risk FSM and taint states
 		newSessionCmd(),
+
+		// Manage pinned ONNX prompt-injection detector models
 		newModelsCmd(),
+
+		// Inspect, stream, & cryptographically verify MCP exec audit events
 		newAuditCmd(),
 		newSandboxShimCmd(),
 	)
@@ -161,7 +174,7 @@ func (e *ExitError) Unwrap() error { return e.Err }
 
 // printJSONTo encodes v as 2-space indented JSON with HTML escaping disabled to
 // w, returning any encoding or write error. Used by subcommands via
-// `cmd.OutOrStdout()` and by [PrintJSON].
+// `cmd.OutOrStdout()`.
 func printJSONTo(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)

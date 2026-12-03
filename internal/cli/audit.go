@@ -49,14 +49,29 @@ func newAuditCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(baseCtx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
+			sock, err := resolveSocketPath(cmd)
+			if err != nil {
+				return err
+			}
+			if !GlobalOpts.JSON && lines > 100 {
+				cmd.PrintErrln("note: live daemon ring buffer holds at most 100 recent entries")
+			}
 			out := cmd.OutOrStdout()
-			client := control.NewClient(resolveSocketPath(cmd))
-			err := client.StreamAudit(ctx, lines, follow, func(ev audit.Event) error {
+			client := control.NewClient(sock)
+			err = client.StreamAudit(ctx, lines, follow, func(ev audit.Event) error {
 				if GlobalOpts.JSON {
 					return printJSONTo(out, ev)
 				}
 				ts := ev.Timestamp.Local().Format("15:04:05.000")
-				qualified := ev.Upstream + "__" + ev.Tool
+				qualified := ev.Method
+				switch {
+				case ev.Upstream != "" && ev.Tool != "":
+					qualified = ev.Upstream + "__" + ev.Tool
+				case ev.Upstream != "":
+					qualified = ev.Upstream
+				case ev.Tool != "":
+					qualified = ev.Tool
+				}
 				if ev.Reason != "" {
 					cmd.Printf("%s  %-7s  [%-14s]  %-32s (%dms)  %s\n",
 						ts, ev.Verdict, ev.ClientID, qualified, ev.DurationMs, ev.Reason)
@@ -66,7 +81,7 @@ func newAuditCmd() *cobra.Command {
 				}
 				return nil
 			})
-			if follow && errors.Is(err, context.Canceled) {
+			if errors.Is(err, context.Canceled) {
 				return nil
 			}
 			return err
@@ -127,7 +142,11 @@ func newAuditCmd() *cobra.Command {
 			}
 
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), map[string]any{"valid": true, "verified_events": count, "file": resolvedLog})
+				return printJSONTo(cmd.OutOrStdout(), map[string]any{"valid": true, "empty": count == 0, "verified_events": count, "file": resolvedLog})
+			}
+			if count == 0 {
+				cmd.Printf("Warning: audit log %s is empty (0 events verified)\n", resolvedLog)
+				return nil
 			}
 			cmd.Printf("Audit chain verified OK (%d events in %s)\n", count, resolvedLog)
 			return nil

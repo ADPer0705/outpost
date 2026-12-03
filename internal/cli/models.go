@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/detector"
 	"github.com/spf13/cobra"
 )
@@ -49,6 +50,15 @@ func newModelsCmd() *cobra.Command {
 		Short: "List pinned ONNX models and local installation status",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var configuredModelDir, configuredModelID string
+			if cfg, err := config.Load(GlobalOpts.ConfigPath); err == nil && cfg != nil {
+				configuredModelDir = config.ExpandPath(strings.TrimSpace(cfg.Security.Detector.ModelDir))
+				configuredModelID = strings.TrimSpace(cfg.Security.Detector.Model)
+				if configuredModelID == "" {
+					configuredModelID = detector.DefaultModel
+				}
+			}
+
 			models := detector.ListModels()
 			statuses := make([]modelStatus, 0, len(models))
 			for _, m := range models {
@@ -58,6 +68,11 @@ func newModelsCmd() *cobra.Command {
 					if res, err := detector.Resolve(m.ID, v.Name, ""); err == nil {
 						vs.Installed = true
 						vs.Dir = res.Dir
+					} else if configuredModelDir != "" && m.ID == configuredModelID {
+						if res, err := detector.Resolve(m.ID, v.Name, configuredModelDir); err == nil {
+							vs.Installed = true
+							vs.Dir = res.Dir
+						}
 					}
 					variants = append(variants, vs)
 				}
@@ -118,7 +133,7 @@ func newModelsCmd() *cobra.Command {
 
 			res, err := pullModel(ctx, id, vName, func(file string, written, total int64) {
 				if !GlobalOpts.JSON && total > 0 && written == total {
-					cmd.Printf("Verified %s (%d bytes)\n", file, total)
+					cmd.Printf("Downloaded %s (%d bytes)\n", file, total)
 				}
 			})
 			if err != nil {
@@ -127,7 +142,7 @@ func newModelsCmd() *cobra.Command {
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "ready", "model": res.Model.ID, "variant": res.Variant.Name, "dir": res.Dir})
 			}
-			cmd.Printf("Installed %s (%s) in %s\n", res.Model.ID, res.Variant.Name, res.Dir)
+			cmd.Printf("Verified and installed %s (%s) in %s\n", res.Model.ID, res.Variant.Name, res.Dir)
 			return nil
 		},
 	}

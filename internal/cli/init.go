@@ -27,6 +27,7 @@ func newInitCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Initialize Outpost config, master key, and encrypted secret vault",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Initializing Config and Data directories exist
 			cfgPath := config.ExpandPath(GlobalOpts.ConfigPath)
@@ -50,6 +51,15 @@ func newInitCmd() *cobra.Command {
 			}
 			if err := os.MkdirAll(dataDir, 0o700); err != nil {
 				return err
+			}
+			if err := verifyDirWritable(cfgDir); err != nil {
+				return fmt.Errorf("config directory %s not writable: %w", cfgDir, err)
+			}
+			if err := verifyDirWritable(dataDir); err != nil {
+				return fmt.Errorf("data directory %s not writable: %w", dataDir, err)
+			}
+			if force {
+				cmd.PrintErrln("warning: --force will overwrite existing keys/vault and break verification continuity with prior audit logs signed by the old key")
 			}
 
 			// loading config, master key, and secrets vault
@@ -122,6 +132,16 @@ func newInitCmd() *cobra.Command {
 
 	cmd.Flags().BoolVar(&force, "force", false, "overwrite existing config and keys")
 	return cmd
+}
+
+func verifyDirWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".outpost-write-check-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	_ = f.Close()
+	return os.Remove(name)
 }
 
 // needsInit reports whether the artifact at path should be (re)created.

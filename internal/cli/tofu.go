@@ -68,13 +68,15 @@ func openOfflineTOFUStore() (*tofu.Store, error) {
 }
 
 // newTOFUCmd builds `outpost tofu` (`ls`, `trust <upstream__tool>`,
-// `revoke <upstream__tool>`, `reset [upstream]`). Each subcommand queries the
-// live daemon first via [control.Client] over [resolveSocketPath], falling
-// back to [openOfflineTOFUStore] only when [isDaemonUnreachableError] is true
-// (wrapping both errors with `%w`). `ls` rejects positional arguments via
-// [cobra.NoArgs] and sorts pins by `(Upstream, Tool)`; `reset` rejects an
-// empty explicit `[upstream]` argument so an empty variable cannot wipe all
-// pins. Registered in [NewRootCmd].
+// `revoke <upstream__tool>`, `reset [upstream] [--yes]`). Each subcommand
+// queries the live daemon first via [control.Client] over [resolveSocketPath],
+// falling back to [openOfflineTOFUStore] only when `--socket`/`-s` was not
+// explicitly passed and [isDaemonUnreachableError] is true (wrapping both
+// errors with `%w`). `ls` rejects positional arguments via [cobra.NoArgs] and
+// sorts pins by `(Upstream, Tool)`; `reset` rejects an empty explicit
+// `[upstream]` argument and requires `--yes` when `[upstream]` is omitted so
+// pins across all upstreams are not wiped accidentally. Registered in
+// [NewRootCmd].
 func newTOFUCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tofu",
@@ -86,10 +88,17 @@ func newTOFUCmd() *cobra.Command {
 		liveFn func(*control.Client) error,
 		offlineFn func(*tofu.Store) error,
 	) error {
-		client := control.NewClient(resolveSocketPath(c))
-		err := liveFn(client)
+		sock, err := resolveSocketPath(c)
+		if err != nil {
+			return err
+		}
+		client := control.NewClient(sock)
+		err = liveFn(client)
 		if err == nil {
 			return nil
+		}
+		if c != nil && c.Flags().Changed("socket") {
+			return err
 		}
 		if !isDaemonUnreachableError(err) {
 			return err
@@ -158,7 +167,7 @@ func newTOFUCmd() *cobra.Command {
 				if len(hashShort) > 12 {
 					hashShort = hashShort[:12]
 				}
-				cmd.Printf("%-32s status=%-11s tier=%-18s sink=%-5v hash=%s",
+				cmd.Printf("%-32s status=%-11s tier=%-19s sink=%-5v hash=%s",
 					p.Upstream+"__"+p.Tool, p.Status, p.Tier, p.ExfilSink, hashShort)
 				if p.QuarantineReason != "" {
 					cmd.Printf("  (%s)", p.QuarantineReason)
@@ -219,9 +228,10 @@ func newTOFUCmd() *cobra.Command {
 		},
 	}
 
+	var resetAllYes bool
 	resetCmd := &cobra.Command{
 		Use:   "reset [upstream]",
-		Short: "Reset TOFU pins for an upstream (or all upstreams if omitted)",
+		Short: "Reset TOFU pins for an upstream (or all upstreams with --yes)",
 		Args:  cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			upstream := ""
@@ -230,6 +240,8 @@ func newTOFUCmd() *cobra.Command {
 				if upstream == "" {
 					return errors.New("upstream name must not be empty when specified")
 				}
+			} else if !resetAllYes {
+				return errors.New("resetting all TOFU pins requires --yes (or specify an upstream name)")
 			}
 			err := runWithOfflineFallback(
 				cmd,
@@ -250,6 +262,7 @@ func newTOFUCmd() *cobra.Command {
 			return nil
 		},
 	}
+	resetCmd.Flags().BoolVar(&resetAllYes, "yes", false, "confirm resetting TOFU pins across all upstreams")
 
 	cmd.AddCommand(lsCmd, trustCmd, revokeCmd, resetCmd)
 	return cmd

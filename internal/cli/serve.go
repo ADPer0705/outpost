@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"strings"
+
+	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/daemon"
 	"github.com/spf13/cobra"
 )
@@ -21,12 +24,13 @@ func newServeCmd(version string) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			socketPath := ""
 			if cmd.Flags().Changed("socket") {
-				socketPath = GlobalOpts.SocketPath
+				socketPath = config.ExpandPath(strings.TrimSpace(GlobalOpts.SocketPath))
 			}
 			d, err := daemon.New(version, GlobalOpts.ConfigPath, socketPath, nil)
 			if err != nil {
 				return err
 			}
+			d.SetJSONOutput(GlobalOpts.JSON)
 			return d.Run(cmd.Context())
 		},
 	}
