@@ -202,7 +202,7 @@ func TestModelsCommands(t *testing.T) {
 	}
 
 	out, _, err = runCLI(t, "", "models", "pull")
-	if err != nil || !strings.Contains(out, "Verified model.onnx (10 bytes)") || !strings.Contains(out, "Installed "+m.ID) {
+	if err != nil || !strings.Contains(out, "Downloaded model.onnx (10 bytes)") || !strings.Contains(out, "Verified and installed "+m.ID) {
 		t.Fatalf("models pull text failed: out=%q err=%v", out, err)
 	}
 

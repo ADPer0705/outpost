@@ -202,16 +202,23 @@ func (f *fakeController) ResetSession(id string) error {
 
 func newTestSocketPath(t *testing.T) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "a.sock")
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("Chmod temp dir: %v", err)
+	}
+	p := filepath.Join(dir, "a.sock")
 	if len(p) < 95 {
 		return p
 	}
-	dir, err := os.MkdirTemp("", "ctl-*")
+	shortDir, err := os.MkdirTemp("", "ctl-*")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return filepath.Join(dir, "a.sock")
+	if err := os.Chmod(shortDir, 0o700); err != nil {
+		t.Fatalf("Chmod short temp dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortDir) })
+	return filepath.Join(shortDir, "a.sock")
 }
 
 func startTestServer(t *testing.T, ctrl Controller) (*Server, *Client, string) {
@@ -772,6 +779,9 @@ func TestServer_SocketLifecycleAndHardening(t *testing.T) {
 
 	t.Run("refuses_non_socket_file_and_symlink", func(t *testing.T) {
 		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatalf("Chmod temp dir: %v", err)
+		}
 		reg := filepath.Join(dir, "regular")
 		if err := os.WriteFile(reg, []byte("keepme"), 0o600); err != nil {
 			t.Fatalf("WriteFile: %v", err)

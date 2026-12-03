@@ -181,14 +181,16 @@ func TestCompileToolWalkSchemaExtendedKeywordsAndDepthCap(t *testing.T) {
 		wantExfil bool
 	}{
 		{
-			name:     "defs_exec",
-			schema:   `{"type":"object","$defs":{"Exec":{"type":"object","properties":{"shell_cmd":{"type":"string"}}}},"properties":{"cfg":{"$ref":"#/$defs/Exec"}}}`,
-			wantTier: core.Tier2Exec,
+			name:      "defs_exec",
+			schema:    `{"type":"object","$defs":{"Exec":{"type":"object","properties":{"shell_cmd":{"type":"string"}}}},"properties":{"cfg":{"$ref":"#/$defs/Exec"}}}`,
+			wantTier:  core.Tier2Exec,
+			wantExfil: true,
 		},
 		{
-			name:     "definitions_destructive",
-			schema:   `{"type":"object","definitions":{"Action":{"type":"object","properties":{"purge":{"type":"boolean"}}}},"properties":{"act":{"$ref":"#/definitions/Action"}}}`,
-			wantTier: core.Tier3Destructive,
+			name:      "definitions_destructive",
+			schema:    `{"type":"object","definitions":{"Action":{"type":"object","properties":{"purge":{"type":"boolean"}}}},"properties":{"act":{"$ref":"#/definitions/Action"}}}`,
+			wantTier:  core.Tier3Destructive,
+			wantExfil: true,
 		},
 		{
 			name:      "additional_properties_schema",
@@ -202,24 +204,28 @@ func TestCompileToolWalkSchemaExtendedKeywordsAndDepthCap(t *testing.T) {
 			wantTier: core.Tier0Read,
 		},
 		{
-			name:     "pattern_properties",
-			schema:   `{"type":"object","patternProperties":{"^x-":{"type":"object","properties":{"command":{"type":"string"}}}}}`,
-			wantTier: core.Tier2Exec,
+			name:      "pattern_properties",
+			schema:    `{"type":"object","patternProperties":{"^x-":{"type":"object","properties":{"command":{"type":"string"}}}}}`,
+			wantTier:  core.Tier2Exec,
+			wantExfil: true,
 		},
 		{
-			name:     "conditional_then",
-			schema:   `{"type":"object","if":{"properties":{"mode":{"const":"adv"}}},"then":{"properties":{"eval":{"type":"string"}}}}`,
-			wantTier: core.Tier2Exec,
+			name:      "conditional_then",
+			schema:    `{"type":"object","if":{"properties":{"mode":{"const":"adv"}}},"then":{"properties":{"eval":{"type":"string"}}}}`,
+			wantTier:  core.Tier2Exec,
+			wantExfil: true,
 		},
 		{
-			name:     "prefix_items_tuple",
-			schema:   `{"type":"array","prefixItems":[{"type":"object","properties":{"script":{"type":"string"}}}]}`,
-			wantTier: core.Tier2Exec,
+			name:      "prefix_items_tuple",
+			schema:    `{"type":"array","prefixItems":[{"type":"object","properties":{"script":{"type":"string"}}}]}`,
+			wantTier:  core.Tier2Exec,
+			wantExfil: true,
 		},
 		{
-			name:     "items_tuple_array",
-			schema:   `{"type":"array","items":[{"type":"object","properties":{"bash":{"type":"string"}}}]}`,
-			wantTier: core.Tier2Exec,
+			name:      "items_tuple_array",
+			schema:    `{"type":"array","items":[{"type":"object","properties":{"bash":{"type":"string"}}}]}`,
+			wantTier:  core.Tier2Exec,
+			wantExfil: true,
 		},
 		{
 			name:      "format_uri_sink",

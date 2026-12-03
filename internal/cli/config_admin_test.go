@@ -221,7 +221,7 @@ func TestPolicyCheckCommand(t *testing.T) {
 		t.Fatalf("config.Load: %v", err)
 	}
 	cfg.Auth.Clients = []config.ClientConfig{
-		{ID: "dev-box", TokenHash: "sha256:0000", PolicyProfile: "custom"},
+		{ID: "dev-box", TokenHash: "sha256:" + strings.Repeat("0", 64), PolicyProfile: "custom"},
 	}
 	cfg.Policies["custom"] = config.PolicyProfile{
 		Default: "deny",
@@ -318,8 +318,8 @@ func TestSecretCommand(t *testing.T) {
 	}
 
 	_, _, err = runCLI(t, "", "--config", ws.cfgPath, "secret", "set", "EMPTY_STDIN")
-	if err == nil || !strings.Contains(err.Error(), "read secret from stdin") {
-		t.Fatalf("expected stdin EOF error, got: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "secret value must not be empty") {
+		t.Fatalf("expected empty secret error, got: %v", err)
 	}
 
 	// 3. List & delete secrets.

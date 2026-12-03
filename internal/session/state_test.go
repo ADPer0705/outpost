@@ -158,11 +158,13 @@ func TestElevatedBudgetAndClassifierBounds(t *testing.T) {
 		UpstreamSensitivity: core.SensitivityPublic,
 	}, &core.JSONRPCMessage{JSONRPC: "2.0", Result: json.RawMessage(`{"text":"ok"}`)})
 	for i := 1; i <= 2; i++ {
-		if dec := mgr.OnRequest(context.Background(), &core.CallContext{
+		budgetCall := &core.CallContext{
 			ClientID: "c1", SessionID: "s-budget", Method: "tools/call", ExfilSink: true,
-		}); dec.Action != core.ActionAllow {
+		}
+		if dec := mgr.OnRequest(context.Background(), budgetCall); dec.Action != core.ActionAllow {
 			t.Fatalf("call %d within sink budget blocked: %+v", i, dec)
 		}
+		mgr.CommitRequest(budgetCall)
 	}
 	if dec := mgr.OnRequest(context.Background(), &core.CallContext{
 		ClientID: "c1", SessionID: "s-budget", Method: "tools/call", ExfilSink: true,

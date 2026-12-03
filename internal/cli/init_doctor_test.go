@@ -291,7 +291,7 @@ func TestDoctorCommand(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected doctor failure on 0644 master.key")
 		}
-		if !strings.Contains(out, "insecure permissions 644") {
+		if !strings.Contains(out, "insecure permissions 0644") {
 			t.Fatalf("expected insecure permissions diagnostic:\n%s", out)
 		}
 		if err := os.Chmod(ws.keyPath, 0o600); err != nil {
@@ -396,8 +396,8 @@ func TestDoctorCommand(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected failure when embed tokenizer.json missing")
 		}
-		if !strings.Contains(out, "missing embed tokenizer") {
-			t.Fatalf("expected missing embed tokenizer message:\n%s", out)
+		if !strings.Contains(out, "invalid embed tokenizer") {
+			t.Fatalf("expected invalid embed tokenizer message:\n%s", out)
 		}
 	})
 
@@ -451,7 +451,7 @@ func TestDoctorCommand(t *testing.T) {
 		for _, c := range payload.Checks {
 			byName[c.Name] = c
 		}
-		if v, ok := byName["secret_vault"]; !ok || v.OK || !strings.Contains(v.Detail, "insecure permissions 644") {
+		if v, ok := byName["secret_vault"]; !ok || v.OK || !strings.Contains(v.Detail, "insecure permissions 0644") {
 			t.Fatalf("unexpected secret_vault check: %+v", v)
 		}
 		if p, ok := byName["audit_pub"]; !ok || p.OK {

@@ -188,8 +188,12 @@ func TestManager_PrepareCommandAndBridgeEnv(t *testing.T) {
 	if len(extraFiles) != 1 || len(extraArgs) < 2 || extraArgs[0] != "--seccomp" || extraArgs[1] != "3" {
 		t.Fatalf("unexpected seccomp args/files: args=%v files=%d", extraArgs, len(extraFiles))
 	}
-	if wrapCmd != nil {
-		t.Fatalf("expected nil wrapCmd when Landlock/egress/limits are all disabled")
+	if wrapCmd == nil {
+		t.Fatalf("expected non-nil wrapCmd when shimExe is configured")
+	}
+	wBin, wArgs := wrapCmd("/bin/echo", []string{"hi"})
+	if wBin != ContainerShimPath || len(wArgs) < 4 || wArgs[0] != "__sandbox-exec" || wArgs[len(wArgs)-2] != "/bin/echo" {
+		t.Fatalf("unexpected wrapCmd output: bin=%q args=%v", wBin, wArgs)
 	}
 
 	// buildBridgeEnv strips conflicting proxy/no-proxy vars and sets all 6 bridge vars.

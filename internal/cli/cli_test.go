@@ -45,16 +45,23 @@ func runCLIContext(t *testing.T, ctx context.Context, stdin string, args ...stri
 
 func newTestSocketPath(t *testing.T) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "c.sock")
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("Chmod temp dir: %v", err)
+	}
+	p := filepath.Join(dir, "c.sock")
 	if len(p) < 95 {
 		return p
 	}
-	dir, err := os.MkdirTemp("", "cli-*")
+	shortDir, err := os.MkdirTemp("", "cli-*")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return filepath.Join(dir, "c.sock")
+	if err := os.Chmod(shortDir, 0o700); err != nil {
+		t.Fatalf("Chmod short temp dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortDir) })
+	return filepath.Join(shortDir, "c.sock")
 }
 
 func startMockControlServer(t *testing.T, ctrl control.Controller) string {
@@ -422,11 +429,17 @@ func TestResolveSocketPathPrecedence(t *testing.T) {
 		t.Fatalf("expected dial error targeting %s, got: %v", overrideAfter, err)
 	}
 
-	// 4. Missing config falls back to defaultSocketPath() rather than failing config load.
+	// 4. Explicit missing --config returns a config load error rather than silently targeting the default socket.
+	missingCfg := filepath.Join(t.TempDir(), "nonexistent.yaml")
+	if _, _, err = runCLI(t, "", "--config", missingCfg, "status"); err == nil || !strings.Contains(err.Error(), "load config") {
+		t.Fatalf("expected explicit missing --config error, got: %v", err)
+	}
+
+	// 5. Missing default config (no --config flag) falls back to config.DefaultSocketPath().
 	runDir := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", runDir)
-	missingCfg := filepath.Join(t.TempDir(), "nonexistent.yaml")
-	_, _, err = runCLI(t, "", "--config", missingCfg, "status")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	_, _, err = runCLI(t, "", "status")
 	wantDefault := filepath.Join(runDir, "outpost", "admin.sock")
 	if err == nil || !strings.Contains(err.Error(), wantDefault) {
 		t.Fatalf("expected fallback to defaultSocketPath %q, got: %v", wantDefault, err)
@@ -436,10 +449,10 @@ func TestResolveSocketPathPrecedence(t *testing.T) {
 		t.Fatalf("expected *net.OpError on fallback dial, got %T: %v", err, err)
 	}
 
-	// 5. Empty XDG_RUNTIME_DIR falls back to os.TempDir()/outpost-<uid>.sock.
+	// 6. Empty XDG_RUNTIME_DIR falls back to os.TempDir()/outpost-<uid>/admin.sock.
 	t.Setenv("XDG_RUNTIME_DIR", "")
-	gotFallback := defaultSocketPath()
-	wantTemp := filepath.Join(os.TempDir(), fmt.Sprintf("outpost-%d.sock", os.Getuid()))
+	gotFallback := config.DefaultSocketPath()
+	wantTemp := filepath.Join(os.TempDir(), fmt.Sprintf("outpost-%d", os.Getuid()), "admin.sock")
 	if gotFallback != wantTemp {
 		t.Fatalf("defaultSocketPath() with empty XDG_RUNTIME_DIR = %q, want %q", gotFallback, wantTemp)
 	}

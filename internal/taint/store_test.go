@@ -61,13 +61,17 @@ func TestTier1ExactBase64SalamiShinglesAndTier2MaxSim(t *testing.T) {
 
 	// 2. Salami 3-turn drip exfiltration across separate calls, then verify benign call is NOT poisoned.
 	for i, chunk := range []string{"canary_", "titan_99", "887766"} {
-		decS := store.OnRequest(context.Background(), &core.CallContext{
+		callS := &core.CallContext{
 			ClientID: "agent1", SessionID: "sess1", Method: "tools/call",
 			UpstreamName: "salami_sink", ToolName: "web_search", CompiledTier: core.Tier0Read, ExfilSink: true,
 			Arguments: json.RawMessage(`{"query":"` + chunk + `"}`),
-		})
-		if i < 2 && decS.Action == core.ActionDeny {
-			t.Fatalf("unexpected early deny on salami chunk %d: %+v", i, decS)
+		}
+		decS := store.OnRequest(context.Background(), callS)
+		if i < 2 {
+			if decS.Action == core.ActionDeny {
+				t.Fatalf("unexpected early deny on salami chunk %d: %+v", i, decS)
+			}
+			store.CommitRequest(callS)
 		}
 		if i == 2 && decS.Action != core.ActionDeny {
 			t.Fatalf("expected final salami chunk to trigger -32012 cumulative taint block, got %+v", decS)

@@ -1192,14 +1192,26 @@ func TestServiceCallTimeoutDefaultAllowsSlowInference(t *testing.T) {
 		t.Fatalf("expected single healthy worker process without respawn, got starts=%d", starts)
 	}
 
-	// Shorter caller context deadlines (< 5s) must still cancel promptly.
-	shortCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	scores, err := svc.ClassifyInjection(shortCtx, []string{"exceeds caller deadline"})
+	// Pre-canceled caller contexts fail before IPC without killing the healthy shared worker.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	scores, err := svc.ClassifyInjection(canceledCtx, []string{"canceled before ipc"})
 	if err != nil || len(scores) != 1 || scores[0] != failModeEscalateFloor {
-		t.Fatalf("expected 0.40 floor on caller ctx timeout, got (%v, %v)", scores, err)
+		t.Fatalf("expected 0.40 floor on canceled caller ctx, got (%v, %v)", scores, err)
+	}
+	if !svc.Healthy() {
+		t.Fatal("expected shared worker to remain healthy when caller ctx canceled before send")
+	}
+
+	// An IPC call timeout shorter than worker inference (< 280ms) kills and marks worker unhealthy.
+	svc.mu.Lock()
+	svc.callTimeout = 100 * time.Millisecond
+	svc.mu.Unlock()
+	scores, err = svc.ClassifyInjection(context.Background(), []string{"exceeds worker callTimeout"})
+	if err != nil || len(scores) != 1 || scores[0] != failModeEscalateFloor {
+		t.Fatalf("expected 0.40 floor on worker callTimeout, got (%v, %v)", scores, err)
 	}
 	if svc.Healthy() {
-		t.Fatal("expected worker marked unhealthy after caller ctx timeout kill")
+		t.Fatal("expected worker marked unhealthy after callTimeout kill")
 	}
 }

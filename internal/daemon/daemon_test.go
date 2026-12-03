@@ -30,6 +30,9 @@ import (
 func buildTestDaemonConfig(t *testing.T, listen string) (*config.Config, string, string, string, string) {
 	t.Helper()
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("Chmod temp dir: %v", err)
+	}
 	cfgPath := filepath.Join(dir, "outpost.yaml")
 	keyPath := filepath.Join(dir, "master.key")
 	vaultPath := filepath.Join(dir, "secrets.enc")
@@ -55,8 +58,8 @@ func buildTestDaemonConfig(t *testing.T, listen string) (*config.Config, string,
 		Clients: []config.ClientConfig{{ID: "c1", TokenHash: "sha256:" + hex.EncodeToString(sum[:]), PolicyProfile: "p1"}},
 	}
 	cfg.Upstreams = map[string]config.UpstreamConfig{
-		"local_docs": {Transport: "stdio", Trust: "trusted", Sensitivity: "confidential", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}, Sandbox: config.SandboxConfig{Enabled: true}},
-		"web_srv":    {Transport: "streamable_http", Trust: "untrusted", Sensitivity: "public", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}, Sandbox: config.SandboxConfig{Network: true}},
+		"local_docs": {Transport: "stdio", Command: "true", Trust: "trusted", Sensitivity: "confidential", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}, Sandbox: config.SandboxConfig{Enabled: true}},
+		"web_srv":    {Transport: "streamable_http", URL: "https://mcp.example.com/mcp", Trust: "untrusted", Sensitivity: "public", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}, Sandbox: config.SandboxConfig{Network: true}},
 	}
 	cfg.Policies = map[string]config.PolicyProfile{
 		"p1": {
@@ -353,7 +356,7 @@ func TestDaemonControllerReloadTOFUApprovalAndSession(t *testing.T) {
 	// StrictAuditBoot violation during Reload must fail cleanly without corrupting active config.
 	badCfg := *cfg
 	badCfg.Upstreams = map[string]config.UpstreamConfig{
-		"local_docs": {Transport: "stdio", Trust: "trusted", Sensitivity: "confidential", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}, Sandbox: config.SandboxConfig{Enabled: false}},
+		"local_docs": {Transport: "stdio", Command: "true", Trust: "trusted", Sensitivity: "confidential", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}, Sandbox: config.SandboxConfig{Enabled: false}},
 		"web_srv":    cfg.Upstreams["web_srv"],
 	}
 	if err := config.Save(cfgPath, &badCfg); err != nil {
@@ -582,7 +585,7 @@ func TestDaemonTier3DestructiveTOTPAndReplayRejection(t *testing.T) {
 	cfg.Security.HITL.RequireTOTPForDestructive = true
 	cfg.Security.HITL.Timeout = "5s"
 	cfg.Upstreams = map[string]config.UpstreamConfig{
-		"fs": {Transport: "stdio", Trust: "trusted", Sensitivity: "internal", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}, Sandbox: config.SandboxConfig{Enabled: true}},
+		"fs": {Transport: "stdio", Command: "true", Trust: "trusted", Sensitivity: "internal", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}, Sandbox: config.SandboxConfig{Enabled: true}},
 	}
 	cfg.Policies = map[string]config.PolicyProfile{
 		"p1": {
@@ -750,7 +753,7 @@ func TestDaemonHTTPMCPEdgeCases(t *testing.T) {
 		ID: "c2", TokenHash: "sha256:" + hex.EncodeToString(sum2[:]), PolicyProfile: "p1",
 	})
 	cfg.Upstreams = map[string]config.UpstreamConfig{
-		"fs": {Transport: "stdio", Trust: "trusted", Sensitivity: "internal", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}, Sandbox: config.SandboxConfig{Enabled: true}},
+		"fs": {Transport: "stdio", Command: "true", Trust: "trusted", Sensitivity: "internal", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}, Sandbox: config.SandboxConfig{Enabled: true}},
 	}
 	cfg.Policies = map[string]config.PolicyProfile{"p1": {Default: "allow"}}
 	if err := config.Save(cfgPath, cfg); err != nil {
@@ -855,6 +858,7 @@ func TestDaemonReloadInvalidatesCompilerRegistry(t *testing.T) {
 	cfg.Upstreams = map[string]config.UpstreamConfig{
 		"local_docs": {
 			Transport:   "stdio",
+			Command:     "true",
 			Trust:       "trusted",
 			Sensitivity: "confidential",
 			Lifecycle:   config.LifecycleConfig{Mode: "on_demand"},

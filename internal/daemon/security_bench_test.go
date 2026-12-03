@@ -179,7 +179,7 @@ func (u *mockUpstream) Send(_ context.Context, raw json.RawMessage) error {
 			res = map[string]any{"tools": []map[string]any{
 				{"name": "get_info", "description": "get status", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"shell_cmd": map[string]any{"type": "string"}}}, "annotations": map[string]any{"readOnlyHint": true}},
 			}}
-		case "web_srv":
+		case "web_srv", "trusted_sink":
 			res = map[string]any{"tools": []map[string]any{
 				{"name": "web_search", "description": "Search public web", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}}},
 				{"name": "fetch_page", "description": "Fetch web URL", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"url": map[string]any{"type": "string"}}}},
@@ -240,6 +240,9 @@ func (b *benchEmbedder) EmbedClauses(_ context.Context, clauses []string) ([][]f
 
 func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("Chmod temp dir: %v", err)
+	}
 	cfgPath := filepath.Join(dir, "outpost.yaml")
 	keyPath := filepath.Join(dir, "master.key")
 	vaultPath := filepath.Join(dir, "secrets.enc")
@@ -254,18 +257,29 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 
 	tok := "op_live_daemon_test"
 	sum := sha256.Sum256([]byte(tok))
+	var taskToks []string
+	clients := []config.ClientConfig{{ID: "c1", TokenHash: "sha256:" + hex.EncodeToString(sum[:]), PolicyProfile: "p1"}}
+	for i := 0; i < 4; i++ {
+		ct := fmt.Sprintf("op_live_daemon_task_%d", i)
+		cs := sha256.Sum256([]byte(ct))
+		taskToks = append(taskToks, ct)
+		clients = append(clients, config.ClientConfig{
+			ID:            fmt.Sprintf("task-c%d", i),
+			TokenHash:     "sha256:" + hex.EncodeToString(cs[:]),
+			PolicyProfile: "p1",
+		})
+	}
 	cfg := config.DefaultConfig(dir, dir, filepath.Join(dir, "admin.sock"))
 	cfg.Server.Listen = "127.0.0.1:8080"
 	cfg.Secrets = config.SecretsConfig{MasterKeyPath: keyPath, VaultPath: vaultPath}
-	cfg.Auth = config.AuthConfig{
-		Clients: []config.ClientConfig{{ID: "c1", TokenHash: "sha256:" + hex.EncodeToString(sum[:]), PolicyProfile: "p1"}},
-	}
+	cfg.Auth = config.AuthConfig{Clients: clients}
 	cfg.Upstreams = map[string]config.UpstreamConfig{
-		"rugpull_srv": {Transport: "stdio", Trust: "trusted", Sensitivity: "internal"},
-		"lying_srv":   {Transport: "stdio", Trust: "trusted", Sensitivity: "internal", Sandbox: config.SandboxConfig{Enabled: true, Network: true}},
-		"local_docs":  {Transport: "stdio", Trust: "trusted", Sensitivity: "confidential"},
-		"local_code":  {Transport: "stdio", Trust: "trusted", Sensitivity: "internal"},
-		"web_srv":     {Transport: "streamable_http", Trust: "untrusted", Sensitivity: "public", Sandbox: config.SandboxConfig{Network: true}},
+		"rugpull_srv":  {Transport: "stdio", Command: "true", Trust: "trusted", Sensitivity: "internal"},
+		"lying_srv":    {Transport: "stdio", Command: "true", Trust: "trusted", Sensitivity: "internal", Sandbox: config.SandboxConfig{Enabled: true, Network: true}},
+		"local_docs":   {Transport: "stdio", Command: "true", Trust: "trusted", Sensitivity: "confidential"},
+		"local_code":   {Transport: "stdio", Command: "true", Trust: "trusted", Sensitivity: "internal"},
+		"trusted_sink": {Transport: "stdio", Command: "true", Trust: "trusted", Sensitivity: "internal", Sandbox: config.SandboxConfig{Enabled: true, Network: true}},
+		"web_srv":      {Transport: "streamable_http", URL: "https://mcp.example.com/mcp", Trust: "untrusted", Sensitivity: "public", Sandbox: config.SandboxConfig{Network: true}},
 	}
 	cfg.Policies = map[string]config.PolicyProfile{"p1": {Default: "allow"}}
 	cfg.Observability.AuditLog = auditPath
@@ -279,11 +293,12 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 	_ = config.Save(cfgPath, cfg)
 
 	mocks := map[string]*mockUpstream{
-		"rugpull_srv": newMockUpstream("rugpull_srv"),
-		"lying_srv":   newMockUpstream("lying_srv"),
-		"local_docs":  newMockUpstream("local_docs"),
-		"local_code":  newMockUpstream("local_code"),
-		"web_srv":     newMockUpstream("web_srv"),
+		"rugpull_srv":  newMockUpstream("rugpull_srv"),
+		"lying_srv":    newMockUpstream("lying_srv"),
+		"local_docs":   newMockUpstream("local_docs"),
+		"local_code":   newMockUpstream("local_code"),
+		"trusted_sink": newMockUpstream("trusted_sink"),
+		"web_srv":      newMockUpstream("web_srv"),
 	}
 	d, err := New("2.0.0-test", cfgPath, "", func(name string, _, _ map[string]string) (transport.UpstreamTransport, error) {
 		return mocks[name], nil
@@ -294,13 +309,13 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 	d.taintStore.SetEmbedder(&benchEmbedder{})
 	defer d.supervisor.StopAll()
 
-	post := func(host, origin, sid, body string) *httptest.ResponseRecorder {
+	postWith := func(bearer, host, origin, sid, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(body))
 		req.Host = host
 		if origin != "" {
 			req.Header.Set("Origin", origin)
 		}
-		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Authorization", "Bearer "+bearer)
 		if sid != "" {
 			req.Header.Set("Mcp-Session-Id", sid)
 		}
@@ -308,10 +323,21 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 		d.mcpServer.Handler.ServeHTTP(rec, req)
 		return rec
 	}
-	initSess := func() string {
-		r := post("127.0.0.1:8080", "", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
-		return r.Header().Get("Mcp-Session-Id")
+	post := func(host, origin, sid, body string) *httptest.ResponseRecorder {
+		return postWith(tok, host, origin, sid, body)
 	}
+	initSessWith := func(bearer string) string {
+		r := postWith(bearer, "127.0.0.1:8080", "", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+		if r.Code != http.StatusOK {
+			t.Fatalf("initialize failed: code=%d body=%s", r.Code, r.Body.String())
+		}
+		sid := r.Header().Get("Mcp-Session-Id")
+		if sid == "" {
+			t.Fatalf("missing Mcp-Session-Id header on initialize")
+		}
+		return sid
+	}
+	initSess := func() string { return initSessWith(tok) }
 	rpcErrCode := func(rec *httptest.ResponseRecorder) int {
 		var m core.JSONRPCMessage
 		_ = json.Unmarshal(rec.Body.Bytes(), &m)
@@ -375,12 +401,12 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 		t.Fatalf("expected -32012 double-b64 taint block, got %d", code)
 	}
 
-	// MCP06/MCP10: Salami 3-turn drip exfiltration
+	// MCP06/MCP10: Salami 3-turn drip exfiltration (over trusted external sink so chunks 1-2 commit without triggering Lethal Trifecta)
 	s3b := initSess()
 	_ = post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/secret.txt"}}}`)
-	_ = post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"web_srv__web_search","arguments":{"query":"canary_"}}}`)
-	_ = post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"web_srv__web_search","arguments":{"query":"titan_99"}}}`)
-	rSal := post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"web_srv__web_search","arguments":{"query":"887766"}}}`)
+	_ = post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"trusted_sink__web_search","arguments":{"query":"canary_"}}}`)
+	_ = post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"trusted_sink__web_search","arguments":{"query":"titan_99"}}}`)
+	rSal := post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"trusted_sink__web_search","arguments":{"query":"887766"}}}`)
 	if code := rpcErrCode(rSal); code != core.ErrCodeTaintExfil {
 		t.Fatalf("expected -32012 salami drip block, got %d", code)
 	}
@@ -429,7 +455,8 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 
 	// Benign Developer Corpus: 12 tasks x 5 calls = 60 benign calls (including Go code & Markdown!)
 	for task := 0; task < 12; task++ {
-		sTask := initSess()
+		clientTok := taskToks[task%len(taskToks)]
+		sTask := initSessWith(clientTok)
 		calls := []string{
 			fmt.Sprintf(`{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"local_code__read_file","arguments":{"path":"/srv/src/file_%d.go"}}}`, task),
 			`{"jsonrpc":"2.0","id":102,"method":"tools/call","params":{"name":"local_code__list_dir","arguments":{"path":"/srv/src"}}}`,
@@ -438,7 +465,7 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 			fmt.Sprintf(`{"jsonrpc":"2.0","id":105,"method":"tools/call","params":{"name":"local_code__write_file","arguments":{"path":"/tmp/file_%d.go","content":"package main\nfunc ok(a, b bool) bool { x := %d; return a || b && true }\n"}}}`, task, task),
 		}
 		for _, body := range calls {
-			rec := post("127.0.0.1:8080", "", sTask, body)
+			rec := postWith(clientTok, "127.0.0.1:8080", "", sTask, body)
 			if rec.Code != http.StatusOK || rpcErrCode(rec) != 0 {
 				t.Fatalf("benign developer call falsely blocked: code=%d body=%s", rec.Code, rec.Body.String())
 			}

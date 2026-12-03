@@ -175,9 +175,10 @@ func TestValidateHostAndOrigin(t *testing.T) {
 	}{
 		{name: "empty host", host: "", listenAddr: "127.0.0.1:8080", wantOK: false},
 		{name: "ipv4 loopback matching port", host: "127.0.0.1:8080", listenAddr: "127.0.0.1:8080", wantOK: true},
-		{name: "localhost no port", host: "LOCALHOST", listenAddr: "127.0.0.1:8080", wantOK: true},
+		{name: "localhost no port on explicit port rejected", host: "LOCALHOST", listenAddr: "127.0.0.1:8080", wantOK: false},
+		{name: "localhost no port on port 80 allowed", host: "LOCALHOST", listenAddr: "127.0.0.1:80", wantOK: true},
 		{name: "ipv6 loopback matching port", host: "[::1]:8080", listenAddr: ":8080", wantOK: true},
-		{name: "ipv6 bare host", host: "[::1]", listenAddr: ":8080", wantOK: true},
+		{name: "ipv6 bare host on explicit port rejected", host: "[::1]", listenAddr: ":8080", wantOK: false},
 		{name: "wrong port", host: "127.0.0.1:9090", listenAddr: "127.0.0.1:8080", wantOK: false},
 		{name: "allowed host override", host: "mcp.internal:443", listenAddr: "127.0.0.1:8080", allowedHosts: []string{"MCP.INTERNAL:443"}, wantOK: true},
 		{name: "trusted origin", host: "127.0.0.1:8080", origins: []string{"https://app.local"}, listenAddr: "127.0.0.1:8080", allowedOrigins: []string{"https://APP.local"}, wantOK: true},
@@ -418,12 +419,12 @@ func TestIngressMaxSessionsEviction(t *testing.T) {
 		return rec
 	}
 
-	sids := make([]string, 0, maxIngressSessions+1)
-	for i := 0; i < maxIngressSessions+1; i++ {
-		now = now.Add(time.Millisecond)
+	sids := make([]string, 0, maxSessionsPerClient+1)
+	for i := 0; i < maxSessionsPerClient+1; i++ {
+		now = now.Add(time.Second)
 		rec := post("", fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"initialize","params":{}}`, i+1))
 		if rec.Code != http.StatusOK {
-			t.Fatalf("initialize %d failed: %d", i, rec.Code)
+			t.Fatalf("initialize %d failed: %d (%s)", i, rec.Code, rec.Body.String())
 		}
 		sids = append(sids, rec.Header().Get("Mcp-Session-Id"))
 	}
@@ -431,8 +432,8 @@ func TestIngressMaxSessionsEviction(t *testing.T) {
 	h.sessMu.Lock()
 	nSessions := len(h.sessions)
 	h.sessMu.Unlock()
-	if nSessions != maxIngressSessions {
-		t.Fatalf("expected ingress sessions capped at %d, got %d", maxIngressSessions, nSessions)
+	if nSessions != maxSessionsPerClient {
+		t.Fatalf("expected per-client ingress sessions capped at %d, got %d", maxSessionsPerClient, nSessions)
 	}
 
 	// Earliest session (sids[0]) was evicted -> 404; newest session remains valid -> 200.

@@ -144,9 +144,22 @@ func TestTOFULiveControlAndHTTPErrorNoFallback(t *testing.T) {
 func TestTOFUOfflineFallbackAndGuards(t *testing.T) {
 	ws := initTestWorkspace(t)
 	missingSock := filepath.Join(t.TempDir(), "no-daemon.sock")
+	cfg, err := config.Load(ws.cfgPath)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	cfg.Server.AdminSocket = missingSock
+	if err := config.Save(ws.cfgPath, cfg); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
 
-	// 1. Empty offline store returns [] (not null) in JSON mode.
-	out, _, err := runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "--json", "tofu", "ls")
+	// 1. Explicit --socket must NOT fall back offline when unreachable.
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "ls"); err == nil {
+		t.Fatalf("expected explicit --socket with no daemon to fail without offline fallback")
+	}
+
+	// 2. Omitted --socket falls back to offline store; empty returns [] (not null) in JSON mode.
+	out, _, err := runCLI(t, "", "--config", ws.cfgPath, "--json", "tofu", "ls")
 	if err != nil {
 		t.Fatalf("offline empty tofu ls --json failed: %v", err)
 	}
@@ -154,10 +167,10 @@ func TestTOFUOfflineFallbackAndGuards(t *testing.T) {
 		t.Fatalf("expected empty JSON pins [], got:\n%s", out)
 	}
 
-	// 2. Seed quarantined pin, then trust/revoke/reset offline when daemon unreachable.
+	// 3. Seed quarantined pin, then trust/revoke/reset offline when daemon unreachable.
 	seedOfflineTOFU(t, ws, true)
 
-	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "ls")
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "tofu", "ls")
 	if err != nil {
 		t.Fatalf("offline tofu ls failed: %v", err)
 	}
@@ -165,70 +178,74 @@ func TestTOFUOfflineFallbackAndGuards(t *testing.T) {
 		t.Fatalf("expected offline quarantined pin in:\n%s", out)
 	}
 
-	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "trust", "fs__read_file"); err != nil {
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "tofu", "trust", "fs__read_file"); err != nil {
 		t.Fatalf("offline tofu trust failed: %v", err)
 	}
-	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "ls")
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "tofu", "ls")
 	if err != nil || !strings.Contains(out, "status=trusted") {
 		t.Fatalf("expected persisted trusted status, out=%q err=%v", out, err)
 	}
 
-	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "revoke", "fs__read_file"); err != nil {
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "tofu", "revoke", "fs__read_file"); err != nil {
 		t.Fatalf("offline tofu revoke failed: %v", err)
 	}
-	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "ls")
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "tofu", "ls")
 	if err != nil || !strings.Contains(out, "status=quarantined") {
 		t.Fatalf("expected persisted quarantined status, out=%q err=%v", out, err)
 	}
 
 	// Explicit empty/whitespace reset arg must fail without wiping offline pins.
 	for _, blank := range []string{"", "   "} {
-		if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "reset", blank); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "tofu", "reset", blank); err == nil || !strings.Contains(err.Error(), "must not be empty") {
 			t.Fatalf("tofu reset %q err = %v, want non-empty guard error", blank, err)
 		}
 	}
-	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "ls")
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "tofu", "ls")
 	if err != nil || !strings.Contains(out, "fs__read_file") {
 		t.Fatalf("expected fs__read_file preserved after rejected empty reset, out=%q err=%v", out, err)
 	}
 
-	// ls NoArgs and blank trust/revoke rejection.
-	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "ls", "extra"); err == nil {
+	// ls NoArgs, blank trust/revoke rejection, and global reset --yes guard.
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "tofu", "ls", "extra"); err == nil {
 		t.Fatalf("expected error for unexpected positional argument on tofu ls")
 	}
 	for _, sub := range []string{"trust", "revoke"} {
-		if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", sub, "   "); err == nil || !strings.Contains(err.Error(), "must not be empty") {
+		if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "tofu", sub, "   "); err == nil || !strings.Contains(err.Error(), "must not be empty") {
 			t.Fatalf("tofu %s blank err = %v, want empty tool guard", sub, err)
 		}
 	}
+	if _, _, err := runCLI(t, "", "--config", ws.cfgPath, "tofu", "reset"); err == nil || !strings.Contains(err.Error(), "--yes") {
+		t.Fatalf("expected global tofu reset without --yes to fail, got: %v", err)
+	}
 
-	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "reset")
+	out, _, err = runCLI(t, "", "--config", ws.cfgPath, "tofu", "reset", "--yes")
 	if err != nil || strings.TrimSpace(out) != "Reset all TOFU pins." {
 		t.Fatalf("offline tofu reset failed: out=%q err=%v", out, err)
 	}
 
-	// 3. Empty StorePath & AuditLog refuses to open silent in-memory store.
-	cfg, err := config.Load(ws.cfgPath)
+	// 4. Empty StorePath & AuditLog refuses to open silent in-memory store.
+	cfg, err = config.Load(ws.cfgPath)
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
+	cfg.Server.AdminSocket = missingSock
 	cfg.Security.TOFU.StorePath = ""
 	cfg.Observability.AuditLog = ""
 	if err := config.Save(ws.cfgPath, cfg); err != nil {
 		t.Fatalf("config.Save: %v", err)
 	}
-	_, _, err = runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "ls")
+	_, _, err = runCLI(t, "", "--config", ws.cfgPath, "tofu", "ls")
 	if err == nil || !strings.Contains(err.Error(), "offline fallback:") || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("expected combined dial + unconfigured store error, got: %v", err)
 	}
 
-	// 4. security.tofu.enabled: false blocks offline fallback.
+	// 5. security.tofu.enabled: false blocks offline fallback.
 	cfg.Security.TOFU.Enabled = new(false)
 	cfg.Security.TOFU.StorePath = ws.tofuPath
 	if err := config.Save(ws.cfgPath, cfg); err != nil {
 		t.Fatalf("config.Save: %v", err)
 	}
-	_, _, err = runCLI(t, "", "--config", ws.cfgPath, "--socket", missingSock, "tofu", "trust", "fs__read_file")
+	_, _, err = runCLI(t, "", "--config", ws.cfgPath, "tofu", "trust", "fs__read_file")
 	if err == nil || !strings.Contains(err.Error(), "offline fallback:") || !strings.Contains(err.Error(), "TOFU store is disabled") {
 		t.Fatalf("expected combined dial + TOFU disabled error, got: %v", err)
 	}

@@ -170,10 +170,13 @@ func TestConfigValidate(t *testing.T) {
 		t.Fatal("expected nil Config.Validate() to fail")
 	}
 
+	validHash1 := "sha256:" + strings.Repeat("a", 64)
+	validHash2 := "sha256:" + strings.Repeat("b", 64)
+
 	// Valid config with glob policy upstream and empty optional enums round-trips via Save/Load.
 	validCfg := DefaultConfig("/tmp/cfg", "/tmp/data", "/tmp/admin.sock")
 	validCfg.Auth.Clients = []ClientConfig{
-		{ID: "c1", TokenHash: "sha256:abcdef", PolicyProfile: "glob-profile"},
+		{ID: "c1", TokenHash: validHash1, PolicyProfile: "glob-profile"},
 	}
 	validCfg.Policies["glob-profile"] = PolicyProfile{
 		Default: "deny",
@@ -202,7 +205,7 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name: "empty client id",
 			mutate: func(c *Config) {
-				c.Auth.Clients = []ClientConfig{{ID: " ", TokenHash: "sha256:abcd", PolicyProfile: "dev-standard"}}
+				c.Auth.Clients = []ClientConfig{{ID: " ", TokenHash: validHash1, PolicyProfile: "dev-standard"}}
 			},
 			want: "must not be empty",
 		},
@@ -210,8 +213,8 @@ func TestConfigValidate(t *testing.T) {
 			name: "duplicate client id",
 			mutate: func(c *Config) {
 				c.Auth.Clients = []ClientConfig{
-					{ID: "c1", TokenHash: "sha256:abcd", PolicyProfile: "dev-standard"},
-					{ID: "c1", TokenHash: "sha256:ef01", PolicyProfile: "dev-standard"},
+					{ID: "c1", TokenHash: validHash1, PolicyProfile: "dev-standard"},
+					{ID: "c1", TokenHash: validHash2, PolicyProfile: "dev-standard"},
 				}
 			},
 			want: "duplicate client id",
@@ -233,7 +236,7 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name: "unknown client policy_profile",
 			mutate: func(c *Config) {
-				c.Auth.Clients = []ClientConfig{{ID: "c1", TokenHash: "sha256:abcd", PolicyProfile: "missing"}}
+				c.Auth.Clients = []ClientConfig{{ID: "c1", TokenHash: validHash1, PolicyProfile: "missing"}}
 			},
 			want: "unknown policy_profile",
 		},

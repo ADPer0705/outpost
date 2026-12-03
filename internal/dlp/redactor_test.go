@@ -284,11 +284,19 @@ func TestOnResponseEdgeCasesAndLifecycle(t *testing.T) {
 	for _, msg := range []*core.JSONRPCMessage{
 		nil,
 		{JSONRPC: "2.0"},
-		{JSONRPC: "2.0", Result: json.RawMessage(`not valid json AKIAIOSFODNN7EXAMPLE`)},
-		{JSONRPC: "2.0", Result: json.RawMessage(`{"a":"AKIAIOSFODNN7EXAMPLE"}{"b":1}`)},
 	} {
 		if dec := r.OnResponse(context.Background(), nil, msg); dec.Action != core.ActionAllow {
 			t.Fatalf("expected fail-open ActionAllow for %+v, got %+v", msg, dec)
+		}
+	}
+
+	// Malformed JSON containing secret patterns is scrubbed as plain text.
+	for _, msg := range []*core.JSONRPCMessage{
+		{JSONRPC: "2.0", Result: json.RawMessage(`not valid json AKIAIOSFODNN7EXAMPLE`)},
+		{JSONRPC: "2.0", Result: json.RawMessage(`{"a":"AKIAIOSFODNN7EXAMPLE"}{"b":1}`)},
+	} {
+		if dec := r.OnResponse(context.Background(), nil, msg); dec.Action != core.ActionMutate || strings.Contains(string(msg.Result), "AKIAIOSFODNN7EXAMPLE") {
+			t.Fatalf("expected ActionMutate redacting secret in malformed JSON %+v, got dec=%+v res=%s", msg, dec, string(msg.Result))
 		}
 	}
 

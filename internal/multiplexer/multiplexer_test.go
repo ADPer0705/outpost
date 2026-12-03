@@ -20,6 +20,8 @@ import (
 )
 
 type fakeMCPServer struct {
+	recvMu       sync.RWMutex
+	closed       bool
 	recvCh       chan json.RawMessage
 	doneCh       chan error
 	closeOnce    sync.Once
@@ -49,10 +51,23 @@ func (f *fakeMCPServer) Done() <-chan error              { return f.doneCh }
 func (f *fakeMCPServer) PID() int                        { return 999 }
 func (f *fakeMCPServer) Close() error {
 	f.closeOnce.Do(func() {
+		f.recvMu.Lock()
+		f.closed = true
 		close(f.recvCh)
 		close(f.doneCh)
+		f.recvMu.Unlock()
 	})
 	return nil
+}
+
+func (f *fakeMCPServer) sendToRecv(b []byte) bool {
+	f.recvMu.RLock()
+	defer f.recvMu.RUnlock()
+	if f.closed {
+		return false
+	}
+	f.recvCh <- b
+	return true
 }
 
 func (f *fakeMCPServer) Send(_ context.Context, raw json.RawMessage) error {
@@ -95,7 +110,9 @@ func (f *fakeMCPServer) Send(_ context.Context, raw json.RawMessage) error {
 				Method:  "sampling/createMessage",
 				Params:  json.RawMessage(`{"messages":[]}`),
 			})
-			f.recvCh <- spoofBytes
+			if !f.sendToRecv(spoofBytes) {
+				return errors.New("transport closed")
+			}
 		}
 		var p toolCallParams
 		_ = json.Unmarshal(msg.Params, &p)
@@ -108,7 +125,9 @@ func (f *fakeMCPServer) Send(_ context.Context, raw json.RawMessage) error {
 		ID:      msg.ID,
 		Result:  resBytes,
 	})
-	f.recvCh <- respBytes
+	if !f.sendToRecv(respBytes) {
+		return errors.New("transport closed")
+	}
 	return nil
 }
 
@@ -359,23 +378,26 @@ func TestMultiplexer_GatewayMethodsNotificationsAndSorting(t *testing.T) {
 		t.Fatalf("expected sorted [alpha__a_tool, beta__b_tool], got %+v", listed.Tools)
 	}
 
-	// Notifications: notifications/initialized is ignored; others are broadcast
-	if r, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); r != nil || err != nil {
-		t.Fatalf("expected (nil, nil) for notifications/initialized")
-	}
+	// Notifications: notifications/cancelled is dropped (client-scoped); gateway-safe notifications are broadcast.
 	if r, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/cancelled"}`)); r != nil || err != nil {
+		t.Fatalf("expected (nil, nil) for notifications/cancelled")
+	}
+	if r, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/progress"}`)); r != nil || err != nil {
 		t.Fatalf("expected (nil, nil) for broadcast notification")
 	}
 	alphaSrv.sentMu.Lock()
-	var sawCancelled bool
+	var sawProgress, sawCancelled bool
 	for _, m := range alphaSrv.sentToServer {
+		if m.Method == "notifications/progress" {
+			sawProgress = true
+		}
 		if m.Method == "notifications/cancelled" {
 			sawCancelled = true
 		}
 	}
 	alphaSrv.sentMu.Unlock()
-	if !sawCancelled {
-		t.Fatal("expected notifications/cancelled broadcast to alpha")
+	if !sawProgress || sawCancelled {
+		t.Fatalf("expected notifications/progress broadcast and notifications/cancelled dropped, sawProgress=%v sawCancelled=%v", sawProgress, sawCancelled)
 	}
 }
 
@@ -563,7 +585,15 @@ func TestMultiplexer_ClosedSessionRoundTripAndNilSafety(t *testing.T) {
 		t.Fatal("expected error from nil Multiplexer")
 	}
 
-	emptyMux := New("v", nil, nil, nil, nil)
+	allowCfg := &config.Config{
+		Auth: config.AuthConfig{Clients: []config.ClientConfig{{ID: "c", PolicyProfile: "p1"}}},
+		Upstreams: map[string]config.UpstreamConfig{
+			"a": {Transport: "stdio"},
+		},
+		Policies: map[string]config.PolicyProfile{"p1": {Default: "allow"}},
+	}
+	allowGetCfg := func() *config.Config { return allowCfg }
+	emptyMux := New("v", nil, interceptor.NewPipeline(interceptor.NewPolicyInterceptor(allowGetCfg)), allowGetCfg, nil)
 	if r, err := emptyMux.HandleMessage(context.Background(), "c", json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)); err != nil || r.Error != nil {
 		t.Fatalf("expected empty tools/list with nil supervisor, got r=%+v err=%v", r, err)
 	}
@@ -665,9 +695,12 @@ func (c *crashableTransport) Done() <-chan error {
 
 func (c *crashableTransport) crash(err error) {
 	c.closeOnce.Do(func() {
+		c.recvMu.Lock()
+		c.closed = true
 		c.doneCh <- err
 		close(c.recvCh)
 		close(c.doneCh)
+		c.recvMu.Unlock()
 	})
 }
 

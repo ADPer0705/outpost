@@ -10,7 +10,7 @@ secrets:
 auth:
   clients:
     - id: "opencode-local"
-      token_hash: "sha256:..."
+      token_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
       policy_profile: "dev-standard"
 
 upstreams:
