@@ -13,9 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
+	"golang.org/x/sys/unix"
 )
 
 const maxControlBodyBytes = 64 * 1024
@@ -113,15 +115,14 @@ func NewServer(socketPath string, ctrl Controller) *Server {
 	return s
 }
 
-// Start creates the socket's parent directory (`0o700`), inspects any existing
-// path with `os.Lstat` so non-socket files or symlinks are never deleted,
-// probes any existing socket with a 200ms Unix dial to detect a live daemon,
-// removes stale sockets, binds `socketPath` with permissions `0o600`, and
-// serves HTTP requests in a background goroutine.
+// Start creates the socket's parent directory (`0o700`), validates directory
+// ownership and `0o700` permissions, inspects any existing path with `os.Lstat`
+// so non-socket files or symlinks are never deleted, probes any existing socket
+// with a 200ms Unix dial to detect a live daemon, removes stale sockets, binds
+// `socketPath` with permissions `0o600`, enforces `SO_PEERCRED` peer UID checks,
+// and serves HTTP requests in a background goroutine.
 //
-// Called by `internal/daemon.Daemon.Run`. Because `os.Chmod` runs after
-// `net.Listen`, socket paths should reside inside a `0o700` directory such as
-// `$XDG_RUNTIME_DIR/outpost` rather than a shared directory like `/tmp`.
+// Called by `internal/daemon.Daemon.Run`.
 func (s *Server) Start() error {
 	if s == nil {
 		return errors.New("control server is nil")
@@ -142,8 +143,12 @@ func (s *Server) Start() error {
 		return errors.New("control server already shut down")
 	}
 
-	if err := os.MkdirAll(filepath.Dir(s.socketPath), 0o700); err != nil {
+	dir := filepath.Dir(s.socketPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create socket dir: %w", err)
+	}
+	if err := validateSocketDir(dir); err != nil {
+		return fmt.Errorf("validate socket dir: %w", err)
 	}
 
 	if info, err := os.Lstat(s.socketPath); err == nil {
@@ -171,6 +176,7 @@ func (s *Server) Start() error {
 		_ = os.Remove(s.socketPath)
 		return fmt.Errorf("chmod unix socket: %w", err)
 	}
+	ln = &peerCredListener{Listener: ln, expectedUID: uint32(os.Getuid())}
 
 	serveDone := make(chan struct{})
 	s.started = true
@@ -408,7 +414,11 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleResetSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := s.ctrl.ResetSession(id); err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		status := http.StatusNotFound
+		if strings.Contains(strings.ToLower(err.Error()), "unavailable") {
+			status = http.StatusServiceUnavailable
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reset", "session_id": id})
@@ -416,8 +426,17 @@ func (s *Server) handleResetSession(w http.ResponseWriter, r *http.Request) {
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, allowEmpty bool) (int, string) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxControlBodyBytes)
-	err := json.NewDecoder(r.Body).Decode(dst)
+	dec := json.NewDecoder(r.Body)
+	err := dec.Decode(dst)
 	if err == nil {
+		var extra any
+		if trailErr := dec.Decode(&extra); trailErr != io.EOF {
+			var maxErr *http.MaxBytesError
+			if errors.As(trailErr, &maxErr) {
+				return http.StatusRequestEntityTooLarge, "request body too large"
+			}
+			return http.StatusBadRequest, "invalid request body: trailing data"
+		}
 		return 0, ""
 	}
 	if allowEmpty && errors.Is(err, io.EOF) {
@@ -436,4 +455,69 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(payload)
+}
+
+func validateSocketDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("socket dir %s is not a directory", dir)
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf("socket dir %s has unsafe permissions %04o (want 0700)", dir, perm)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errors.New("unable to inspect socket dir ownership")
+	}
+	if uid := uint32(os.Getuid()); stat.Uid != uid {
+		return fmt.Errorf("socket dir %s is owned by uid %d (want %d)", dir, stat.Uid, uid)
+	}
+	return nil
+}
+
+type peerCredListener struct {
+	net.Listener
+	expectedUID uint32
+}
+
+func (l *peerCredListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if err := verifyPeerUID(conn, l.expectedUID); err != nil {
+			_ = conn.Close()
+			continue
+		}
+		return conn, nil
+	}
+}
+
+func verifyPeerUID(conn net.Conn, expectedUID uint32) error {
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		return errors.New("unexpected non-unix connection")
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var cred *unix.Ucred
+	var credErr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}); err != nil {
+		return err
+	}
+	if credErr != nil {
+		return credErr
+	}
+	if cred == nil || cred.Uid != expectedUID {
+		return errors.New("unauthorized peer uid")
+	}
+	return nil
 }

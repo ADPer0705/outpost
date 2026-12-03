@@ -39,7 +39,8 @@ type SandboxHook interface {
 // inside Linux Bubblewrap (`bwrap`).
 //
 // In the proxy, [Build] constructs StdioTransport for `stdio` upstreams,
-// `internal/daemon` attaches `internal/sandbox.Manager` via [SetSandboxHook],
+// `internal/daemon` attaches `internal/sandbox.Manager` via
+// [StdioTransport.SetSandboxHook],
 // `internal/supervisor` manages Start/Done/PID/Close, and
 // `internal/multiplexer` calls Send and reads frames from Receive.
 //
@@ -178,9 +179,23 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 		}
 	} else {
 		cmd = exec.CommandContext(ctx, t.cfg.Command, t.cfg.Args...)
-		cmd.Env = os.Environ()
+		envMap := make(map[string]string)
+		for _, kv := range os.Environ() {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				envMap[k] = v
+			}
+		}
 		for k, v := range t.env {
-			cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
+			envMap[k] = v
+		}
+		keys := make([]string, 0, len(envMap))
+		for k := range envMap {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		cmd.Env = make([]string, 0, len(keys))
+		for _, k := range keys {
+			cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, envMap[k]))
 		}
 	}
 
@@ -284,22 +299,29 @@ func (t *StdioTransport) buildBwrapArgs(extraArgs []string, wrapCmd func(string,
 		"--tmpfs", "/home",
 	}
 
-	// Read-only system/tool binds (skip optional system dirs if absent on host)
+	// Read-only system/tool binds (skip empty entries or absent host paths)
 	for _, p := range t.cfg.Sandbox.ROBinds {
-		expanded := config.ExpandPath(p)
+		expanded := config.ExpandPath(strings.TrimSpace(p))
+		if expanded == "" {
+			continue
+		}
 		if _, err := os.Stat(expanded); err == nil {
 			args = append(args, "--ro-bind", expanded, expanded)
 		}
 	}
 
-	// Explicit read-write workspace binds
+	// Explicit read-write workspace binds (skip empty entries)
 	for _, p := range t.cfg.Sandbox.RWBinds {
-		expanded := config.ExpandPath(p)
+		expanded := config.ExpandPath(strings.TrimSpace(p))
+		if expanded == "" {
+			continue
+		}
 		args = append(args, "--bind", expanded, expanded)
 	}
 
 	// Namespace & privilege isolation
 	args = append(args,
+		"--new-session",
 		"--unshare-pid",
 		"--unshare-ipc",
 		"--unshare-uts",
@@ -348,6 +370,7 @@ func (t *StdioTransport) readStdout(r io.Reader) {
 	}
 	if err := scanner.Err(); err != nil {
 		t.appendStderr(fmt.Sprintf("stdout scanner error: %v", err))
+		_ = t.Close()
 	}
 }
 
@@ -419,9 +442,10 @@ func (t *StdioTransport) Send(ctx context.Context, msg json.RawMessage) error {
 	frame := []byte(msg)
 	if bytes.ContainsAny(frame, "\r\n") {
 		var compact bytes.Buffer
-		if err := json.Compact(&compact, frame); err == nil {
-			frame = compact.Bytes()
+		if err := json.Compact(&compact, frame); err != nil {
+			return fmt.Errorf("compact json-rpc frame: %w", err)
 		}
+		frame = compact.Bytes()
 	}
 
 	payload := make([]byte, 0, len(frame)+1)
@@ -476,8 +500,8 @@ func (t *StdioTransport) PID() int {
 // In the proxy, `internal/supervisor` calls Close during shutdown or upstream
 // restarts.
 //
-// Idempotent and safe to call concurrently with [Send] and [Start]; ignores
-// `os.ErrProcessDone`.
+// Idempotent and safe to call concurrently with [StdioTransport.Send] and
+// [StdioTransport.Start]; ignores `os.ErrProcessDone`.
 func (t *StdioTransport) Close() error {
 	var closeErr error
 	t.closeOnce.Do(func() {

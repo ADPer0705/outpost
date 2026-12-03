@@ -208,3 +208,47 @@ func TestStreamableHTTPRedirectStripsCrossOriginCredentials(t *testing.T) {
 		t.Fatal("expected non-HTTP redirect scheme blocked")
 	}
 }
+
+func TestStreamableHTTP200InvalidJSONAndEmptyBody(t *testing.T) {
+	var mode string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode {
+		case "invalid":
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("<html>" + strings.Repeat("x", 512) + "</html>"))
+		case "empty":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("   \n\t "))
+		}
+	}))
+	defer srv.Close()
+
+	tr := NewStreamableHTTPTransport("srv", config.UpstreamConfig{
+		Transport:     "streamable_http",
+		URL:           srv.URL,
+		AllowLoopback: true,
+	}, nil)
+	if err := tr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = tr.Close() }()
+
+	mode = "invalid"
+	start := time.Now()
+	err := tr.Send(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err == nil || !strings.Contains(err.Error(), "invalid JSON in upstream HTTP 200 response") {
+		t.Fatalf("expected invalid JSON error on HTTP 200, got %v", err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("Send took too long on invalid JSON: %v", time.Since(start))
+	}
+	if len(err.Error()) > 350 {
+		t.Fatalf("expected bounded error snippet (<=256 bytes body), got len=%d: %q", len(err.Error()), err.Error())
+	}
+
+	mode = "empty"
+	if err := tr.Send(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); err != nil {
+		t.Fatalf("expected empty HTTP 200 body to return nil, got %v", err)
+	}
+}

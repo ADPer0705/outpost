@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -14,9 +15,25 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 )
 
+// ErrSSRFBlocked is wrapped by [SafeDialer] whenever a destination host or
+// resolved IP violates anti-SSRF policy (metadata, loopback, private, CGNAT, or
+// link-local targets).
+var ErrSSRFBlocked = errors.New("ssrf destination blocked")
+
 var (
 	cgnatPrefix    = netip.MustParsePrefix("100.64.0.0/10")
 	metadataPrefix = netip.MustParsePrefix("169.254.0.0/16")
+
+	specialUsePrefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),
+		netip.MustParsePrefix("255.255.255.255/32"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("64:ff9b::/96"),
+		netip.MustParsePrefix("64:ff9b:1::/48"),
+		netip.MustParsePrefix("2001::/32"),
+		netip.MustParsePrefix("2002::/16"),
+	}
 )
 
 // SafeDialer resolves DNS once per connection, rejects private, loopback,
@@ -80,10 +97,10 @@ func (d *SafeDialer) ValidateHost(ctx context.Context, host string) (netip.Addr,
 
 	low := strings.ToLower(clean)
 	if low == "metadata.google.internal" || low == "metadata.goog" {
-		return netip.Addr{}, fmt.Errorf("blocked metadata hostname %q", clean)
+		return netip.Addr{}, fmt.Errorf("%w: blocked metadata hostname %q", ErrSSRFBlocked, clean)
 	}
 	if (low == "localhost" || strings.HasSuffix(low, ".localhost")) && !d.AllowLoopback {
-		return netip.Addr{}, fmt.Errorf("blocked loopback hostname %q", clean)
+		return netip.Addr{}, fmt.Errorf("%w: blocked loopback hostname %q", ErrSSRFBlocked, clean)
 	}
 
 	lookup := d.LookupIP
@@ -127,19 +144,27 @@ func (d *SafeDialer) CheckIP(ip netip.Addr) error {
 		return fmt.Errorf("invalid IP")
 	}
 	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalMulticast() || ip.IsLinkLocalUnicast() {
-		return fmt.Errorf("blocked special/link-local IP %s", ip)
+		return fmt.Errorf("%w: blocked special/link-local IP %s", ErrSSRFBlocked, ip)
 	}
 	if metadataPrefix.Contains(ip) {
-		return fmt.Errorf("blocked metadata IP %s", ip)
+		return fmt.Errorf("%w: blocked metadata IP %s", ErrSSRFBlocked, ip)
 	}
 	if ip.IsLoopback() {
 		if !d.AllowLoopback {
-			return fmt.Errorf("blocked loopback IP %s", ip)
+			return fmt.Errorf("%w: blocked loopback IP %s", ErrSSRFBlocked, ip)
 		}
 		return nil
 	}
+	if !ip.IsGlobalUnicast() {
+		return fmt.Errorf("%w: blocked non-global-unicast IP %s", ErrSSRFBlocked, ip)
+	}
+	for _, pfx := range specialUsePrefixes {
+		if pfx.Contains(ip) {
+			return fmt.Errorf("%w: blocked special-use IP %s", ErrSSRFBlocked, ip)
+		}
+	}
 	if ip.IsPrivate() || cgnatPrefix.Contains(ip) {
-		return fmt.Errorf("blocked private/CGNAT IP %s", ip)
+		return fmt.Errorf("%w: blocked private/CGNAT IP %s", ErrSSRFBlocked, ip)
 	}
 	return nil
 }

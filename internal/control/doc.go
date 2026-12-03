@@ -11,8 +11,9 @@
 //     [Server] via [NewServer] at startup, and shuts it down on `SIGINT`/
 //     `SIGTERM` after stopping upstreams and closing `internal/audit.Logger`.
 //     The socket path comes from `--socket`/`-s`, `server.admin_socket` in
-//     `outpost.yaml`, or `internal/cli`'s default (`$XDG_RUNTIME_DIR/outpost/admin.sock`
-//     when `XDG_RUNTIME_DIR` is set, otherwise `/tmp/outpost-<uid>.sock`).
+//     `outpost.yaml`, or [config.DefaultSocketPath] (`$XDG_RUNTIME_DIR/outpost/admin.sock`
+//     when `XDG_RUNTIME_DIR` is an absolute path, otherwise
+//     `os.TempDir()/outpost-<uid>/admin.sock`).
 //   - `internal/cli`: Operator subcommands create short-lived [Client]
 //     instances via [NewClient] for `status`, `upstream ls/start/stop/restart`,
 //     `reload`, `audit tail`, `tofu ls/trust/revoke/reset` (falling back to
@@ -46,25 +47,23 @@
 //     -> `{"status":"decided","id":...,"approve":...}`
 //   - `GET /v1/sessions` -> `[]SessionView`
 //   - `POST /v1/sessions/{id}/reset` -> `{"status":"reset","session_id":...}`
-//     (HTTP 404 on error)
+//     (HTTP 404 when not found, HTTP 503 when session manager is unavailable)
 //
 // List endpoints normalize `nil` slices from [Controller] to empty JSON arrays
 // (`[]`) rather than `null`. Error responses use `{"error":"<message>"}`.
 //
 // # Security model and socket lifecycle
 //
-// [Server.Start] ensures the parent directory exists with mode `0o700`, inspects
+// [Server.Start] ensures the parent directory exists with mode `0o700`, verifies
+// via `validateSocketDir` that the directory is owned by the current UID with
+// no group/other permissions (`0o700`, rejecting shared directories), inspects
 // any existing path with `os.Lstat` so regular files or symlinks are never
 // unlinked, probes existing Unix sockets with a 200ms dial to avoid clobbering
-// a live daemon, removes only stale sockets, binds the Unix listener, and
-// restricts socket permissions with `os.Chmod(socketPath, 0o600)`. Only a
-// [Server] that successfully bound its socket will unlink it during
-// [Server.Shutdown].
-//
-// Caveat: because `os.Chmod` runs immediately after `net.Listen`, when
-// `XDG_RUNTIME_DIR` is unset and the socket defaults to `/tmp/outpost-<uid>.sock`
-// in a shared directory, a narrow bind-to-chmod window exists; operators
-// should prefer a `0o700` runtime directory.
+// a live daemon, removes only stale sockets, binds the Unix listener, restricts
+// socket permissions with `os.Chmod(socketPath, 0o600)`, and wraps accepted
+// connections with `peerCredListener` to enforce `SO_PEERCRED` peer UID
+// verification. Only a [Server] that successfully bound its socket will unlink
+// it during [Server.Shutdown].
 //
 // JSON POST handlers wrap `r.Body` with `http.MaxBytesReader` (64 KiB) and
 // return HTTP 413 (`Request Entity Too Large`) when exceeded. [NewServer] sets
@@ -79,9 +78,10 @@
 // [Client] dials exclusively over the Unix socket (ignoring the dummy
 // `http://outpost.local` URL host), disables HTTP redirects so 3xx responses do
 // not silently rewrite `POST` requests, and applies a 10-second timeout for
-// unary RPCs, while [Client.StreamAudit] uses a separate untimed `*http.Client`
-// sharing the same `*http.Transport` with a 4 MiB line buffer matching
-// `internal/audit`. [Client.StreamAudit] treats context cancellation
+// standard unary RPCs and a 60-second timeout for lifecycle RPCs
+// (`UpstreamAction`, `Reload`), while [Client.StreamAudit] uses a separate
+// untimed `*http.Client` sharing the same `*http.Transport` with a 4 MiB line
+// buffer matching `internal/audit`. [Client.StreamAudit] treats context cancellation
 // (`ctx.Err() != nil`) as clean termination returning `nil` so
 // `outpost audit tail -f` exits cleanly on `SIGINT`/`SIGTERM`.
 //

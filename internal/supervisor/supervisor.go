@@ -2,6 +2,8 @@ package supervisor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,8 +26,10 @@ type managedUpstream struct {
 	state         core.UpstreamState
 	transport     transport.UpstreamTransport
 	cancel        context.CancelFunc
+	launchCancel  context.CancelFunc
 	startingCh    chan struct{}
 	launchErr     error
+	launchDigest  string
 	intentional   bool
 	toolCount     int
 	restartCount  int
@@ -100,6 +104,7 @@ func (s *Supervisor) StartEager(ctx context.Context) {
 	}
 	s.mu.RUnlock()
 
+	sort.Strings(eager)
 	for _, name := range eager {
 		_ = s.StartUpstream(ctx, name)
 	}
@@ -170,31 +175,37 @@ func (s *Supervisor) StartUpstream(parentCtx context.Context, name string) error
 	if u.state == core.StateFailed {
 		u.failureTimes = nil
 	}
+	baseCtx := s.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	launchCtx, launchCancel := context.WithCancel(baseCtx)
 	ch := make(chan struct{})
 	u.state = core.StateConnecting
 	u.intentional = false
 	u.lastError = ""
 	u.launchErr = nil
 	u.startingCh = ch
+	u.launchCancel = launchCancel
 	uCfg := u.cfg
 	vault := s.vault
 	s.mu.Unlock()
 
-	return s.launch(name, uCfg, vault, ch)
+	return s.launch(name, uCfg, vault, ch, launchCtx, launchCancel)
 }
 
-func (s *Supervisor) launch(name string, uCfg config.UpstreamConfig, vault *secrets.Vault, startingCh chan struct{}) error {
+func (s *Supervisor) launch(name string, uCfg config.UpstreamConfig, vault *secrets.Vault, startingCh chan struct{}, launchCtx context.Context, launchCancel context.CancelFunc) error {
 	failStart := func(err error) error {
+		launchCancel()
 		s.mu.Lock()
-		if u, ok := s.upstreams[name]; ok {
+		if u, ok := s.upstreams[name]; ok && u.startingCh == startingCh {
 			if !u.intentional {
 				u.state = core.StateFailed
 				u.lastError = err.Error()
 			}
 			u.launchErr = err
-			if u.startingCh == startingCh {
-				u.startingCh = nil
-			}
+			u.startingCh = nil
+			u.launchCancel = nil
 		}
 		s.mu.Unlock()
 		close(startingCh)
@@ -219,43 +230,38 @@ func (s *Supervisor) launch(name string, uCfg config.UpstreamConfig, vault *secr
 		return failStart(err)
 	}
 
-	baseCtx := s.ctx
-	if baseCtx == nil {
-		baseCtx = context.Background()
-	}
-	ctx, cancel := context.WithCancel(baseCtx)
-	if err := tr.Start(ctx); err != nil {
-		cancel()
+	if err := tr.Start(launchCtx); err != nil {
 		return failStart(err)
 	}
+
+	digest := hashLaunchSpec(uCfg, resolvedEnv, resolvedHeaders)
 
 	now := time.Now().UTC()
 	s.mu.Lock()
 	u, exists := s.upstreams[name]
-	stopped := !exists || u.intentional || (s.ctx != nil && s.ctx.Err() != nil)
+	stopped := !exists || u.intentional || u.startingCh != startingCh || launchCtx.Err() != nil || (s.ctx != nil && s.ctx.Err() != nil)
 	if stopped {
 		stopErr := fmt.Errorf("upstream %q stopped during start", name)
-		if exists {
+		if exists && u.startingCh == startingCh {
 			u.launchErr = stopErr
-			if u.startingCh == startingCh {
-				u.startingCh = nil
-			}
+			u.startingCh = nil
+			u.launchCancel = nil
 		}
 		s.mu.Unlock()
 		close(startingCh)
-		cancel()
+		launchCancel()
 		_ = tr.Close()
 		return stopErr
 	}
 	u.transport = tr
-	u.cancel = cancel
+	u.cancel = launchCancel
+	u.launchCancel = nil
+	u.launchDigest = digest
 	u.state = core.StateHealthy
 	u.lastHealthyAt = &now
 	u.lastUsedAt = time.Now()
 	u.launchErr = nil
-	if u.startingCh == startingCh {
-		u.startingCh = nil
-	}
+	u.startingCh = nil
 	s.mu.Unlock()
 	close(startingCh)
 
@@ -363,15 +369,21 @@ func (s *Supervisor) watchExit(name string, tr transport.UpstreamTransport) {
 			s.mu.Unlock()
 			return
 		}
+		baseCtx := s.ctx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		launchCtx, launchCancel := context.WithCancel(baseCtx)
 		ch := make(chan struct{})
 		u.state = core.StateConnecting
 		u.launchErr = nil
 		u.startingCh = ch
+		u.launchCancel = launchCancel
 		uCfg := u.cfg
 		vault := s.vault
 		s.mu.Unlock()
 
-		_ = s.launch(name, uCfg, vault, ch)
+		_ = s.launch(name, uCfg, vault, ch, launchCtx, launchCancel)
 	}
 }
 
@@ -393,13 +405,20 @@ func (s *Supervisor) StopUpstream(name string) error {
 	}
 	u.intentional = true
 	cancel := u.cancel
+	launchCancel := u.launchCancel
 	tr := u.transport
 	u.cancel = nil
+	u.launchCancel = nil
+	u.startingCh = nil
 	u.transport = nil
+	u.launchDigest = ""
 	u.state = core.StateStopped
 	u.toolCount = 0
 	s.mu.Unlock()
 
+	if launchCancel != nil {
+		launchCancel()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -456,8 +475,9 @@ func (s *Supervisor) StopAll() {
 
 // Reload updates the active [secrets.Vault] and reconciles the managed
 // upstream map against cfg: removed upstreams are stopped (outside `s.mu`)
-// and deleted, existing upstreams receive updated configs for subsequent
-// launches, and new upstreams are registered in [core.StateStopped].
+// and deleted, surviving upstreams whose transport/sandbox/TLS/OAuth config or
+// resolved `secret://` values changed are stopped (and queued for restart if
+// `eager`), and newly added or stopped `eager` upstreams are started.
 //
 // Called by `internal/daemon` (`Daemon.Reload`) on `SIGHUP` or `POST /v1/reload`.
 func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
@@ -465,11 +485,28 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 		return
 	}
 
+	type digestResult struct {
+		digest string
+		ok     bool
+	}
+	digests := make(map[string]digestResult, len(cfg.Upstreams))
+	for name, uCfg := range cfg.Upstreams {
+		env, envErr := resolveUpstreamMap(vault, uCfg.Env)
+		hdrs, hdrErr := resolveUpstreamMap(vault, uCfg.Headers)
+		if envErr == nil && hdrErr == nil {
+			digests[name] = digestResult{
+				digest: hashLaunchSpec(uCfg, env, hdrs),
+				ok:     true,
+			}
+		}
+	}
+
 	type closingResource struct {
 		cancel context.CancelFunc
 		tr     transport.UpstreamTransport
 	}
 	var toClose []closingResource
+	var toStartEager []string
 
 	s.mu.Lock()
 	s.vault = vault
@@ -477,23 +514,54 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 	for name, u := range s.upstreams {
 		if _, exists := cfg.Upstreams[name]; !exists {
 			u.intentional = true
-			if u.cancel != nil || u.transport != nil {
+			if u.cancel != nil || u.launchCancel != nil || u.transport != nil {
 				toClose = append(toClose, closingResource{cancel: u.cancel, tr: u.transport})
+				if u.launchCancel != nil {
+					toClose = append(toClose, closingResource{cancel: u.launchCancel})
+				}
 				u.cancel = nil
+				u.launchCancel = nil
+				u.startingCh = nil
 				u.transport = nil
+				u.launchDigest = ""
 			}
 			delete(s.upstreams, name)
 		}
 	}
 
 	for name, uCfg := range cfg.Upstreams {
+		dRes := digests[name]
 		if existing, exists := s.upstreams[name]; exists {
 			existing.cfg = uCfg
+			active := existing.transport != nil || existing.state == core.StateHealthy || existing.state == core.StateConnecting
+			if active && (!dRes.ok || existing.launchDigest != dRes.digest) {
+				existing.intentional = true
+				existing.state = core.StateStopped
+				existing.launchDigest = ""
+				if existing.cancel != nil || existing.launchCancel != nil || existing.transport != nil {
+					toClose = append(toClose, closingResource{cancel: existing.cancel, tr: existing.transport})
+					if existing.launchCancel != nil {
+						toClose = append(toClose, closingResource{cancel: existing.launchCancel})
+					}
+					existing.cancel = nil
+					existing.launchCancel = nil
+					existing.startingCh = nil
+					existing.transport = nil
+				}
+				if uCfg.Lifecycle.Mode == "eager" {
+					toStartEager = append(toStartEager, name)
+				}
+			} else if !active && existing.state == core.StateStopped && uCfg.Lifecycle.Mode == "eager" {
+				toStartEager = append(toStartEager, name)
+			}
 		} else {
 			s.upstreams[name] = &managedUpstream{
 				name:  name,
 				cfg:   uCfg,
 				state: core.StateStopped,
+			}
+			if uCfg.Lifecycle.Mode == "eager" {
+				toStartEager = append(toStartEager, name)
 			}
 		}
 	}
@@ -507,6 +575,48 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 			_ = res.tr.Close()
 		}
 	}
+
+	if len(toStartEager) > 0 && (s.ctx == nil || s.ctx.Err() == nil) {
+		sort.Strings(toStartEager)
+		for _, name := range toStartEager {
+			go func(n string) {
+				baseCtx := s.ctx
+				if baseCtx == nil {
+					baseCtx = context.Background()
+				}
+				_ = s.StartUpstream(baseCtx, n)
+			}(name)
+		}
+	}
+}
+
+func hashLaunchSpec(uCfg config.UpstreamConfig, resolvedEnv, resolvedHeaders map[string]string) string {
+	spec := struct {
+		Transport     string
+		Command       string
+		Args          []string
+		URL           string
+		Sandbox       config.SandboxConfig
+		AllowLoopback bool
+		TLS           config.TLSConfig
+		OAuth         *config.OAuthConfig
+		Env           map[string]string
+		Headers       map[string]string
+	}{
+		Transport:     uCfg.Transport,
+		Command:       uCfg.Command,
+		Args:          uCfg.Args,
+		URL:           uCfg.URL,
+		Sandbox:       uCfg.Sandbox,
+		AllowLoopback: uCfg.AllowLoopback,
+		TLS:           uCfg.TLS,
+		OAuth:         uCfg.OAuth,
+		Env:           resolvedEnv,
+		Headers:       resolvedHeaders,
+	}
+	raw, _ := json.Marshal(spec)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // GetTransport returns an active [transport.UpstreamTransport] for name,

@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -48,7 +50,9 @@ type Daemon struct {
 	version    string
 	configPath string
 	socketPath string
+	listenAddr string
 	startTime  time.Time
+	jsonOutput bool
 
 	mu          sync.RWMutex
 	reloadMu    sync.Mutex
@@ -65,6 +69,30 @@ type Daemon struct {
 	detectorSvc *detector.Service
 	brokerMgr   *broker.Manager
 	sandboxMgr  *sandbox.Manager
+	discGuard   *discovery.Guard
+}
+
+// SetJSONOutput configures whether [Daemon.Run] emits lifecycle status
+// messages as newline-delimited JSON instead of plain-text banners on stdout.
+func (d *Daemon) SetJSONOutput(enabled bool) {
+	if d != nil {
+		d.jsonOutput = enabled
+	}
+}
+
+func (d *Daemon) emitLifecycle(event string, fields map[string]any, plain string) {
+	if d != nil && d.jsonOutput {
+		payload := make(map[string]any, len(fields)+1)
+		for k, v := range fields {
+			payload[k] = v
+		}
+		payload["event"] = event
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(payload)
+		return
+	}
+	fmt.Println(plain)
 }
 
 // Compile-time check that *Daemon satisfies control.Controller.
@@ -94,7 +122,8 @@ func checkStrictAuditBoot(cfg *config.Config) error {
 // opens the secrets vault, derives HKDF keys for TOFU/HITL as needed, starts any
 // configured [detector.Service], and wires the onion [interceptor.Pipeline],
 // [multiplexer.Multiplexer], [ingress.HTTPHandler], and [control.Server].
-// If socketPath is empty, `cfg.Server.AdminSocket` is used. If factory is nil,
+// If socketPath is empty, `cfg.Server.AdminSocket` is used, falling back to
+// [config.DefaultSocketPath] when both are empty. If factory is nil,
 // [transport.Build] is used with [sandbox.Manager] and [broker.Manager] hooks
 // attached automatically.
 func New(version, configPath, socketPath string, factory transport.TransportFactory) (*Daemon, error) {
@@ -116,11 +145,17 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 
 	var auditSigner *audit.Signer
 	if config.BoolVal(cfg.Security.AuditSign.Enabled, true) {
+		masterDir := ""
+		if strings.TrimSpace(cfg.Secrets.MasterKeyPath) != "" {
+			masterDir = filepath.Dir(config.ExpandPath(cfg.Secrets.MasterKeyPath))
+		}
 		privPath := config.ExpandPath(cfg.Security.AuditSign.PrivateKeyPath)
+		if privPath == "" && masterDir != "" {
+			privPath = filepath.Join(masterDir, "audit.key")
+		}
 		pubPath := config.ExpandPath(cfg.Security.AuditSign.PublicKeyPath)
-		if privPath == "" && cfg.Observability.AuditLog != "" {
-			privPath = filepath.Join(filepath.Dir(config.ExpandPath(cfg.Secrets.MasterKeyPath)), "audit.key")
-			pubPath = filepath.Join(filepath.Dir(config.ExpandPath(cfg.Secrets.MasterKeyPath)), "audit.pub")
+		if pubPath == "" && masterDir != "" {
+			pubPath = filepath.Join(masterDir, "audit.pub")
 		}
 		auditSigner, err = audit.LoadOrCreateSigner(privPath, pubPath)
 		if err != nil {
@@ -161,8 +196,12 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 		return nil, fmt.Errorf("init detector service: %w", err)
 	}
 
+	socketPath = config.ExpandPath(strings.TrimSpace(socketPath))
 	if socketPath == "" {
-		socketPath = config.ExpandPath(cfg.Server.AdminSocket)
+		socketPath = config.ExpandPath(strings.TrimSpace(cfg.Server.AdminSocket))
+	}
+	if socketPath == "" {
+		socketPath = config.DefaultSocketPath()
 	}
 
 	brokerMgr := broker.NewManager(vault)
@@ -172,6 +211,7 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 		version:     version,
 		configPath:  configPath,
 		socketPath:  socketPath,
+		listenAddr:  cfg.Server.Listen,
 		startTime:   time.Now().UTC(),
 		cfg:         cfg,
 		auditLog:    auditLog,
@@ -215,6 +255,7 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 
 	dlpRedactor, err := dlp.NewRedactor(getCfg, vault)
 	if err != nil {
+		sup.StopAll()
 		_ = detSvc.Close()
 		_ = auditLog.Close()
 		return nil, fmt.Errorf("init dlp redactor: %w", err)
@@ -224,6 +265,7 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 	sessionMgr := session.NewManager(getCfg, detSvc, func(sKey string) {
 		taintStore.ResetSession(sKey)
 	})
+	taintStore.SetProtectedCheck(sessionMgr.IsProtected)
 	hitlGate := hitl.NewGate(getCfg, vault, auditLog, dlpRedactor.RedactText)
 
 	d.dlpRedactor = dlpRedactor
@@ -245,10 +287,12 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 	)
 	muxEngine := multiplexer.New(version, sup, pipeline, getCfg, auditLog)
 	discGuard := discovery.NewGuard(compiler.NewRegistry(), tofuStore)
+	d.discGuard = discGuard
 	muxEngine.SetSecurityHooks(discGuard, hitlGate)
 	muxEngine.SetReasonScrubber(dlpRedactor.RedactText)
 
 	httpHandler := ingress.NewHTTPHandler(getCfg, muxEngine)
+	httpHandler.SetQuarantineCheck(sessionMgr.HasQuarantinedClient)
 
 	mux := http.NewServeMux()
 	httpHandler.Register(mux)
@@ -278,6 +322,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	runCtx, cancelRun := context.WithCancel(sigCtx)
 	defer cancelRun()
 
+	if d.mcpServer != nil {
+		d.mcpServer.BaseContext = func(net.Listener) context.Context {
+			return runCtx
+		}
+	}
+
 	// Listen for SIGHUP to hot-reload outpost.yaml
 	sighup := make(chan os.Signal, 1)
 	signal.Notify(sighup, syscall.SIGHUP)
@@ -294,7 +344,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 				if err := d.Reload(); err != nil {
 					fmt.Fprintf(os.Stderr, "SIGHUP reload failed: %v\n", err)
 				} else {
-					fmt.Printf("Reloaded configuration from %s\n", d.configPath)
+					d.emitLifecycle("reloaded", map[string]any{"config_path": d.configPath}, fmt.Sprintf("Reloaded configuration from %s", d.configPath))
 				}
 			}
 		}
@@ -324,7 +374,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		fmt.Printf("Outpost %s listening on http://%s (control: %s)\n", d.version, d.mcpServer.Addr, d.socketPath)
+		d.emitLifecycle("listening", map[string]any{
+			"version":     d.version,
+			"listen_addr": d.mcpServer.Addr,
+			"socket_path": d.socketPath,
+		}, fmt.Sprintf("Outpost %s listening on http://%s (control: %s)", d.version, d.mcpServer.Addr, d.socketPath))
 		if err := d.mcpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -333,7 +387,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	var runErr error
 	select {
 	case <-sigCtx.Done():
-		fmt.Println("\nShutting down Outpost...")
+		d.emitLifecycle("shutting_down", nil, "\nShutting down Outpost...")
 	case runErr = <-errCh:
 	}
 
@@ -377,22 +431,53 @@ func (d *Daemon) SubscribeAudit(lines int) ([]audit.Event, <-chan audit.Event, f
 	return d.auditLog.Subscribe(lines)
 }
 
+func (d *Daemon) recordAdminAudit(method, upstream, tool string, err error) {
+	if d == nil || d.auditLog == nil {
+		return
+	}
+	verdict := "ALLOW"
+	reason := ""
+	if err != nil {
+		verdict = "ERROR"
+		reason = err.Error()
+		if d.dlpRedactor != nil {
+			reason = d.dlpRedactor.RedactText(reason)
+		}
+	}
+	d.auditLog.Record(audit.Event{
+		Timestamp: time.Now().UTC(),
+		TraceID:   "admin",
+		ClientID:  "operator",
+		Method:    method,
+		Upstream:  upstream,
+		Tool:      tool,
+		Verdict:   verdict,
+		Reason:    reason,
+	})
+}
+
 // StartUpstream implements [control.Controller] by starting the named upstream
 // server.
 func (d *Daemon) StartUpstream(ctx context.Context, name string) error {
-	return d.supervisor.StartUpstream(ctx, name)
+	err := d.supervisor.StartUpstream(ctx, name)
+	d.recordAdminAudit("control/upstream/start", name, "", err)
+	return err
 }
 
 // StopUpstream implements [control.Controller] by stopping the named upstream
 // server.
 func (d *Daemon) StopUpstream(name string) error {
-	return d.supervisor.StopUpstream(name)
+	err := d.supervisor.StopUpstream(name)
+	d.recordAdminAudit("control/upstream/stop", name, "", err)
+	return err
 }
 
 // RestartUpstream implements [control.Controller] by stopping and restarting the
 // named upstream server.
 func (d *Daemon) RestartUpstream(ctx context.Context, name string) error {
-	return d.supervisor.RestartUpstream(ctx, name)
+	err := d.supervisor.RestartUpstream(ctx, name)
+	d.recordAdminAudit("control/upstream/restart", name, "", err)
+	return err
 }
 
 // ListTOFU implements [control.Controller] by returning all recorded TOFU tool
@@ -424,7 +509,10 @@ func (d *Daemon) ApproveTOFU(qualifiedTool string) error {
 	if d.tofuStore == nil {
 		return errors.New("TOFU store is disabled")
 	}
-	return d.tofuStore.Approve(qualifiedTool)
+	err := d.tofuStore.Approve(qualifiedTool)
+	up, tool, _ := strings.Cut(qualifiedTool, "__")
+	d.recordAdminAudit("control/tofu/trust", up, tool, err)
+	return err
 }
 
 // RevokeTOFU implements [control.Controller] by quarantining a TOFU pin
@@ -433,7 +521,10 @@ func (d *Daemon) RevokeTOFU(qualifiedTool string) error {
 	if d.tofuStore == nil {
 		return errors.New("TOFU store is disabled")
 	}
-	return d.tofuStore.Revoke(qualifiedTool)
+	err := d.tofuStore.Revoke(qualifiedTool)
+	up, tool, _ := strings.Cut(qualifiedTool, "__")
+	d.recordAdminAudit("control/tofu/revoke", up, tool, err)
+	return err
 }
 
 // ResetTOFU implements [control.Controller] by clearing recorded TOFU pins for
@@ -442,7 +533,9 @@ func (d *Daemon) ResetTOFU(upstream string) error {
 	if d.tofuStore == nil {
 		return errors.New("TOFU store is disabled")
 	}
-	return d.tofuStore.Reset(upstream)
+	err := d.tofuStore.Reset(upstream)
+	d.recordAdminAudit("control/tofu/reset", upstream, "", err)
+	return err
 }
 
 // ListApprovals implements [control.Controller] by returning currently
@@ -494,15 +587,21 @@ func (d *Daemon) ResetSession(id string) error {
 		return errors.New("session manager unavailable")
 	}
 	if !d.sessionMgr.Reset(id) {
-		return fmt.Errorf("session %q not found", id)
+		err := fmt.Errorf("session %q not found", id)
+		d.recordAdminAudit("control/session/reset", "", id, err)
+		return err
 	}
+	d.recordAdminAudit("control/session/reset", "", id, nil)
 	return nil
 }
 
 // Reload implements [control.Controller] by reloading `outpost.yaml` (enforcing
 // `security.strict_audit_boot` when enabled) and the secrets vault, applying
 // updates atomically under a reload lock to [dlp.Redactor], [hitl.Gate],
-// [broker.Manager], active policy/ingress config, and [supervisor.Supervisor].
+// [broker.Manager], [discovery.Guard] (`InvalidateAll`), active policy/ingress
+// config, and [supervisor.Supervisor], while preserving `server.listen` and
+// `server.admin_socket` (emitting a stderr warning if changed) and recording an
+// admin audit event.
 func (d *Daemon) Reload() error {
 	d.reloadMu.Lock()
 	defer d.reloadMu.Unlock()
@@ -513,6 +612,14 @@ func (d *Daemon) Reload() error {
 	}
 	if err := checkStrictAuditBoot(cfg); err != nil {
 		return err
+	}
+	if d.listenAddr != "" && cfg.Server.Listen != d.listenAddr {
+		fmt.Fprintf(os.Stderr, "reload warning: server.listen change (%q -> %q) requires daemon restart; keeping %q\n", d.listenAddr, cfg.Server.Listen, d.listenAddr)
+		cfg.Server.Listen = d.listenAddr
+	}
+	if d.socketPath != "" && cfg.Server.AdminSocket != "" && config.ExpandPath(strings.TrimSpace(cfg.Server.AdminSocket)) != d.socketPath {
+		fmt.Fprintf(os.Stderr, "reload warning: server.admin_socket change requires daemon restart; keeping %q\n", d.socketPath)
+		cfg.Server.AdminSocket = d.socketPath
 	}
 	vault, err := secrets.OpenVault(
 		config.ExpandPath(cfg.Secrets.MasterKeyPath),
@@ -533,11 +640,15 @@ func (d *Daemon) Reload() error {
 	if d.brokerMgr != nil {
 		d.brokerMgr.SetVault(vault)
 	}
+	if d.discGuard != nil {
+		d.discGuard.InvalidateAll()
+	}
 
 	d.mu.Lock()
 	d.cfg = cfg
 	d.mu.Unlock()
 
 	d.supervisor.Reload(cfg, vault)
+	d.recordAdminAudit("control/reload", "", "", nil)
 	return nil
 }

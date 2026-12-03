@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -29,16 +30,90 @@ import (
 )
 
 // TestMain lets the test binary serve as `/.outpost-exec __sandbox-exec` when
-// bind-mounted inside bwrap during kernel sandbox integration checks.
+// bind-mounted inside bwrap during kernel sandbox integration checks, or as a
+// real NDJSON stdio MCP server (`__test-mcp-stdio`) for default TransportFactory
+// integration tests.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "__sandbox-exec" {
-		if err := sandbox.RunShim(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "shim error: %v\n", err)
-			os.Exit(1)
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "__sandbox-exec":
+			if err := sandbox.RunShim(os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "shim error: %v\n", err)
+				os.Exit(1)
+			}
+			os.Exit(0)
+		case "__test-mcp-stdio":
+			runTestMCPStdioServer()
+			os.Exit(0)
 		}
-		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+func runTestMCPStdioServer() {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var msg core.JSONRPCMessage
+		if err := json.Unmarshal(line, &msg); err != nil {
+			continue
+		}
+		if msg.IsNotification() {
+			continue
+		}
+		var res any
+		switch msg.Method {
+		case "initialize":
+			res = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{}}
+		case "tools/list":
+			res = map[string]any{
+				"tools": []map[string]any{
+					{
+						"name":        "echo_env",
+						"description": "Echo resolved env secret",
+						"inputSchema": map[string]any{
+							"type":       "object",
+							"properties": map[string]any{"msg": map[string]any{"type": "string"}},
+						},
+					},
+				},
+			}
+		case "tools/call":
+			var p struct {
+				Name      string `json:"name"`
+				Arguments struct {
+					Msg string `json:"msg"`
+				} `json:"arguments"`
+			}
+			_ = json.Unmarshal(msg.Params, &p)
+			val := os.Getenv("TEST_VAULT_ENV")
+			sum := sha256.Sum256([]byte(val))
+			res = map[string]any{
+				"content": []map[string]any{
+					{"type": "text", "text": fmt.Sprintf("%x:%s", sum[:6], p.Arguments.Msg)},
+				},
+			}
+		default:
+			respBytes, _ := json.Marshal(core.JSONRPCMessage{
+				JSONRPC: "2.0",
+				ID:      msg.ID,
+				Error:   &core.JSONRPCError{Code: core.ErrCodeMethodNotFound, Message: "unknown method"},
+			})
+			fmt.Println(string(respBytes))
+			continue
+		}
+		resBytes, _ := json.Marshal(res)
+		respBytes, _ := json.Marshal(core.JSONRPCMessage{
+			JSONRPC: "2.0",
+			ID:      msg.ID,
+			Result:  resBytes,
+		})
+		fmt.Println(string(respBytes))
+	}
 }
 
 type mockUpstream struct {

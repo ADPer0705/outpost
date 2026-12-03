@@ -100,7 +100,8 @@ type Multiplexer struct {
 	sessionsMu sync.Mutex
 	sessions   map[transport.UpstreamTransport]*upstreamSession
 
-	syncMu sync.Mutex
+	syncMu    sync.Mutex
+	syncLocks map[string]*sync.Mutex
 }
 
 type upstreamSession struct {
@@ -116,6 +117,7 @@ type upstreamSession struct {
 
 	initMu      sync.Mutex
 	initialized bool
+	initEpoch   uint64
 }
 
 type toolsListResult struct {
@@ -140,7 +142,22 @@ func New(version string, sup *supervisor.Supervisor, pipeline *interceptor.Pipel
 		getConfig:  getConfig,
 		audit:      auditLog,
 		sessions:   make(map[transport.UpstreamTransport]*upstreamSession),
+		syncLocks:  make(map[string]*sync.Mutex),
 	}
+}
+
+func (m *Multiplexer) upstreamSyncLock(upstream string) *sync.Mutex {
+	m.syncMu.Lock()
+	defer m.syncMu.Unlock()
+	if m.syncLocks == nil {
+		m.syncLocks = make(map[string]*sync.Mutex)
+	}
+	mu, ok := m.syncLocks[upstream]
+	if !ok {
+		mu = &sync.Mutex{}
+		m.syncLocks[upstream] = mu
+	}
+	return mu
 }
 
 // SetSecurityHooks attaches optional discovery/TOFU ([ToolGuard]) and HITL
@@ -205,9 +222,10 @@ func (m *Multiplexer) configOrDefault() *config.Config {
 // HandleMessage parses and dispatches one MCP JSON-RPC 2.0 frame for clientID.
 //
 // Called by `internal/ingress` (`HTTPHandler`) on `POST /mcp`. Handles
-// notifications (broadcasting non-`notifications/initialized` frames),
-// `initialize`, `ping`, `tools/list`, and `tools/call`, returning a
-// [core.JSONRPCMessage] response (or `(nil, nil)` for notifications).
+// notifications (broadcasting only `notifications/roots/list_changed` and
+// `notifications/progress`), `initialize`, `ping`, `tools/list`, and
+// `tools/call`, returning a [core.JSONRPCMessage] response (or `(nil, nil)` for
+// notifications).
 func (m *Multiplexer) HandleMessage(ctx context.Context, clientID string, raw json.RawMessage) (*core.JSONRPCMessage, error) {
 	if m == nil {
 		return nil, errors.New("multiplexer is nil")
@@ -224,9 +242,10 @@ func (m *Multiplexer) HandleMessage(ctx context.Context, clientID string, raw js
 		return errResponse(msg.ID, core.ErrCodeInvalidRequest, "invalid request: jsonrpc must be \"2.0\""), nil
 	}
 
-	// JSON-RPC notifications have no ID and expect no response body
+	// JSON-RPC notifications have no ID and expect no response body. Only forward
+	// gateway-safe broadcast notifications (not client-scoped cancellations).
 	if msg.IsNotification() {
-		if msg.Method != "" && msg.Method != "notifications/initialized" && m.supervisor != nil {
+		if (msg.Method == "notifications/roots/list_changed" || msg.Method == "notifications/progress") && m.supervisor != nil {
 			m.supervisor.BroadcastNotification(ctx, raw)
 		}
 		return nil, nil
@@ -409,34 +428,50 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 		StartTime:           time.Now().UTC(),
 	}
 
+	if !hasUpstream {
+		reason := m.scrubReason(fmt.Sprintf("unknown upstream %q", upstreamName))
+		m.recordAudit(callCtx, "DENY", reason)
+		return errResponse(msg.ID, core.ErrCodeInvalidParams, reason), nil
+	}
+
 	tg, aw := m.securityHooks()
 
 	// Ensure compiled tool tier and TOFU pinning exist even if tools/list wasn't called yet.
 	if tg != nil && hasUpstream {
 		tMeta, ok := tg.LookupTool(upstreamName, toolName)
 		if !ok {
-			m.syncMu.Lock()
+			uLock := m.upstreamSyncLock(upstreamName)
+			uLock.Lock()
 			tMeta, ok = tg.LookupTool(upstreamName, toolName)
 			if !ok {
-				_, metas, _ := m.syncUpstreamTools(ctx, cfg, upstreamName)
+				_, metas, syncErr := m.syncUpstreamTools(ctx, cfg, upstreamName)
+				if syncErr != nil {
+					uLock.Unlock()
+					reason := m.scrubReason(syncErr.Error())
+					m.recordAudit(callCtx, "ERROR", reason)
+					return errResponse(msg.ID, core.ErrCodeUpstreamUnavailable, fmt.Sprintf("upstream %q tool discovery failed: %s", upstreamName, reason)), nil
+				}
 				if synced, found := metas[toolName]; found {
 					tMeta = synced
 					ok = true
 				}
 			}
-			m.syncMu.Unlock()
+			uLock.Unlock()
 		}
-		if ok {
-			callCtx.CompiledTier = tMeta.Tier
-			callCtx.ExfilSink = tMeta.ExfilSink
-			if tMeta.LyingHint {
-				callCtx.Labels["lying_hint"] = "true"
-			}
-			if tMeta.Quarantined {
-				reason := m.scrubReason("TOFU rug-pull quarantined: " + tMeta.QuarantineReason)
-				m.recordAudit(callCtx, "DENY", reason)
-				return errResponse(msg.ID, core.ErrCodeTOFURugPull, reason), nil
-			}
+		if !ok {
+			reason := m.scrubReason(fmt.Sprintf("unknown or unverified tool %q on upstream %q", toolName, upstreamName))
+			m.recordAudit(callCtx, "DENY", reason)
+			return errResponse(msg.ID, core.ErrCodeInvalidParams, reason), nil
+		}
+		callCtx.CompiledTier = tMeta.Tier
+		callCtx.ExfilSink = tMeta.ExfilSink
+		if tMeta.LyingHint {
+			callCtx.Labels["lying_hint"] = "true"
+		}
+		if tMeta.Quarantined {
+			reason := m.scrubReason("TOFU rug-pull quarantined: " + tMeta.QuarantineReason)
+			m.recordAudit(callCtx, "DENY", reason)
+			return errResponse(msg.ID, core.ErrCodeTOFURugPull, reason), nil
 		}
 	}
 
@@ -465,10 +500,21 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 		if json.Unmarshal([]byte(cached), &cachedMsg) == nil {
 			cachedMsg.JSONRPC = "2.0"
 			cachedMsg.ID = msg.ID
+			if rDec := m.pipeline.RunResponse(ctx, callCtx, &cachedMsg); rDec.Action == core.ActionDeny {
+				code := rDec.Code
+				if code == 0 {
+					code = core.ErrCodeResponseBlocked
+				}
+				reason := m.scrubReason(rDec.Reason)
+				m.recordAudit(callCtx, "DENY", reason)
+				return errResponse(msg.ID, code, fmt.Sprintf("response blocked: %s", reason)), nil
+			}
 			m.recordAudit(callCtx, "ALLOW", "idempotency-cache-hit")
 			return &cachedMsg, nil
 		}
 	}
+
+	m.pipeline.CommitRequest(callCtx)
 
 	execCtx, cancel := context.WithTimeout(ctx, defaultCallTimeout)
 	defer cancel()
@@ -496,7 +542,7 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 	upstreamResp.JSONRPC = "2.0"
 	upstreamResp.ID = msg.ID
 
-	// Post-execution interceptors (Sanitization -> DLP -> Taint Extraction -> Risk FSM)
+	// Post-execution interceptors (Sanitizer -> DLP -> Session Risk FSM -> Taint Extraction -> RateLimit)
 	if rDec := m.pipeline.RunResponse(ctx, callCtx, &upstreamResp); rDec.Action == core.ActionDeny {
 		code := rDec.Code
 		if code == 0 {
@@ -562,15 +608,18 @@ func (m *Multiplexer) acquireSession(ctx context.Context, upstreamName string) (
 	}
 
 	m.sessionsMu.Lock()
-	// Prune closed sessions lazily
-	for k := range m.sessions {
-		select {
-		case <-k.Done():
+	// Prune closed sessions for stale transports lazily; keep a closed session
+	// matching the current tr so we reject calls until supervisor clears it.
+	for k, s := range m.sessions {
+		if k != tr && s.isClosed() {
 			delete(m.sessions, k)
-		default:
 		}
 	}
 	sess, exists := m.sessions[tr]
+	if exists && sess.isClosed() {
+		m.sessionsMu.Unlock()
+		return nil, fmt.Errorf("upstream %q transport closed", upstreamName)
+	}
 	if !exists {
 		sess = &upstreamSession{
 			name:    upstreamName,
@@ -648,8 +697,11 @@ func (s *upstreamSession) ensureInitialized(ctx context.Context, version string)
 		"jsonrpc": "2.0",
 		"method":  "notifications/initialized",
 	})
-	_ = s.tr.Send(ctx, notif)
+	if err := s.tr.Send(ctx, notif); err != nil {
+		return fmt.Errorf("mcp initialized notification: %w", err)
+	}
 	s.initialized = true
+	s.initEpoch++
 	return nil
 }
 
@@ -704,16 +756,33 @@ func (s *upstreamSession) readLoop() {
 	s.pendingMu.Unlock()
 }
 
-func (s *upstreamSession) resetInit() {
+func (s *upstreamSession) isClosed() bool {
+	s.pendingMu.Lock()
+	closed := s.closed
+	s.pendingMu.Unlock()
+	return closed
+}
+
+func (s *upstreamSession) currentInitEpoch() uint64 {
 	s.initMu.Lock()
-	s.initialized = false
+	epoch := s.initEpoch
+	s.initMu.Unlock()
+	return epoch
+}
+
+func (s *upstreamSession) resetInit(expectedEpoch uint64) {
+	s.initMu.Lock()
+	if s.initEpoch == expectedEpoch {
+		s.initialized = false
+	}
 	s.initMu.Unlock()
 }
 
 func (s *upstreamSession) roundTripWithRetry(ctx context.Context, version, method string, params any) (core.JSONRPCMessage, error) {
+	epoch := s.currentInitEpoch()
 	resp, err := s.roundTrip(ctx, method, params)
 	if errors.Is(err, transport.ErrSessionExpired) {
-		s.resetInit()
+		s.resetInit(epoch)
 		if initErr := s.ensureInitialized(ctx, version); initErr != nil {
 			return core.JSONRPCMessage{}, initErr
 		}

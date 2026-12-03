@@ -136,15 +136,18 @@ func (m *Manager) PrepareCommand(upstream string, cfg config.UpstreamConfig) (
 
 	useLandlock := config.BoolVal(cfg.Sandbox.Landlock, true) && LandlockABIVersion() > 0
 	hasLimits := cfg.Sandbox.MemoryMaxMB > 0 || cfg.Sandbox.MaxOpenFiles > 0
+	needsShim := useLandlock || hasEgressProxy || hasLimits
+	hasShimExe := strings.TrimSpace(shimExe) != ""
 
-	if useLandlock || hasEgressProxy || hasLimits {
-		if strings.TrimSpace(shimExe) == "" {
-			for _, f := range extraFiles {
-				_ = f.Close()
-			}
-			cleanup()
-			return nil, nil, nil, nil, nil, errors.New("sandbox shim executable path unavailable")
+	if needsShim && !hasShimExe {
+		for _, f := range extraFiles {
+			_ = f.Close()
 		}
+		cleanup()
+		return nil, nil, nil, nil, nil, errors.New("sandbox shim executable path unavailable")
+	}
+
+	if hasShimExe {
 		extraBwrapArgs = append(extraBwrapArgs, "--ro-bind", shimExe, ContainerShimPath)
 
 		var shimFlags []string
@@ -290,13 +293,21 @@ func runWithLocalEgressBridge(egressSock, targetCmd string, targetArgs []string)
 	defer ln.Close()
 
 	proxyURL := "http://" + ln.Addr().String()
+	sem := make(chan struct{}, egressMaxConns)
 	go func() {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
+			select {
+			case sem <- struct{}{}:
+			default:
+				_ = c.Close()
+				continue
+			}
 			go func(client net.Conn) {
+				defer func() { <-sem }()
 				defer client.Close()
 				up, err := net.DialTimeout("unix", egressSock, 5*time.Second)
 				if err != nil {

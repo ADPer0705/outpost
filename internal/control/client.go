@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	maxErrorBodyBytes = 64 * 1024
+	maxErrorBodyBytes  = 64 * 1024
 	// Matches internal/audit's 4 MiB scanner ceiling so large audit events do not fail with bufio.ErrTooLong.
-	maxAuditLineBytes = 4 * 1024 * 1024
+	maxAuditLineBytes  = 4 * 1024 * 1024
+	defaultRPCTimeout  = 10 * time.Second
+	lifecycleRPCTimeout = 60 * time.Second
 )
 
 // Client talks to a running Outpost daemon's [Server] over its local Unix
@@ -39,8 +41,10 @@ func noRedirects(*http.Request, []*http.Request) error {
 }
 
 // NewClient returns a [Client] configured to dial socketPath over Unix domain
-// sockets with a 10-second timeout for unary control-plane RPCs and redirects
-// disabled.
+// sockets with redirects disabled. Its underlying `http.Client.Timeout` is set
+// to 60 seconds (`lifecycleRPCTimeout`), while per-request contexts enforce 10
+// seconds (`defaultRPCTimeout`) for standard unary RPCs and 60 seconds for
+// lifecycle RPCs (`UpstreamAction`, `Reload`).
 //
 // Used throughout `internal/cli` with `GlobalOpts.SocketPath`.
 func NewClient(socketPath string) *Client {
@@ -54,7 +58,7 @@ func NewClient(socketPath string) *Client {
 		socketPath: socketPath,
 		httpClient: &http.Client{
 			Transport:     transport,
-			Timeout:       10 * time.Second,
+			Timeout:       lifecycleRPCTimeout,
 			CheckRedirect: noRedirects,
 		},
 	}
@@ -99,7 +103,7 @@ func (c *Client) UpstreamAction(name, action string) error {
 	if strings.TrimSpace(action) == "" {
 		return errors.New("upstream action is required")
 	}
-	return c.do(http.MethodPost, fmt.Sprintf("/v1/upstreams/%s/%s", url.PathEscape(name), url.PathEscape(action)), nil)
+	return c.doJSONWithTimeout(http.MethodPost, fmt.Sprintf("/v1/upstreams/%s/%s", url.PathEscape(name), url.PathEscape(action)), nil, nil, lifecycleRPCTimeout)
 }
 
 // Reload requests a live configuration and vault secret reload in the running
@@ -107,10 +111,14 @@ func (c *Client) UpstreamAction(name, action string) error {
 //
 // Used by `internal/cli` (`outpost reload`).
 func (c *Client) Reload() error {
-	return c.do(http.MethodPost, "/v1/reload", nil)
+	return c.doJSONWithTimeout(http.MethodPost, "/v1/reload", nil, nil, lifecycleRPCTimeout)
 }
 
 func (c *Client) doJSON(method, path string, body any, out any) error {
+	return c.doJSONWithTimeout(method, path, body, out, defaultRPCTimeout)
+}
+
+func (c *Client) doJSONWithTimeout(method, path string, body any, out any, timeout time.Duration) error {
 	if c == nil || c.httpClient == nil {
 		return errors.New("control client is nil")
 	}
@@ -122,7 +130,9 @@ func (c *Client) doJSON(method, path string, body any, out any) error {
 		}
 		r = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, "http://outpost.local"+path, r)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, "http://outpost.local"+path, r)
 	if err != nil {
 		return err
 	}
@@ -296,7 +306,7 @@ func (c *Client) StreamAudit(ctx context.Context, lines int, follow bool, onEven
 		}
 		var ev audit.Event
 		if err := json.Unmarshal(line, &ev); err != nil {
-			continue
+			return fmt.Errorf("decode audit event: %w", err)
 		}
 		if err := onEvent(ev); err != nil {
 			return err

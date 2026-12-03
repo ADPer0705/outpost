@@ -138,6 +138,9 @@ func (t *StreamableHTTPTransport) Start(_ context.Context) error {
 			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 				return fmt.Errorf("disallowed redirect scheme %q", req.URL.Scheme)
 			}
+			if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+				return errors.New("refusing https to http redirect downgrade")
+			}
 			if len(via) > 0 && !sameOrigin(via[0].URL, req.URL) {
 				req.Header.Del("Authorization")
 				req.Header.Del("Mcp-Session-Id")
@@ -174,7 +177,8 @@ func sameOrigin(a, b *url.URL) bool {
 //
 // Tracks `Mcp-Session-Id` across requests, returns [ErrSessionExpired] on
 // HTTP 404 when a session ID was sent, rejects JSON bodies exceeding
-// `maxJSONRPCFrameSize` (10 MiB), and aborts cleanly if [Close] is called.
+// `maxJSONRPCFrameSize` (10 MiB), and aborts cleanly if
+// [StreamableHTTPTransport.Close] is called.
 func (t *StreamableHTTPTransport) Send(ctx context.Context, msg json.RawMessage) error {
 	t.mu.RLock()
 	if t.closed {
@@ -235,10 +239,13 @@ func (t *StreamableHTTPTransport) Send(ctx context.Context, msg json.RawMessage)
 		t.sessionMu.Unlock()
 	}
 
-	// Session expired on remote server; clear so caller/next handshake can re-init.
+	// Session expired on remote server; clear only if another goroutine has not
+	// already re-initialized and replaced sid.
 	if resp.StatusCode == http.StatusNotFound && sid != "" {
 		t.sessionMu.Lock()
-		t.sessionID = ""
+		if t.sessionID == sid {
+			t.sessionID = ""
+		}
 		t.sessionMu.Unlock()
 		return ErrSessionExpired
 	}
@@ -265,10 +272,17 @@ func (t *StreamableHTTPTransport) Send(ctx context.Context, msg json.RawMessage)
 		return fmt.Errorf("response body exceeds max frame size (%d bytes)", maxJSONRPCFrameSize)
 	}
 	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) > 0 && json.Valid(trimmed) {
-		return t.emit(reqCtx, json.RawMessage(trimmed))
+	if len(trimmed) == 0 {
+		return nil
 	}
-	return nil
+	if !json.Valid(trimmed) {
+		snippet := string(trimmed)
+		if len(snippet) > 256 {
+			snippet = snippet[:256]
+		}
+		return fmt.Errorf("invalid JSON in upstream HTTP %d response: %s", resp.StatusCode, snippet)
+	}
+	return t.emit(reqCtx, json.RawMessage(trimmed))
 }
 
 func (t *StreamableHTTPTransport) emit(ctx context.Context, raw json.RawMessage) error {
@@ -319,6 +333,13 @@ func (t *StreamableHTTPTransport) consumeSSE(ctx context.Context, r io.Reader) e
 		}
 		chunk := strings.TrimPrefix(line, "data:")
 		chunk = strings.TrimPrefix(chunk, " ")
+		extra := len(chunk)
+		if len(dataBuf) > 0 {
+			extra++
+		}
+		if len(dataBuf)+extra > maxJSONRPCFrameSize {
+			return fmt.Errorf("SSE event exceeds max frame size (%d bytes)", maxJSONRPCFrameSize)
+		}
 		if len(dataBuf) > 0 {
 			dataBuf = append(dataBuf, '\n')
 		}
@@ -364,12 +385,13 @@ func (t *StreamableHTTPTransport) PID() int {
 }
 
 // Close cancels in-flight HTTP requests, closes idle connections, waits for
-// active Send calls to exit, and closes [Receive] and [Done].
+// active Send calls to exit, and closes [StreamableHTTPTransport.Receive] and
+// [StreamableHTTPTransport.Done].
 //
 // In the proxy, `internal/supervisor` calls Close during shutdown, upstream
 // reload, or restart.
 //
-// Idempotent and safe to call concurrently with [Send].
+// Idempotent and safe to call concurrently with [StreamableHTTPTransport.Send].
 func (t *StreamableHTTPTransport) Close() error {
 	t.closeOnce.Do(func() {
 		t.mu.Lock()

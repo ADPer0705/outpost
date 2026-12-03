@@ -27,8 +27,9 @@
 //
 // [Multiplexer.HandleMessage] handles:
 //   - `initialize` and `ping`: answered directly by the gateway (`2024-11-05`).
-//   - Notifications (no ID): non-empty methods other than
-//     `notifications/initialized` are broadcast via `Supervisor`.
+//   - Notifications (no ID): only `notifications/roots/list_changed` and
+//     `notifications/progress` are broadcast via `Supervisor` (all other
+//     notifications are ignored).
 //   - `tools/list`: fans out across all configured upstreams in parallel, runs
 //     `ToolGuard.InspectDiscoveredTools` (sanitization, risk compilation, TOFU
 //     pinning), hides quarantined tools, filters per-client access with

@@ -14,7 +14,8 @@ import (
 // only when:
 //   - `r.Host` is non-empty and matches either an entry in allowedHosts
 //     (case-insensitive) or a loopback host (`localhost`, `127.0.0.1`, `::1`)
-//     whose port (if present in both `r.Host` and listenAddr) matches listenAddr;
+//     whose port matches listenAddr's port whenever listenAddr specifies one
+//     (except omitting the port is allowed when listenAddr uses port 80 or 443);
 //   - any supplied `Origin` header matches an exact case-insensitive entry (or
 //     `"*"`) in allowedOrigins. Requests omitting `Origin` (e.g., CLI/native
 //     MCP clients) are allowed.
@@ -71,7 +72,7 @@ func isAllowedHost(host, listenAddr string, extraAllowed []string) bool {
 	if !isLoopbackName {
 		return false
 	}
-	if port != "" && reqPort != "" && reqPort != port {
+	if port != "" && reqPort != port && !(reqPort == "" && (port == "80" || port == "443")) {
 		return false
 	}
 	return true

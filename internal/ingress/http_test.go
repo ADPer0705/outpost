@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -395,4 +396,50 @@ func TestIngressConcurrentRequests(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func TestIngressMaxSessionsEviction(t *testing.T) {
+	h, tok1, _ := setupTestIngress(t)
+	now := time.Unix(1_700_000_000, 0)
+	h.now = func() time.Time { return now }
+
+	sm := http.NewServeMux()
+	h.Register(sm)
+
+	post := func(sid, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(body))
+		req.Host = "127.0.0.1:8080"
+		req.Header.Set("Authorization", "Bearer "+tok1)
+		if sid != "" {
+			req.Header.Set("Mcp-Session-Id", sid)
+		}
+		rec := httptest.NewRecorder()
+		sm.ServeHTTP(rec, req)
+		return rec
+	}
+
+	sids := make([]string, 0, maxIngressSessions+1)
+	for i := 0; i < maxIngressSessions+1; i++ {
+		now = now.Add(time.Millisecond)
+		rec := post("", fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"initialize","params":{}}`, i+1))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("initialize %d failed: %d", i, rec.Code)
+		}
+		sids = append(sids, rec.Header().Get("Mcp-Session-Id"))
+	}
+
+	h.sessMu.Lock()
+	nSessions := len(h.sessions)
+	h.sessMu.Unlock()
+	if nSessions != maxIngressSessions {
+		t.Fatalf("expected ingress sessions capped at %d, got %d", maxIngressSessions, nSessions)
+	}
+
+	// Earliest session (sids[0]) was evicted -> 404; newest session remains valid -> 200.
+	if rec := post(sids[0], `{"jsonrpc":"2.0","id":1,"method":"ping"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("expected earliest evicted session to return 404, got %d", rec.Code)
+	}
+	if rec := post(sids[len(sids)-1], `{"jsonrpc":"2.0","id":2,"method":"ping"}`); rec.Code != http.StatusOK {
+		t.Fatalf("expected newest session to return 200, got %d", rec.Code)
+	}
 }

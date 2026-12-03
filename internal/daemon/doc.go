@@ -29,10 +29,10 @@
 //
 // [Daemon.Run] handles `SIGINT`/`SIGTERM` cancellation and `SIGHUP` reloads.
 // [Daemon.Reload] reloads configuration and vault secrets live across
-// [dlp.Redactor], [hitl.Gate], [broker.Manager], `Daemon.cfg`, and
-// [supervisor.Supervisor] without dropping active HTTP/Unix listeners; listen
-// address, socket path, TOFU store, and audit log destinations remain fixed for
-// the lifetime of the process.
+// [dlp.Redactor], [hitl.Gate], [broker.Manager], [discovery.Guard]
+// (`InvalidateAll`), `Daemon.cfg`, and [supervisor.Supervisor] without dropping
+// active HTTP/Unix listeners; listen address, socket path, TOFU store, and
+// audit log destinations remain fixed for the lifetime of the process.
 //
 // # Concurrency and contributor notes
 //

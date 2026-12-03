@@ -18,11 +18,17 @@ import (
 	"github.com/ADPer0705/outpost/internal/core"
 	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/ADPer0705/outpost/internal/multiplexer"
+	"golang.org/x/time/rate"
 )
 
 const (
 	defaultMaxIngressBodyBytes = 4 * 1024 * 1024 // 4 MiB
 	sessionIdleTTL             = 30 * time.Minute
+	maxIngressSessions         = 1024
+	maxSessionsPerClient       = 64
+	initRatePerSec             = 2.0
+	initBurst                  = 5
+	maxInitLimiters            = 1024
 )
 
 type activeSession struct {
@@ -42,19 +48,34 @@ type HTTPHandler struct {
 	mux       *multiplexer.Multiplexer
 	now       func() time.Time
 
-	sessMu   sync.Mutex
-	sessions map[string]*activeSession
+	sessMu              sync.Mutex
+	sessions            map[string]*activeSession
+	initLimiters        map[string]*rate.Limiter
+	isClientQuarantined func(clientID string) bool
 }
 
 // NewHTTPHandler constructs an [HTTPHandler] using getConfig for live hot-reloaded
 // server/auth settings and mux to process validated MCP JSON-RPC requests.
 func NewHTTPHandler(getConfig interceptor.ConfigProvider, mux *multiplexer.Multiplexer) *HTTPHandler {
 	return &HTTPHandler{
-		getConfig: getConfig,
-		mux:       mux,
-		now:       time.Now,
-		sessions:  make(map[string]*activeSession),
+		getConfig:    getConfig,
+		mux:          mux,
+		now:          time.Now,
+		sessions:     make(map[string]*activeSession),
+		initLimiters: make(map[string]*rate.Limiter),
 	}
+}
+
+// SetQuarantineCheck attaches a callback reporting whether clientID currently
+// has a quarantined session, blocking fresh `initialize` session resets until
+// an operator runs `outpost session reset`. Nil-receiver safe.
+func (h *HTTPHandler) SetQuarantineCheck(fn func(clientID string) bool) {
+	if h == nil {
+		return
+	}
+	h.sessMu.Lock()
+	h.isClientQuarantined = fn
+	h.sessMu.Unlock()
 }
 
 // Register mounts `GET /healthz`, `GET /mcp`, and `POST /mcp` onto serveMux.
@@ -153,8 +174,25 @@ func (h *HTTPHandler) handleMCP(w http.ResponseWriter, r *http.Request) {
 
 	sessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
 	if msg.Method == "initialize" {
-		sessionID = h.mintSession(clientID)
-		w.Header().Set("Mcp-Session-Id", sessionID)
+		if h.hasQuarantinedClient(clientID) {
+			writeJSONRPC(w, http.StatusForbidden, strictErr(safeID(msg.ID), core.ErrCodeAuthOrPolicy, "client has a quarantined session; run 'outpost session reset' before initializing a new session"))
+			return
+		}
+		if !h.allowInitialize(clientID) {
+			writeJSONRPC(w, http.StatusTooManyRequests, strictErr(safeID(msg.ID), core.ErrCodeRateOrLoop, "initialize rate limit exceeded"))
+			return
+		}
+		if sessionID != "" && h.validateSession(sessionID, clientID) {
+			w.Header().Set("Mcp-Session-Id", sessionID)
+		} else {
+			var minted bool
+			sessionID, minted = h.mintSession(clientID)
+			if !minted {
+				writeJSONRPC(w, http.StatusTooManyRequests, strictErr(safeID(msg.ID), core.ErrCodeRateOrLoop, "too many active sessions"))
+				return
+			}
+			w.Header().Set("Mcp-Session-Id", sessionID)
+		}
 	} else if sessionID != "" {
 		if !h.validateSession(sessionID, clientID) {
 			writeJSONRPC(w, http.StatusNotFound, strictErr(safeID(msg.ID), core.ErrCodeAuthOrPolicy, "unknown or unauthorized Mcp-Session-Id"))
@@ -204,7 +242,35 @@ func (h *HTTPHandler) nowTime() time.Time {
 	return time.Now()
 }
 
-func (h *HTTPHandler) mintSession(clientID string) string {
+func (h *HTTPHandler) hasQuarantinedClient(clientID string) bool {
+	h.sessMu.Lock()
+	fn := h.isClientQuarantined
+	h.sessMu.Unlock()
+	return fn != nil && fn(clientID)
+}
+
+func (h *HTTPHandler) allowInitialize(clientID string) bool {
+	now := h.nowTime()
+	h.sessMu.Lock()
+	defer h.sessMu.Unlock()
+	if h.initLimiters == nil {
+		h.initLimiters = make(map[string]*rate.Limiter)
+	}
+	lim, ok := h.initLimiters[clientID]
+	if !ok {
+		if len(h.initLimiters) >= maxInitLimiters {
+			for k := range h.initLimiters {
+				delete(h.initLimiters, k)
+				break
+			}
+		}
+		lim = rate.NewLimiter(rate.Limit(initRatePerSec), initBurst)
+		h.initLimiters[clientID] = lim
+	}
+	return lim.AllowN(now, 1)
+}
+
+func (h *HTTPHandler) mintSession(clientID string) (string, bool) {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	sid := hex.EncodeToString(b)
@@ -220,11 +286,37 @@ func (h *HTTPHandler) mintSession(clientID string) string {
 			delete(h.sessions, k)
 		}
 	}
+
+	var (
+		clientCount      int
+		clientOldestKey  string
+		clientOldestTime time.Time
+	)
+	for k, s := range h.sessions {
+		if s.clientID != clientID {
+			continue
+		}
+		clientCount++
+		if clientOldestKey == "" || s.lastSeen.Before(clientOldestTime) {
+			clientOldestKey = k
+			clientOldestTime = s.lastSeen
+		}
+	}
+
+	if clientCount >= maxSessionsPerClient || len(h.sessions) >= maxIngressSessions {
+		if clientOldestKey == "" {
+			return "", false
+		}
+		delete(h.sessions, clientOldestKey)
+		if len(h.sessions) >= maxIngressSessions {
+			return "", false
+		}
+	}
 	h.sessions[sid] = &activeSession{
 		clientID: clientID,
 		lastSeen: now,
 	}
-	return sid
+	return sid, true
 }
 
 func (h *HTTPHandler) validateSession(sessionID, clientID string) bool {
@@ -283,10 +375,11 @@ func isHex(s string) bool {
 }
 
 func (h *HTTPHandler) authenticate(cfg *config.Config, authHeader string) (string, bool) {
-	if cfg == nil || !strings.HasPrefix(authHeader, "Bearer ") {
+	const prefix = "Bearer "
+	if cfg == nil || len(authHeader) < len(prefix) || !strings.EqualFold(authHeader[:len(prefix)], prefix) {
 		return "", false
 	}
-	token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+	token := strings.TrimSpace(authHeader[len(prefix):])
 	if token == "" {
 		return "", false
 	}
@@ -294,12 +387,15 @@ func (h *HTTPHandler) authenticate(cfg *config.Config, authHeader string) (strin
 	sum := sha256.Sum256([]byte(token))
 	presented := "sha256:" + hex.EncodeToString(sum[:])
 
+	var matchedID string
+	matched := false
 	for _, c := range cfg.Auth.Clients {
-		if subtle.ConstantTimeCompare([]byte(c.TokenHash), []byte(presented)) == 1 {
-			return c.ID, true
+		if subtle.ConstantTimeCompare([]byte(c.TokenHash), []byte(presented)) == 1 && !matched {
+			matchedID = c.ID
+			matched = true
 		}
 	}
-	return "", false
+	return matchedID, matched
 }
 
 func writeJSONRPC(w http.ResponseWriter, status int, msg *core.JSONRPCMessage) {

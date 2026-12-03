@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -19,9 +20,10 @@ import (
 )
 
 const (
-	egressReadHeaderTimeout = 15 * time.Second
-	egressConnectDialTimout = 15 * time.Second
-	egressHTTPTimeout       = 30 * time.Second
+	egressReadHeaderTimeout  = 15 * time.Second
+	egressConnectDialTimeout = 15 * time.Second
+	egressHTTPTimeout        = 30 * time.Second
+	egressMaxConns           = 128
 )
 
 // EgressProxy listens on a host-side Unix domain socket bind-mounted inside a
@@ -43,6 +45,9 @@ type EgressProxy struct {
 	auditLog       *audit.Logger
 
 	ln          net.Listener
+	sem         chan struct{}
+	serveDone   chan struct{}
+	connWG      sync.WaitGroup
 	mu          sync.Mutex
 	closed      bool
 	activeConns map[net.Conn]struct{}
@@ -103,6 +108,8 @@ func StartEgressProxy(upstream string, allowedDomains []string, allowLoopback bo
 		},
 		auditLog:    auditLog,
 		ln:          ln,
+		sem:         make(chan struct{}, egressMaxConns),
+		serveDone:   make(chan struct{}),
 		activeConns: make(map[net.Conn]struct{}),
 	}
 
@@ -156,12 +163,16 @@ func (p *EgressProxy) Close() error {
 		clear(p.activeConns)
 		p.mu.Unlock()
 
-		for _, c := range conns {
-			_ = c.Close()
-		}
 		if p.ln != nil {
 			err = p.ln.Close()
 		}
+		for _, c := range conns {
+			_ = c.Close()
+		}
+		if p.serveDone != nil {
+			<-p.serveDone
+		}
+		p.connWG.Wait()
 		if p.httpTr != nil {
 			p.httpTr.CloseIdleConnections()
 		}
@@ -195,12 +206,27 @@ func (p *EgressProxy) untrackConn(c net.Conn) {
 }
 
 func (p *EgressProxy) serve() {
+	if p.serveDone != nil {
+		defer close(p.serveDone)
+	}
 	for {
 		conn, err := p.ln.Accept()
 		if err != nil {
 			return
 		}
-		go p.handleConn(conn)
+		select {
+		case p.sem <- struct{}{}:
+		default:
+			_, _ = io.WriteString(conn, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n")
+			_ = conn.Close()
+			continue
+		}
+		p.connWG.Add(1)
+		go func(c net.Conn) {
+			defer p.connWG.Done()
+			defer func() { <-p.sem }()
+			p.handleConn(c)
+		}(conn)
 	}
 }
 
@@ -223,6 +249,13 @@ func (p *EgressProxy) handleConn(client net.Conn) {
 	defer req.Body.Close()
 
 	targetHost, targetAddr := extractTarget(req)
+	if req.Host != "" && req.URL != nil && req.URL.Host != "" {
+		if !authoritiesMatch(req.Host, req.URL.Host) {
+			p.recordDeny(targetHost, "mismatched Host header and request URL")
+			writeProxyForbidden(client)
+			return
+		}
+	}
 	if targetHost == "" || !p.isDomainAllowed(targetHost) {
 		p.recordDeny(targetHost, "domain not in sandbox.allowed_domains")
 		writeProxyForbidden(client)
@@ -230,12 +263,21 @@ func (p *EgressProxy) handleConn(client net.Conn) {
 	}
 
 	if req.Method == http.MethodConnect {
-		dialCtx, cancel := context.WithTimeout(context.Background(), egressConnectDialTimout)
+		if !p.isConnectAllowed(targetHost, targetAddr) {
+			p.recordDeny(targetHost, fmt.Sprintf("CONNECT port to %s not allowed", targetAddr))
+			writeProxyForbidden(client)
+			return
+		}
+		dialCtx, cancel := context.WithTimeout(context.Background(), egressConnectDialTimeout)
 		upstreamConn, err := p.dialer.DialContext(dialCtx, "tcp", targetAddr)
 		cancel()
 		if err != nil {
-			p.recordDeny(targetHost, err.Error())
-			_, _ = io.WriteString(client, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+			if errors.Is(err, transport.ErrSSRFBlocked) {
+				p.recordDeny(targetHost, err.Error())
+				writeProxyForbidden(client)
+			} else {
+				_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+			}
 			return
 		}
 		if !p.trackConn(upstreamConn) {
@@ -275,13 +317,6 @@ func (p *EgressProxy) handleConn(client net.Conn) {
 		writeProxyForbidden(client)
 		return
 	}
-	if req.Host != "" && req.URL != nil && req.URL.Host != "" {
-		if normalizeHost(req.Host) != normalizeHost(req.URL.Host) {
-			p.recordDeny(targetHost, "mismatched Host header and request URL")
-			writeProxyForbidden(client)
-			return
-		}
-	}
 
 	// Plain HTTP proxy forwarding
 	ctx, cancel := context.WithTimeout(context.Background(), egressHTTPTimeout)
@@ -298,8 +333,12 @@ func (p *EgressProxy) handleConn(client net.Conn) {
 
 	resp, err := p.httpClient.Do(outReq)
 	if err != nil {
-		p.recordDeny(targetHost, err.Error())
-		_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+		if errors.Is(err, transport.ErrSSRFBlocked) {
+			p.recordDeny(targetHost, err.Error())
+			writeProxyForbidden(client)
+		} else {
+			_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+		}
 		return
 	}
 	defer resp.Body.Close()
@@ -349,6 +388,18 @@ func normalizeHost(hostPort string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
 }
 
+func authoritiesMatch(a, b string) bool {
+	if normalizeHost(a) != normalizeHost(b) {
+		return false
+	}
+	_, portA, errA := net.SplitHostPort(strings.TrimSpace(a))
+	_, portB, errB := net.SplitHostPort(strings.TrimSpace(b))
+	if errA == nil && errB == nil && portA != portB {
+		return false
+	}
+	return true
+}
+
 func closeWrite(c net.Conn) {
 	if cw, ok := c.(interface{ CloseWrite() error }); ok {
 		_ = cw.CloseWrite()
@@ -359,9 +410,10 @@ func closeWrite(c net.Conn) {
 
 func extractTarget(req *http.Request) (host string, addr string) {
 	if req.Method == http.MethodConnect {
-		addr = req.Host
-		if addr == "" && req.URL != nil {
+		if req.URL != nil && req.URL.Host != "" {
 			addr = req.URL.Host
+		} else {
+			addr = req.Host
 		}
 		h, _, err := net.SplitHostPort(addr)
 		if err != nil {
@@ -388,28 +440,75 @@ func extractTarget(req *http.Request) (host string, addr string) {
 	return strings.ToLower(h), hostPort
 }
 
+func matchDomainPattern(host, patHost string) bool {
+	if patHost == "" {
+		return false
+	}
+	if strings.HasPrefix(patHost, "*.") {
+		suffix := patHost[1:] // ".example.com"
+		return strings.HasSuffix(host, suffix) && len(host) > len(suffix)
+	}
+	return patHost == host
+}
+
+func splitDomainRule(raw string) (hostPattern, port string) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return "", ""
+	}
+	if h, p, err := net.SplitHostPort(trimmed); err == nil {
+		return strings.TrimSuffix(strings.Trim(h, "[]"), "."), strings.TrimSpace(p)
+	}
+	return strings.TrimSuffix(strings.Trim(trimmed, "[]"), "."), ""
+}
+
 func (p *EgressProxy) isDomainAllowed(host string) bool {
 	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
 	if h == "" {
 		return false
 	}
 	for _, pat := range p.allowedDomains {
-		pat = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pat), "."))
-		if pat == "" {
-			continue
-		}
-		if strings.HasPrefix(pat, "*.") {
-			suffix := pat[1:] // ".example.com"
-			if strings.HasSuffix(h, suffix) && len(h) > len(suffix) {
-				return true
-			}
-			continue
-		}
-		if pat == h {
+		patHost, _ := splitDomainRule(pat)
+		if matchDomainPattern(h, patHost) {
 			return true
 		}
 	}
 	return false
+}
+
+func (p *EgressProxy) isConnectAllowed(targetHost, targetAddr string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(targetHost), "."))
+	if h == "" {
+		return false
+	}
+	_, port, err := net.SplitHostPort(targetAddr)
+	if err != nil || port == "" {
+		port = "443"
+	}
+	for _, pat := range p.allowedDomains {
+		patHost, patPort := splitDomainRule(pat)
+		if patPort != "" && matchDomainPattern(h, patHost) && patPort == port {
+			return true
+		}
+	}
+	if !p.isDomainAllowed(h) {
+		return false
+	}
+	if port == "443" {
+		return true
+	}
+	if p.dialer != nil && p.dialer.AllowLoopback && isEgressLoopbackHost(h) {
+		return true
+	}
+	return false
+}
+
+func isEgressLoopbackHost(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (p *EgressProxy) recordDeny(host, reason string) {

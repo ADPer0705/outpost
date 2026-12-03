@@ -3,6 +3,7 @@ package multiplexer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -569,4 +570,275 @@ func TestMultiplexer_ClosedSessionRoundTripAndNilSafety(t *testing.T) {
 	if r, err := emptyMux.HandleMessage(context.Background(), "c", json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"a__b"}}`)); err != nil || r.Error == nil || r.Error.Code != core.ErrCodeUpstreamUnavailable {
 		t.Fatalf("expected -32002 with nil supervisor, got r=%+v err=%v", r, err)
 	}
+}
+
+type failingToolsListTransport struct {
+	fakeMCPServer
+}
+
+func (f *failingToolsListTransport) Send(_ context.Context, raw json.RawMessage) error {
+	var msg core.JSONRPCMessage
+	if err := json.Unmarshal(raw, &msg); err != nil || msg.IsNotification() {
+		return nil
+	}
+	var resp core.JSONRPCMessage
+	switch msg.Method {
+	case "initialize":
+		resBytes, _ := json.Marshal(map[string]any{"protocolVersion": mcpProtocolVersion, "capabilities": map[string]any{}})
+		resp = core.JSONRPCMessage{JSONRPC: "2.0", ID: msg.ID, Result: resBytes}
+	case "tools/list":
+		resp = core.JSONRPCMessage{JSONRPC: "2.0", ID: msg.ID, Error: &core.JSONRPCError{Code: -32000, Message: "list failed"}}
+	}
+	b, _ := json.Marshal(resp)
+	f.recvCh <- b
+	return nil
+}
+
+func TestMultiplexer_ToolsCallFailClosedOnSyncErrorAndUnknownTool(t *testing.T) {
+	t.Run("sync_error_fails_closed", func(t *testing.T) {
+		cfg := &config.Config{
+			Auth: config.AuthConfig{Clients: []config.ClientConfig{{ID: "c1", PolicyProfile: "p1"}}},
+			Upstreams: map[string]config.UpstreamConfig{
+				"alpha": {Transport: "stdio", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}},
+			},
+			Policies: map[string]config.PolicyProfile{"p1": {Default: "allow"}},
+		}
+		sup := supervisor.New(cfg, nil, func(string, map[string]string, map[string]string) (transport.UpstreamTransport, error) {
+			return &failingToolsListTransport{fakeMCPServer: *newFakeMCPServer()}, nil
+		})
+		defer sup.StopAll()
+
+		getCfg := func() *config.Config { return cfg }
+		mux := New("test", sup, interceptor.NewPipeline(interceptor.NewPolicyInterceptor(getCfg)), getCfg, nil)
+		mux.SetSecurityHooks(&fakeToolGuard{}, nil)
+
+		resp, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"alpha__echo"}}`))
+		if err != nil {
+			t.Fatalf("HandleMessage err: %v", err)
+		}
+		if resp == nil || resp.Error == nil || resp.Error.Code != core.ErrCodeUpstreamUnavailable {
+			t.Fatalf("expected fail-closed ErrCodeUpstreamUnavailable (-32002), got %+v", resp)
+		}
+	})
+
+	t.Run("unknown_tool_after_sync_fails_closed", func(t *testing.T) {
+		cfg := &config.Config{
+			Auth: config.AuthConfig{Clients: []config.ClientConfig{{ID: "c1", PolicyProfile: "p1"}}},
+			Upstreams: map[string]config.UpstreamConfig{
+				"alpha": {Transport: "stdio", Lifecycle: config.LifecycleConfig{Mode: "on_demand"}},
+			},
+			Policies: map[string]config.PolicyProfile{"p1": {Default: "allow"}},
+		}
+		srv := newFakeMCPServer()
+		sup := supervisor.New(cfg, nil, func(string, map[string]string, map[string]string) (transport.UpstreamTransport, error) {
+			return srv, nil
+		})
+		defer sup.StopAll()
+
+		getCfg := func() *config.Config { return cfg }
+		mux := New("test", sup, interceptor.NewPipeline(interceptor.NewPolicyInterceptor(getCfg)), getCfg, nil)
+		mux.SetSecurityHooks(&fakeToolGuard{}, nil)
+
+		resp, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"alpha__not_listed"}}`))
+		if err != nil {
+			t.Fatalf("HandleMessage err: %v", err)
+		}
+		if resp == nil || resp.Error == nil || resp.Error.Code != core.ErrCodeInvalidParams {
+			t.Fatalf("expected fail-closed ErrCodeInvalidParams (-32602), got %+v", resp)
+		}
+	})
+}
+
+type crashableTransport struct {
+	*fakeMCPServer
+	doneCalls atomic.Int32
+}
+
+func newCrashableTransport() *crashableTransport {
+	return &crashableTransport{fakeMCPServer: newFakeMCPServer()}
+}
+
+func (c *crashableTransport) Done() <-chan error {
+	c.doneCalls.Add(1)
+	return c.doneCh
+}
+
+func (c *crashableTransport) crash(err error) {
+	c.closeOnce.Do(func() {
+		c.doneCh <- err
+		close(c.recvCh)
+		close(c.doneCh)
+	})
+}
+
+func TestMultiplexer_SupervisorCrashRecoveryRace(t *testing.T) {
+	t.Run("concurrent_beta_acquire_during_alpha_crash_recovers", func(t *testing.T) {
+		cfg := &config.Config{
+			Auth: config.AuthConfig{Clients: []config.ClientConfig{{ID: "c1", PolicyProfile: "allow-all"}}},
+			Upstreams: map[string]config.UpstreamConfig{
+				"alpha": {
+					Transport: "stdio",
+					Lifecycle: config.LifecycleConfig{Mode: "eager", MaxRestarts: 3, RestartWindow: "1m"},
+				},
+				"beta": {
+					Transport: "stdio",
+					Lifecycle: config.LifecycleConfig{Mode: "eager", MaxRestarts: 3, RestartWindow: "1m"},
+				},
+			},
+			Policies: map[string]config.PolicyProfile{"allow-all": {Default: "allow"}},
+		}
+
+		var mu sync.Mutex
+		var alphaTransports []*crashableTransport
+		sup := supervisor.New(cfg, nil, func(name string, _, _ map[string]string) (transport.UpstreamTransport, error) {
+			tr := newCrashableTransport()
+			if name == "alpha" {
+				mu.Lock()
+				alphaTransports = append(alphaTransports, tr)
+				mu.Unlock()
+			}
+			return tr, nil
+		})
+		defer sup.StopAll()
+		sup.StartEager(context.Background())
+
+		getCfg := func() *config.Config { return cfg }
+		mux := New("test", sup, interceptor.NewPipeline(interceptor.NewPolicyInterceptor(getCfg)), getCfg, nil)
+
+		// Warm up both alpha and beta sessions in mux.sessions.
+		for _, tool := range []string{"alpha__echo", "beta__echo"} {
+			resp, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`"}}`))
+			if err != nil || resp == nil || resp.Error != nil {
+				t.Fatalf("warmup %s failed: err=%v resp=%+v", tool, err, resp)
+			}
+		}
+
+		mu.Lock()
+		firstAlpha := alphaTransports[0]
+		mu.Unlock()
+
+		// Crash alpha matching StdioTransport's doneCh contract, then immediately hammer beta & alpha acquireSession.
+		firstAlpha.crash(errors.New("simulated stdio crash"))
+
+		var wg sync.WaitGroup
+		for i := 0; i < 6; i++ {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				resp, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"beta__echo"}}`, 100+id)))
+				if err != nil || resp == nil || resp.Error != nil {
+					t.Errorf("beta call during alpha crash failed: err=%v resp=%+v", err, resp)
+				}
+			}(i)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":200,"method":"tools/call","params":{"name":"alpha__echo"}}`))
+		}()
+		wg.Wait()
+
+		// Supervisor must transition alpha through DEGRADED -> HEALTHY with RestartCount >= 1.
+		deadline := time.Now().Add(4 * time.Second)
+		var recovered bool
+		for time.Now().Before(deadline) {
+			for _, st := range sup.Snapshot() {
+				if st.Name == "alpha" && st.State == core.StateHealthy && st.RestartCount >= 1 {
+					recovered = true
+					break
+				}
+			}
+			if recovered {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !recovered {
+			t.Fatalf("alpha did not recover to HEALTHY with RestartCount >= 1: %+v", sup.Snapshot())
+		}
+		if got := firstAlpha.doneCalls.Load(); got != 1 {
+			t.Fatalf("expected Done() called exactly once (by supervisor.watchExit), got %d", got)
+		}
+
+		// Subsequent tools/call on recovered alpha succeeds.
+		resp, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":300,"method":"tools/call","params":{"name":"alpha__echo"}}`))
+		if err != nil || resp == nil || resp.Error != nil {
+			t.Fatalf("post-recovery alpha call failed: err=%v resp=%+v", err, resp)
+		}
+	})
+
+	t.Run("closed_session_on_stale_transport_rejects_without_second_readloop", func(t *testing.T) {
+		cfg := &config.Config{
+			Auth: config.AuthConfig{Clients: []config.ClientConfig{{ID: "c1", PolicyProfile: "allow-all"}}},
+			Upstreams: map[string]config.UpstreamConfig{
+				"alpha": {
+					Transport: "stdio",
+					Lifecycle: config.LifecycleConfig{Mode: "eager", MaxRestarts: 3, RestartWindow: "1m"},
+				},
+			},
+			Policies: map[string]config.PolicyProfile{"allow-all": {Default: "allow"}},
+		}
+
+		var mu sync.Mutex
+		var alphaTransports []*crashableTransport
+		sup := supervisor.New(cfg, nil, func(string, map[string]string, map[string]string) (transport.UpstreamTransport, error) {
+			tr := newCrashableTransport()
+			mu.Lock()
+			alphaTransports = append(alphaTransports, tr)
+			mu.Unlock()
+			return tr, nil
+		})
+		defer sup.StopAll()
+		sup.StartEager(context.Background())
+
+		getCfg := func() *config.Config { return cfg }
+		mux := New("test", sup, interceptor.NewPipeline(interceptor.NewPolicyInterceptor(getCfg)), getCfg, nil)
+
+		if resp, err := mux.HandleMessage(context.Background(), "c1", json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"alpha__echo"}}`)); err != nil || resp.Error != nil {
+			t.Fatalf("warmup failed: err=%v resp=%+v", err, resp)
+		}
+
+		mu.Lock()
+		first := alphaTransports[0]
+		mu.Unlock()
+
+		// Close recvCh BEFORE watchExit receives on doneCh (simulating readStdout EOF prior to waitProcess exit).
+		close(first.recvCh)
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			mux.sessionsMu.Lock()
+			s := mux.sessions[first]
+			mux.sessionsMu.Unlock()
+			if s != nil && s.isClosed() {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		if _, err := mux.acquireSession(context.Background(), "alpha"); err == nil || !strings.Contains(err.Error(), "transport closed") {
+			t.Fatalf("expected transport closed error when stale session is closed before watchExit clears transport, got %v", err)
+		}
+
+		// Now finish process exit signal on doneCh and verify full recovery.
+		first.doneCh <- errors.New("exit 1")
+		close(first.doneCh)
+
+		deadline2 := time.Now().Add(4 * time.Second)
+		var recovered bool
+		for time.Now().Before(deadline2) {
+			for _, st := range sup.Snapshot() {
+				if st.Name == "alpha" && st.State == core.StateHealthy && st.RestartCount >= 1 {
+					recovered = true
+					break
+				}
+			}
+			if recovered {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !recovered {
+			t.Fatalf("alpha did not recover after doneCh signaled: %+v", sup.Snapshot())
+		}
+	})
 }

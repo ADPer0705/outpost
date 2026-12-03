@@ -6,7 +6,7 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 )
 
-// Build creates the concrete [UpstreamTransport] for an [config.UpstreamConfig]
+// Build creates the concrete [UpstreamTransport] for a [config.UpstreamConfig]
 // (`"stdio"` or `"streamable_http"`).
 //
 // In the proxy, `internal/daemon` calls Build inside its [TransportFactory]
