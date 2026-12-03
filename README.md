@@ -1,6 +1,6 @@
 # Outpost
 
-**Current version: `2.0.0`**
+**Current version: `2.1.0`**
 
 Outpost is a zero-trust MCP security gateway and proxy. It exposes tools from any number of
 local and remote upstream MCP servers behind one hardened Streamable HTTP endpoint, compiles
@@ -76,20 +76,38 @@ client methods with `-32601`.
 
 ## Install
 
+### Recommended: GitHub Release installer (complete setup)
+
+Installs both `outpost` and `outpost-detector` into `~/.local/bin` with SHA-256 verification:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/scripts/install.sh | sh
+```
+
+Pass `--with-systemd` to also install the user service unit (`outpost.service`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/scripts/install.sh | sh -s -- --with-systemd
+```
+
+### Build from source (requires Go 1.26+ and Rust 1.85+)
+
 ```bash
 git clone https://github.com/ADPer0705/outpost
 cd outpost
-make install          # builds outpost and installs to ~/.local/bin/ (plus outpost-detector if built)
+make build-detector   # builds Rust ONNX worker -> detector/target/release/outpost-detector
+make install          # builds outpost and installs both outpost and outpost-detector to ~/.local/bin/
 ```
 
-Or build and test individually:
+Individual developer targets:
 
 ```bash
 make build            # writes ./outpost with version metadata
-make build-detector   # optional Rust ONNX worker -> detector/target/release/outpost-detector
+make build-detector   # Rust ONNX worker -> detector/target/release/outpost-detector
 make test             # go test -race -v ./...
 make test-detector    # cargo test --manifest-path detector/Cargo.toml
 make vet              # go vet ./...
+make release-tarball  # builds dist/outpost-v2.1.0-linux-amd64.tar.gz + dist/SHA256SUMS
 make service-install  # installs a systemd user unit
 ```
 

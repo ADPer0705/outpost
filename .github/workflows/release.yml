@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-linux-amd64:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Vet and run unit tests
+        run: |
+          go vet ./...
+          go test -race $(go list ./... | grep -v '/test/e2e$')
+          cargo test --manifest-path detector/Cargo.toml
+
+      - name: Build release tarball
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}" make release-tarball
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/outpost-${GITHUB_REF_NAME}-linux-amd64.tar.gz \
+            dist/SHA256SUMS \
+            --title "Outpost ${GITHUB_REF_NAME}" \
+            --generate-notes
