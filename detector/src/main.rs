@@ -15,8 +15,8 @@
 //! - `embed` — L2-normalized clause embeddings over `texts`, feeding
 //!   `internal/taint` (`Store.OnResponse` & `evaluateSemanticMaxSim`) to catch
 //!   paraphrased confidential data exfiltration.
-//! - `shutdown` — graceful exit reply (Go's `Service.Close` currently uses
-//!   immediate process-group `SIGKILL` to avoid blocking on hung inference).
+//! - `shutdown` — graceful exit reply (Go's `Service.Close` sends `"shutdown"`
+//!   with a short timeout and falls back to process-group `SIGKILL`).
 //!
 //! # CLI contract
 //!
@@ -330,6 +330,7 @@ struct Worker {
     args: Args,
     classifier: Option<ModelPair>,
     embedder: Option<ModelPair>,
+    embed_dim: Option<usize>,
     /// Retained for the lifetime of `classifier` and `embedder` sessions.
     _environment: Environment,
 }
@@ -361,6 +362,10 @@ impl Worker {
             None
         };
 
+        let embed_dim = embedder
+            .as_ref()
+            .and_then(|pair| infer_static_embed_dim(&pair.session));
+
         eprintln!(
             "outpost-detector: ready (classifier={}, embedder={}, window={}, overlap={}, batch={})",
             classifier.is_some(),
@@ -374,6 +379,7 @@ impl Worker {
             args,
             classifier,
             embedder,
+            embed_dim,
             _environment: environment,
         })
     }
@@ -477,27 +483,114 @@ impl Worker {
         let Some(pair) = self.embedder.as_mut() else {
             return Err("embedder model not loaded".to_string());
         };
-        if texts.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut all_ids = Vec::with_capacity(texts.len());
-        for text in texts {
-            let mut ids = encode_ids(&pair.tokenizer, text)?;
-            if ids.is_empty() {
-                ids.push(PAD_TOKEN_ID);
-            }
-            ids.truncate(MAX_EMBED_TOKENS);
-            all_ids.push(ids);
-        }
-
-        let mut out = Vec::with_capacity(all_ids.len());
-        for chunk in all_ids.chunks(self.args.batch) {
-            let mut vecs = run_embed_batch(&mut pair.session, chunk)?;
-            out.append(&mut vecs);
-        }
-        Ok(out)
+        embed_with(
+            &pair.tokenizer,
+            texts,
+            self.args.batch,
+            &mut self.embed_dim,
+            |chunk| run_embed_batch(&mut pair.session, chunk),
+        )
     }
+}
+
+/// Inspects an embedder ONNX session's output metadata to read its static
+/// embedding dimension (last axis > 0), if fixed at export time.
+fn infer_static_embed_dim(session: &Session) -> Option<usize> {
+    let outputs = session.outputs();
+    let outlet = outputs
+        .iter()
+        .find(|o| o.name() == "sentence_embedding")
+        .or_else(|| outputs.iter().find(|o| o.name() == "last_hidden_state"))
+        .or_else(|| outputs.first())?;
+    match outlet.dtype() {
+        ort::value::ValueType::Tensor { shape, .. } => shape
+            .last()
+            .copied()
+            .filter(|&dim| dim > 0)
+            .map(|dim| dim as usize),
+        _ => None,
+    }
+}
+
+/// Tokenizes `texts` and runs `run_batch` on non-empty sequences only,
+/// scattering zero vectors into empty-token slots so empty/whitespace inputs
+/// never feed synthetic `PAD_TOKEN_ID` with `attention_mask = 1`.
+fn embed_with<F>(
+    tokenizer: &Tokenizer,
+    texts: &[String],
+    batch_size: usize,
+    embed_dim: &mut Option<usize>,
+    mut run_batch: F,
+) -> Result<Vec<Vec<f32>>>
+where
+    F: FnMut(&[Vec<i64>]) -> Result<Vec<Vec<f32>>>,
+{
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut non_empty_indices = Vec::new();
+    let mut non_empty_ids = Vec::new();
+    for (idx, text) in texts.iter().enumerate() {
+        let mut ids = encode_ids(tokenizer, text)?;
+        ids.truncate(MAX_EMBED_TOKENS);
+        if !ids.is_empty() {
+            non_empty_indices.push(idx);
+            non_empty_ids.push(ids);
+        }
+    }
+
+    if non_empty_ids.is_empty() {
+        let dim = match *embed_dim {
+            Some(dim) => dim,
+            None => {
+                let probe = run_batch(&[Vec::new()])?;
+                let dim = probe
+                    .first()
+                    .map(Vec::len)
+                    .filter(|&d| d > 0)
+                    .ok_or_else(|| "embedder returned empty probe vector".to_string())?;
+                *embed_dim = Some(dim);
+                dim
+            }
+        };
+        return Ok(vec![vec![0.0; dim]; texts.len()]);
+    }
+
+    let batch_size = batch_size.max(1);
+    let mut out = vec![Vec::new(); texts.len()];
+    let mut resolved_dim = *embed_dim;
+    let mut pos = 0;
+
+    for chunk in non_empty_ids.chunks(batch_size) {
+        let vecs = run_batch(chunk)?;
+        if vecs.len() != chunk.len() {
+            return Err(format!(
+                "embedder returned {} vectors for {} inputs",
+                vecs.len(),
+                chunk.len()
+            ));
+        }
+        for vec in vecs {
+            if vec.is_empty() {
+                return Err("embedder returned zero-length vector".to_string());
+            }
+            if resolved_dim.is_none() {
+                resolved_dim = Some(vec.len());
+                *embed_dim = resolved_dim;
+            }
+            out[non_empty_indices[pos]] = vec;
+            pos += 1;
+        }
+    }
+
+    let dim = resolved_dim.ok_or_else(|| "embedder dimension unknown".to_string())?;
+    for slot in &mut out {
+        if slot.is_empty() {
+            *slot = vec![0.0; dim];
+        }
+    }
+    Ok(out)
 }
 
 /// Loads a HuggingFace `tokenizer.json` with built-in truncation and padding
@@ -611,11 +704,10 @@ fn run_classifier_batch(session: &mut Session, windows: &[Vec<i64>]) -> Result<V
             rows * CLASS_COUNT
         ));
     }
+    #[allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
     Ok(logits
-        .as_chunks::<CLASS_COUNT>()
-        .0
-        .iter()
-        .map(|row| softmax_injection(*row))
+        .chunks_exact(CLASS_COUNT)
+        .map(|row| softmax_injection([row[0], row[1]]))
         .collect())
 }
 
@@ -640,6 +732,52 @@ fn extract_2d_embeddings(dims: &[i64], data: &[f32], rows: usize) -> Result<Vec<
         .collect())
 }
 
+/// Validates a 3D `[rows, length, hidden]` embedding tensor and returns
+/// attention-masked, L2-normalized row vectors.
+fn extract_3d_embeddings(
+    dims: &[i64],
+    data: &[f32],
+    attention_mask: &[i64],
+    rows: usize,
+    length: usize,
+) -> Result<Vec<Vec<f32>>> {
+    if dims.len() != 3
+        || dims[0] <= 0
+        || dims[1] <= 0
+        || dims[2] <= 0
+        || dims[0] as usize != rows
+        || dims[1] as usize != length
+    {
+        return Err(format!("unexpected embedder output shape: {dims:?}"));
+    }
+    let mask_len = rows
+        .checked_mul(length)
+        .ok_or_else(|| format!("embedder attention mask shape overflow: {dims:?}"))?;
+    if attention_mask.len() != mask_len {
+        return Err(format!(
+            "embedder attention mask length {} does not match {rows}x{length}",
+            attention_mask.len()
+        ));
+    }
+    let hidden = dims[2] as usize;
+    let expected = mask_len
+        .checked_mul(hidden)
+        .ok_or_else(|| format!("embedder output shape overflow: {dims:?}"))?;
+    if data.len() != expected {
+        return Err(format!(
+            "embedder returned {} floats for shape {dims:?}, expected {expected}",
+            data.len()
+        ));
+    }
+    Ok(mean_pool_and_normalize(
+        data,
+        attention_mask,
+        rows,
+        length,
+        hidden,
+    ))
+}
+
 /// Extracts and L2-normalizes embeddings from either a 2D `[rows, hidden]` or
 /// 3D `[rows, length, hidden]` ONNX output tensor without cloning the raw
 /// tensor buffer.
@@ -657,33 +795,7 @@ fn extract_embed_tensor(
     if dims.len() == 2 {
         return extract_2d_embeddings(&dims, data, rows);
     }
-    if dims.len() != 3
-        || dims[0] <= 0
-        || dims[1] <= 0
-        || dims[2] <= 0
-        || dims[0] as usize != rows
-        || dims[1] as usize != length
-    {
-        return Err(format!("unexpected embedder output shape: {dims:?}"));
-    }
-    let hidden = dims[2] as usize;
-    let expected = rows
-        .checked_mul(length)
-        .and_then(|n| n.checked_mul(hidden))
-        .ok_or_else(|| format!("embedder output shape overflow: {dims:?}"))?;
-    if data.len() != expected {
-        return Err(format!(
-            "embedder returned {} floats for shape {dims:?}, expected {expected}",
-            data.len()
-        ));
-    }
-    Ok(mean_pool_and_normalize(
-        data,
-        attention_mask,
-        rows,
-        length,
-        hidden,
-    ))
+    extract_3d_embeddings(&dims, data, attention_mask, rows, length)
 }
 
 /// Runs one micro-batch of tokenized clauses through the embedder ONNX session
@@ -1002,5 +1114,198 @@ mod tests {
         assert_eq!(safe.label, LABEL_SAFE);
         assert!((safe.score - 0.8).abs() < 1e-5);
         assert!((safe.injection_score - 0.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn handle_line_and_request_cover_protocol_and_errors() {
+        let env = ort::init().with_name("test").build().unwrap();
+        let mut worker = Worker {
+            args: Args::default(),
+            classifier: None,
+            embedder: None,
+            embed_dim: None,
+            _environment: env,
+        };
+
+        match worker.handle_line(r#"{"id":1,"method":"probe"}"#) {
+            Action::Reply(resp) => {
+                assert_eq!(resp.id, 1);
+                assert!(resp.ok);
+                assert!(resp.error.is_none());
+            }
+            Action::Shutdown(_) => panic!("probe must return Reply"),
+        }
+
+        match worker.handle_line(r#"{"id":2,"method":"shutdown"}"#) {
+            Action::Shutdown(resp) => {
+                assert_eq!(resp.id, 2);
+                assert!(resp.ok);
+                let mut buf = Vec::new();
+                write_response(&mut buf, &resp).unwrap();
+                let encoded = String::from_utf8(buf).unwrap();
+                assert!(encoded.ends_with('\n'));
+                assert_eq!(encoded.lines().count(), 1);
+                let parsed: serde_json::Value = serde_json::from_str(encoded.trim_end()).unwrap();
+                assert_eq!(parsed["id"], 2);
+                assert_eq!(parsed["ok"], true);
+            }
+            Action::Reply(_) => panic!("shutdown must return Shutdown"),
+        }
+
+        match worker.handle_line(r#"{"id":3,"method":"bogus"}"#) {
+            Action::Reply(resp) => {
+                assert_eq!(resp.id, 3);
+                assert!(!resp.ok);
+                assert!(resp.error.as_deref().unwrap_or("").contains("unknown method"));
+            }
+            Action::Shutdown(_) => panic!("unknown method must return Reply"),
+        }
+
+        match worker.handle_line("{bad json") {
+            Action::Reply(resp) => {
+                assert_eq!(resp.id, 0);
+                assert!(!resp.ok);
+                assert!(resp.error.as_deref().unwrap_or("").contains("invalid request"));
+            }
+            Action::Shutdown(_) => panic!("malformed JSON must return Reply"),
+        }
+
+        match worker.handle_request(Request {
+            id: 4,
+            method: "classify".to_string(),
+            texts: vec![],
+        }) {
+            Action::Reply(resp) => {
+                assert_eq!(resp.id, 4);
+                assert!(!resp.ok);
+                assert_eq!(resp.error.as_deref(), Some("classifier model not loaded"));
+            }
+            Action::Shutdown(_) => panic!("unloaded classify must return Reply"),
+        }
+
+        match worker.handle_request(Request {
+            id: 5,
+            method: "embed".to_string(),
+            texts: vec!["hello".to_string()],
+        }) {
+            Action::Reply(resp) => {
+                assert_eq!(resp.id, 5);
+                assert!(!resp.ok);
+                assert_eq!(resp.error.as_deref(), Some("embedder model not loaded"));
+            }
+            Action::Shutdown(_) => panic!("unloaded embed must return Reply"),
+        }
+    }
+
+    #[test]
+    fn embed_skips_empty_tokens_and_returns_zero_vectors() {
+        let tok_json = r#"{
+            "version": "1.0",
+            "truncation": null,
+            "padding": null,
+            "added_tokens": [],
+            "normalizer": null,
+            "pre_tokenizer": {"type": "Whitespace"},
+            "post_processor": null,
+            "decoder": null,
+            "model": {
+                "type": "WordLevel",
+                "vocab": {"[UNK]": 0, "alpha": 1, "beta": 2},
+                "unk_token": "[UNK]"
+            }
+        }"#;
+        let tokenizer = Tokenizer::from_bytes(tok_json.as_bytes()).unwrap();
+
+        // 1. Empty slice does not invoke runner.
+        let mut dim = Some(3);
+        let mut calls = 0usize;
+        let out = embed_with(&tokenizer, &[], 4, &mut dim, |_| {
+            calls += 1;
+            Ok(vec![])
+        })
+        .unwrap();
+        assert!(out.is_empty());
+        assert_eq!(calls, 0);
+
+        // 2. All-empty inputs with cached embed_dim skip ONNX and return zero vectors.
+        let empties = vec![String::new(), "   \t\n ".to_string()];
+        let out = embed_with(&tokenizer, &empties, 4, &mut dim, |_| {
+            calls += 1;
+            Ok(vec![])
+        })
+        .unwrap();
+        assert_eq!(calls, 0);
+        assert_eq!(out, vec![vec![0.0; 3], vec![0.0; 3]]);
+
+        // 3. Mixed batch runs ONNX only on non-empty sequences and aligns zero vectors.
+        let mixed = vec!["alpha".to_string(), String::new(), "beta".to_string()];
+        let mut seen_batches: Vec<Vec<Vec<i64>>> = Vec::new();
+        let out = embed_with(&tokenizer, &mixed, 4, &mut dim, |chunk| {
+            calls += 1;
+            seen_batches.push(chunk.to_vec());
+            Ok(chunk
+                .iter()
+                .map(|ids| l2_normalize(&[ids[0] as f32, 1.0, 0.0]))
+                .collect())
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(seen_batches, vec![vec![vec![1], vec![2]]]);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[1], vec![0.0, 0.0, 0.0]);
+        assert!(out[0].iter().all(|v| v.is_finite()));
+        assert!(out[2].iter().all(|v| v.is_finite()));
+        assert!((out[0][0] - out[0][1]).abs() < 1e-5); // [1, 1, 0] normalized
+
+        // 4. All-empty with unknown embed_dim probes once to learn dim and returns zero vectors (no NaN).
+        let mut unknown_dim = None;
+        let mut probe_calls = 0usize;
+        let out = embed_with(&tokenizer, &empties, 4, &mut unknown_dim, |chunk| {
+            probe_calls += 1;
+            assert_eq!(chunk, &[Vec::<i64>::new()]);
+            Ok(vec![vec![f32::NAN, 0.9, -0.1, 0.5]])
+        })
+        .unwrap();
+        assert_eq!(probe_calls, 1);
+        assert_eq!(unknown_dim, Some(4));
+        assert_eq!(out, vec![vec![0.0; 4], vec![0.0; 4]]);
+    }
+
+    #[test]
+    fn extract_embed_tensor_validates_2d_and_3d_ort_values() {
+        // 3D tensor [2, 3, 2] with mask [1, 1, 0, 1, 0, 0].
+        let data_3d = vec![
+            3.0f32, 0.0, 1.0, 2.0, 999.0, 999.0, // row 0: mean([3,0],[1,2]) = [2,1]
+            0.0, 5.0, 777.0, 777.0, 888.0, 888.0, // row 1: mean([0,5]) = [0,5] -> [0,1]
+        ];
+        let mask_3d = vec![1i64, 1, 0, 1, 0, 0];
+        let val_3d = Tensor::<f32>::from_array(([2usize, 3, 2], data_3d))
+            .unwrap()
+            .into_dyn();
+        let out_3d = extract_embed_tensor(&val_3d, &mask_3d, 2, 3).unwrap();
+        assert_eq!(out_3d.len(), 2);
+        assert!((out_3d[0][0] - 2.0 / 5.0f32.sqrt()).abs() < 1e-5);
+        assert!((out_3d[0][1] - 1.0 / 5.0f32.sqrt()).abs() < 1e-5);
+        assert!((out_3d[1][0]).abs() < 1e-5);
+        assert!((out_3d[1][1] - 1.0).abs() < 1e-5);
+
+        // 2D tensor [2, 2].
+        let val_2d = Tensor::<f32>::from_array(([2usize, 2], vec![3.0f32, 4.0, 0.0, 2.0]))
+            .unwrap()
+            .into_dyn();
+        let out_2d = extract_embed_tensor(&val_2d, &[], 2, 1).unwrap();
+        assert_eq!(out_2d.len(), 2);
+        assert!((out_2d[0][0] - 0.6).abs() < 1e-5);
+        assert!((out_2d[0][1] - 0.8).abs() < 1e-5);
+        assert!((out_2d[1][1] - 1.0).abs() < 1e-5);
+
+        // 3D validation errors.
+        assert!(extract_3d_embeddings(&[2, 2, 2, 2], &[], &[], 2, 2).is_err());
+        assert!(extract_3d_embeddings(&[1, -1, 2], &[0.0; 2], &[1], 1, 1).is_err());
+        assert!(extract_3d_embeddings(&[1, 2, 0], &[], &[1, 1], 1, 2).is_err());
+        assert!(extract_3d_embeddings(&[2, 2, 2], &[0.0; 8], &[1; 4], 1, 2).is_err());
+        assert!(extract_3d_embeddings(&[1, 3, 2], &[0.0; 6], &[1; 3], 1, 2).is_err());
+        assert!(extract_3d_embeddings(&[1, 2, 2], &[0.0; 4], &[1], 1, 2).is_err());
+        assert!(extract_3d_embeddings(&[1, 2, 2], &[0.0; 3], &[1, 1], 1, 2).is_err());
     }
 }

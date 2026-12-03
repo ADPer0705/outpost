@@ -180,14 +180,32 @@ var manifest = []Model{
 	},
 }
 
+// cloneModel returns a deep copy of m with independent Variants and Files slices.
+func cloneModel(m Model) Model {
+	out := m
+	if len(m.Variants) > 0 {
+		out.Variants = make([]Variant, len(m.Variants))
+		for i, v := range m.Variants {
+			out.Variants[i] = v
+			if len(v.Files) > 0 {
+				out.Variants[i].Files = append([]File(nil), v.Files...)
+			}
+		}
+	}
+	return out
+}
+
 // ListModels returns a copy of all pinned classifier [Model] definitions
 // sorted lexicographically by [Model.ID].
 //
 // Called by `internal/cli` (`outpost models ls`) to enumerate available models
-// and inspect their installation status. Returns a defensive copy so callers
-// cannot mutate `manifest`.
+// and inspect their installation status. Returns a defensive deep copy so
+// callers cannot mutate `manifest`.
 func ListModels() []Model {
-	out := append([]Model(nil), manifest...)
+	out := make([]Model, len(manifest))
+	for i, m := range manifest {
+		out[i] = cloneModel(m)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
@@ -203,7 +221,7 @@ func LookupModel(id string) (Model, error) {
 	}
 	for _, m := range manifest {
 		if m.ID == id {
-			return m, nil
+			return cloneModel(m), nil
 		}
 	}
 	return Model{}, fmt.Errorf("unknown model %q", id)
@@ -219,7 +237,11 @@ func (m Model) Variant(name string) (Variant, error) {
 	}
 	for _, v := range m.Variants {
 		if v.Name == name {
-			return v, nil
+			out := v
+			if len(v.Files) > 0 {
+				out.Files = append([]File(nil), v.Files...)
+			}
+			return out, nil
 		}
 	}
 	return Variant{}, fmt.Errorf("model %s has no variant %q", m.ID, name)
@@ -277,33 +299,134 @@ type Resolved struct {
 // Called by `Service.startWorker` (on daemon startup), [Pull] (post-download
 // verification), and `internal/cli` (`outpost models ls`).
 //
-// Fast-startup note: Resolve verifies artifact existence via `os.Stat` rather
-// than recomputing SHA-256 checksums on every boot; full digest verification
-// happens during [Pull]. When `modelDir` is provided, it must contain files
-// matching the variant's `File.LocalName` entries (e.g. `model.onnx` vs.
-// `model_quantized.onnx`).
+// Resolution & fallback rules:
+//   - When variantName is non-empty, Resolve strictly resolves that exact
+//     variant (so `outpost models ls` accurately reports per-variant status).
+//   - When variantName is empty, Resolve checks [DefaultVariant] (`"fp32"`)
+//     first and falls back to other cataloged variants (such as `"int8"`),
+//     both inside custom `modelDir` (checking `model.onnx` then
+//     `model_quantized.onnx`) and inside the cache.
+//   - When modelID, variantName, and modelDir are all empty, Resolve checks
+//     [DefaultModel] first and falls back across other cataloged models if
+//     none of [DefaultModel]'s variants are installed.
+//   - Fast-startup note: Resolve verifies regular-file existence via `os.Stat`
+//     (rejecting directories) rather than recomputing SHA-256 checksums on
+//     every boot; full digest verification happens during [Pull].
 func Resolve(modelID, variantName, modelDir string) (Resolved, error) {
-	m, err := LookupModel(modelID)
-	if err != nil {
-		return Resolved{}, err
-	}
-	v, err := m.Variant(variantName)
-	if err != nil {
-		return Resolved{}, err
-	}
+	modelID = strings.TrimSpace(modelID)
+	variantName = strings.TrimSpace(variantName)
+	modelDir = strings.TrimSpace(modelDir)
 
-	dir := modelDir
-	if dir == "" {
-		dir, err = ModelDir(m, v)
+	if modelDir != "" {
+		m, err := LookupModel(modelID)
 		if err != nil {
 			return Resolved{}, err
 		}
+		if variantName != "" {
+			v, err := m.Variant(variantName)
+			if err != nil {
+				return Resolved{}, err
+			}
+			return resolveVariantInDir(m, v, modelDir)
+		}
+		return resolveModelWithVariantFallback(m, func(_ Variant) (string, error) {
+			return modelDir, nil
+		})
 	}
 
+	if variantName != "" {
+		m, err := LookupModel(modelID)
+		if err != nil {
+			return Resolved{}, err
+		}
+		v, err := m.Variant(variantName)
+		if err != nil {
+			return Resolved{}, err
+		}
+		dir, err := ModelDir(m, v)
+		if err != nil {
+			return Resolved{}, err
+		}
+		return resolveVariantInDir(m, v, dir)
+	}
+
+	if modelID != "" {
+		m, err := LookupModel(modelID)
+		if err != nil {
+			return Resolved{}, err
+		}
+		return resolveModelWithVariantFallback(m, func(v Variant) (string, error) {
+			return ModelDir(m, v)
+		})
+	}
+
+	defM, err := LookupModel("")
+	if err != nil {
+		return Resolved{}, err
+	}
+	res, firstErr := resolveModelWithVariantFallback(defM, func(v Variant) (string, error) {
+		return ModelDir(defM, v)
+	})
+	if firstErr == nil {
+		return res, nil
+	}
+	for _, candidate := range manifest {
+		if candidate.ID == defM.ID {
+			continue
+		}
+		m := cloneModel(candidate)
+		if alt, altErr := resolveModelWithVariantFallback(m, func(v Variant) (string, error) {
+			return ModelDir(m, v)
+		}); altErr == nil {
+			return alt, nil
+		}
+	}
+	return Resolved{}, firstErr
+}
+
+// resolveModelWithVariantFallback tries DefaultVariant first, then falls back
+// through remaining variants on m, returning the first complete match or the
+// primary variant's error.
+func resolveModelWithVariantFallback(m Model, dirFn func(Variant) (string, error)) (Resolved, error) {
+	defV, defErr := m.Variant("")
+	var primaryErr error
+	if defErr == nil {
+		dir, err := dirFn(defV)
+		if err != nil {
+			return Resolved{}, err
+		}
+		if res, err := resolveVariantInDir(m, defV, dir); err == nil {
+			return res, nil
+		} else {
+			primaryErr = err
+		}
+	} else {
+		primaryErr = defErr
+	}
+
+	for _, v := range m.Variants {
+		if defErr == nil && v.Name == defV.Name {
+			continue
+		}
+		dir, err := dirFn(v)
+		if err != nil {
+			continue
+		}
+		if res, err := resolveVariantInDir(m, v, dir); err == nil {
+			return res, nil
+		}
+	}
+	return Resolved{}, primaryErr
+}
+
+// resolveVariantInDir verifies that every regular file required by v exists
+// directly inside dir and returns the resulting Resolved descriptor.
+func resolveVariantInDir(m Model, v Variant, dir string) (Resolved, error) {
 	var modelPath, tokPath string
 	for _, f := range v.Files {
 		p := filepath.Join(dir, f.LocalName)
-		if _, err := os.Stat(p); err != nil {
+		st, err := os.Stat(p)
+		if err != nil || st.IsDir() || !st.Mode().IsRegular() {
 			return Resolved{}, fmt.Errorf("missing model artifact %s (run `outpost models pull %s`)", p, m.ID)
 		}
 		if strings.HasSuffix(f.LocalName, ".onnx") {
@@ -334,9 +457,10 @@ func Resolve(modelID, variantName, modelDir string) (Resolved, error) {
 //   - Optional `progress` callback receives `(file, written, total)` during
 //     streaming downloads and once with `(LocalName, Size, Size)` for cached
 //     files that already pass `verifyFile`.
-//   - Downloads read at most `f.Size+1` bytes into `<dst>.tmp`, compute
-//     SHA-256 + byte count on the fly, check `Close`, delete `.tmp` on any
-//     oversize/read/write/close/checksum/rename error, and promote via
+//   - Downloads read at most `f.Size+1` bytes into a unique
+//     `.<LocalName>.*.tmp` file (`0o644`), compute SHA-256 + byte count on the
+//     fly, call `Sync` and `Close`, delete the temp file on any
+//     oversize/read/write/sync/close/checksum/rename error, and promote via
 //     `os.Rename(tmp, dst)`.
 //   - Bound by `downloadTimeout` (`30m`) per artifact and cancellable via ctx.
 func Pull(ctx context.Context, modelID, variantName string, progress func(file string, written, total int64)) (Resolved, error) {
@@ -380,10 +504,16 @@ func Pull(ctx context.Context, modelID, variantName string, progress func(file s
 			return Resolved{}, fmt.Errorf("download %s: HTTP %d", f.LocalName, resp.StatusCode)
 		}
 
-		tmp := dst + ".tmp"
-		out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+		out, err := os.CreateTemp(filepath.Dir(dst), "."+f.LocalName+".*.tmp")
 		if err != nil {
 			resp.Body.Close()
+			return Resolved{}, err
+		}
+		tmp := out.Name()
+		if err := out.Chmod(0o644); err != nil {
+			out.Close()
+			resp.Body.Close()
+			_ = os.Remove(tmp)
 			return Resolved{}, err
 		}
 
@@ -423,6 +553,11 @@ func Pull(ctx context.Context, modelID, variantName string, progress func(file s
 			}
 		}
 		resp.Body.Close()
+		if err := out.Sync(); err != nil {
+			out.Close()
+			_ = os.Remove(tmp)
+			return Resolved{}, err
+		}
 		if err := out.Close(); err != nil {
 			_ = os.Remove(tmp)
 			return Resolved{}, err
@@ -447,7 +582,7 @@ func Pull(ctx context.Context, modelID, variantName string, progress func(file s
 // re-downloading already verified local artifacts.
 func verifyFile(path, wantSHA string, wantSize int64) error {
 	st, err := os.Stat(path)
-	if err != nil || st.Size() != wantSize {
+	if err != nil || !st.Mode().IsRegular() || st.Size() != wantSize {
 		return fmt.Errorf("size mismatch")
 	}
 	f, err := os.Open(path)
