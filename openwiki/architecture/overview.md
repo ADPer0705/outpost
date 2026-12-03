@@ -5,7 +5,7 @@ description: How Outpost v2.0.0 is assembled into a zero-trust MCP security gate
 tags: [architecture, packages, layering, daemon, mcp-proxy, security]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-25T20:45:46.386Z
+    at: 2026-12-03T06:34:42.962Z
 sources:
   - id: openwiki-source-26b8d16bf1495252d8124854
     resource: repo://internal/core/doc.go
@@ -19,14 +19,14 @@ sources:
     resource: repo://internal/multiplexer/multiplexer.go
   - id: openwiki-source-d188bfa473f4942a6435c205
     resource: repo://internal/transport/factory.go
-generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
+generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
 ---
 
 # Architecture overview
 
 Outpost is a single Go binary (`outpost`) paired with an optional Rust ONNX sidecar (`outpost-detector`) that runs as a long-lived MCP security firewall. It accepts MCP JSON-RPC 2.0 over hardened Streamable HTTP, authenticates clients and binds sessions, enforces pre-execution security and policy controls, proxies tool discovery and tool execution across local (`stdio`) and remote (`streamable_http`) upstreams, isolates child servers at the kernel level, and records tamper-evident audit logs.
 
-It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiplexer/multiplexer.go#L152-L166) advertises only `capabilities.tools` (`listChanged: false`), [`HandleMessage`](../../internal/multiplexer/multiplexer.go#L121-L150) dispatches only `initialize`, `ping`, `tools/list`, and `tools/call` (returning `-32601` for any other method), and unsolicited server-initiated RPC requests are isolated and rejected with `-32015`.
+It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiplexer/multiplexer.go#L271-L285) advertises only `capabilities.tools` (`listChanged: false`), [`HandleMessage`](../../internal/multiplexer/multiplexer.go#L228-L269) dispatches only `initialize`, `ping`, `tools/list`, and `tools/call` (returning `-32601` for any other method), and unsolicited server-initiated RPC requests are isolated and rejected with `-32015`.
 
 ## Scope of Outpost v2.0.0
 
@@ -35,7 +35,7 @@ It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiple
 | Hardened Streamable HTTP ingress (`POST /mcp`, Host/Origin checks, 413 limits) | implemented |
 | `GET /mcp` SSE stream / downstream stdio ingress | not implemented (`GET /mcp` returns `405`) |
 | `tools/list` & `tools/call` multiplexing with `<upstream>__<tool>` namespacing | implemented, separator `__` constant |
-| Pre-boot static config & `mcp.json` security auditing | implemented (`internal/staticaudit`) |
+| Pre-boot static config & `mcp.json` security auditing | implemented (`internal/preflight`) |
 | Discovery Unicode/ANSI sanitization, schema risk compiler & HMAC TOFU pinning | implemented (`sanitizer`, `compiler`, `tofu`, `discovery`) |
 | Token buckets, canonical loop breaker & `TIER_1+` retry idempotency cache | implemented (`internal/ratelimit`) |
 | Recursive multi-encoding argument inspection (path, SSRF, SQL, shell) | implemented (`internal/inspector`) |
@@ -95,7 +95,7 @@ It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiple
 
 | Package | Responsibility | Internal imports |
 | --- | --- | --- |
-| `internal/staticaudit` | Static pre-boot security scanner for `outpost.yaml` and external `mcp.json` | `config`, `secrets` |
+| `internal/preflight` | Static pre-boot security scanner for `outpost.yaml` and external `mcp.json` | `config`, `secrets` |
 | `internal/audit` | Async JSONL logger, Ed25519 hash-chain signing/verification, ring buffer, OTLP exporter | `core` |
 | `internal/sanitizer` | Linear-pass Unicode smuggling & ANSI escape stripper | `core` |
 | `internal/compiler` | Adversarial schema-to-`BlastRadius` tier & `ExfilSink` compiler | `config`, `core` |
@@ -117,7 +117,7 @@ It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiple
 | `internal/discovery` | Combines `sanitizer`, `compiler`, and `tofu` into `multiplexer.ToolGuard` | `compiler`, `config`, `multiplexer`, `sanitizer`, `tofu` |
 | `internal/ingress` | Host/Origin hardening, strict scalar JSON-RPC validation, bearer auth, sessions | `core`, `interceptor`, `multiplexer` |
 | `internal/daemon` | Composition root wiring every security engine, transport hook, server, and signal | all subsystem packages |
-| `internal/cli` | Cobra CLI tree (`audit-config`, `tofu`, `approvals`, `totp`, `session`, `models`, etc.) | `audit`, `config`, `control`, `daemon`, `hitl`, `interceptor`, `sandbox`, `secrets`, `staticaudit`, `tofu`, `version` |
+| `internal/cli` | Cobra CLI tree (`preflight`, `tofu`, `approvals`, `totp`, `session`, `models`, etc.) | `audit`, `config`, `control`, `daemon`, `detector`, `hitl`, `interceptor`, `preflight`, `sandbox`, `secrets`, `tofu`, `version` |
 | `detector/` (Rust) | Standalone `outpost-detector` binary serving ONNX injection & embedding inference | `ort`, `tokenizers`, `serde_json` |
 
 ### Acyclic dependency invariants
@@ -127,9 +127,9 @@ It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiple
 
 ## Boot sequence
 
-[`daemon.New`](../../internal/daemon/daemon.go#L63-L235) performs all construction and validation before opening any listening socket:
+[`daemon.New`](../../internal/daemon/daemon.go#L128-L306) performs all construction and validation before opening any listening socket:
 
-1. Loads `outpost.yaml` via `config.Load`; if `security.strict_audit_boot` is enabled, runs `staticaudit.AuditConfig` and aborts boot if any `CRITICAL` finding exists.
+1. Loads `outpost.yaml` via `config.Load`; if `security.strict_audit_boot` is enabled, runs `preflight.CheckConfig` and aborts boot if any `CRITICAL` finding exists.
 2. Opens the AES-256-GCM vault (`secrets.OpenVault`).
 3. Loads or generates the Ed25519 signing keypair when `security.audit_sign.enabled` is true (`audit.LoadOrCreateSigner`), falling back to `<dir(master_key_path)>/audit.{key,pub}`, and starts `audit.NewSignedLogger`.
 4. Derives a 32-byte domain subkey via `vault.DeriveSubkey("outpost-tofu-hmac-v2", 32)` and opens `tofu.Store` when TOFU is enabled.
@@ -137,14 +137,14 @@ It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiple
 6. Instantiates `broker.Manager`, `sandbox.NewManager`, and the `supervisor.Supervisor` with a transport factory closure reading `d.cfg` under `d.mu.RLock` and attaching `SandboxHook` and OAuth `HeaderProvider`.
 7. Constructs `dlp.Redactor`, `taint.Store` (wired to `detSvc`), `session.Manager` (wired to `detSvc` with `taintStore.ResetSession` callback on session expiry/reset), and `hitl.Gate`.
 8. Builds the 7-stage `interceptor.Pipeline`: `ratelimit`, `policy`, `argInspector`, `taint`, `session`, `dlp`, `sanitizer`.
-9. Attaches `discovery.Guard`, `hitl.Gate`, and `dlpRedactor.RedactText` to `multiplexer.Multiplexer`, then constructs `ingress.HTTPHandler`, the MCP `http.Server`, and `control.Server`.
+9. Attaches `discovery.Guard`, `hitl.Gate`, and `dlpRedactor.RedactText` to `multiplexer.Multiplexer`, then constructs `ingress.HTTPHandler` (attaching `sessionMgr.HasQuarantinedClient`), the MCP `http.Server`, and `control.Server`.
 
-`daemon.Run` then starts `control.Server`, triggers `supervisor.StartEager`, and listens on HTTP until `SIGINT`/`SIGTERM`.
+`daemon.Run` then starts `control.Server`, triggers `supervisor.StartEager`, and listens on HTTP until `SIGINT`/`SIGTERM` (handling `SIGHUP` reloads).
 
 ## Request and response interception model
 
-- **Forward (`Pipeline.RunRequest`):** Evaluates `ratelimit -> policy -> arg_inspector -> taint -> session_fsm` (`dlp` and `sanitizer` return `ALLOW`). `ActionDeny` short-circuits immediately; `ActionMutate` records mutations and continues; `ActionSuspend` latches across remaining deterministic validators so a later `ActionDeny` always overrides an interactive HITL prompt (`internal/interceptor/pipeline.go#L33-L74`).
-- **Reverse (`Pipeline.RunResponse`):** Traverses the same slice in reverse (`sanitizer -> dlp -> session_fsm -> taint -> ratelimit`), composing `ActionMutate` across stages (stripping hidden Unicode/ANSI before DLP redaction and updating risk/taint state with scrubbed text) (`internal/interceptor/pipeline.go#L76-L100`).
+- **Forward (`Pipeline.RunRequest`):** Evaluates `ratelimit -> policy -> arg_inspector -> taint -> session_fsm` (`dlp` and `sanitizer` return `ALLOW`). `ActionDeny` short-circuits immediately; `ActionMutate` records mutations and continues; `ActionSuspend` latches across remaining deterministic validators so a later `ActionDeny` always overrides an interactive HITL prompt (`internal/interceptor/pipeline.go#L81-L139`).
+- **Reverse (`Pipeline.RunResponse`):** Traverses the same slice in reverse (`sanitizer -> dlp -> session_fsm -> taint -> ratelimit`), composing `ActionMutate` across stages (stripping hidden Unicode/ANSI before DLP redaction and updating risk/taint state with scrubbed text) (`internal/interceptor/pipeline.go#L156-L202`).
 
 ## See also
 

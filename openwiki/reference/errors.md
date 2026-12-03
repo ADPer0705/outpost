@@ -2,10 +2,15 @@
 type: reference
 title: Error codes
 description: Lookup table for all JSON-RPC 2.0 error codes (-32700..-32603, -32001..-32015), HTTP ingress and control-plane status codes, DecisionAction states, and failure ordering guarantees.
-tags: [errors, jsonrpc, http-status, states, reference]
+tags:
+  - errors
+  - jsonrpc
+  - http-status
+  - states
+  - reference
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-25T20:45:46.386Z
+    at: 2026-12-03T06:34:42.962Z
 sources:
   - id: openwiki-source-af9b71c9cf0a0ea48bb9bd95
     resource: repo://cmd/outpost/main.go
@@ -27,7 +32,7 @@ sources:
     resource: repo://internal/multiplexer/multiplexer.go
   - id: openwiki-source-7156667619b20e53a03289b1
     resource: repo://internal/supervisor/supervisor.go
-generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
+generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
 ---
 
 # Error codes
@@ -36,35 +41,35 @@ Outpost generates structured errors across HTTP ingress, the JSON-RPC gateway & 
 
 ## JSON-RPC 2.0 codes emitted by Outpost
 
-Defined in [`internal/core/types.go#L31-L48`](../../internal/core/types.go#L31-L48):
+Defined in [`internal/core/types.go`](../../internal/core/types.go#L1-L100):
 
 | Code | Constant | Emitted by | Trigger / Meaning |
 | --- | --- | --- | --- |
 | `-32700` | `ErrCodeParse` | `ingress/http.go`, `validator.go`, `multiplexer.go` | HTTP body read failure or malformed non-object JSON payload |
 | `-32600` | `ErrCodeInvalidRequest` | `ingress/http.go`, `validator.go`, `multiplexer.go` | Batch arrays, non-`"2.0"` `jsonrpc`, invalid/fractional `id`, empty method, `Mcp-Method` mismatch, missing `Mcp-Session-Id`, or `413` body overflow |
-| `-32601` | `ErrCodeMethodNotFound` | `multiplexer.go#L147-L149` | Unsupported MCP method (`method not supported by gateway: <m>`) |
-| `-32602` | `ErrCodeInvalidParams` | `multiplexer.go#L258-L265` | Missing tool name or missing `<upstream>__<tool>` delimiter |
-| `-32603` | `ErrCodeInternal` | `ingress/http.go#L150-L157` | Unexpected internal `HandleMessage` error |
+| `-32601` | `ErrCodeMethodNotFound` | `multiplexer.go` | Unsupported MCP method (`method not supported by gateway: <m>`) |
+| `-32602` | `ErrCodeInvalidParams` | `multiplexer.go` | Missing tool name or missing `<upstream>__<tool>` delimiter |
+| `-32603` | `ErrCodeInternal` | `ingress/http.go` | Unexpected internal `HandleMessage` error |
 | `-32001` | `ErrCodeAuthOrPolicy` | `ingress/http.go`, `policy.go`, `session/state.go` | Invalid/missing bearer token, Host/Origin block, bad `Mcp-Session-Id`, policy denial (`max_tier` or rule), or `QUARANTINE` session capability revocation |
-| `-32002` | `ErrCodeUpstreamUnavailable` | `multiplexer.go#L362-L366` | Supervisor failed to acquire healthy upstream transport |
-| `-32003` | `ErrCodeUpstreamExec` | `multiplexer.go#L373-L377` | Upstream transport failure or upstream HTTP non-2xx (`4096` byte capped body) |
-| `-32004` | `ErrCodeResponseBlocked` | `dlp/redactor.go#L95-L101`, `multiplexer.go#L384-L391` | Response size exceeded `max_response_bytes` or default response-block denial |
-| `-32010` | `ErrCodeTOFURugPull` | `multiplexer.go#L317-L321` | Tool quarantined by TOFU hash mismatch or `pin_new_as_quarantined` |
-| `-32011` | `ErrCodeArgInspection` | `inspector/args.go#L75-L116` | Null bytes, traversal/symlink escape, metadata/private SSRF URI, blocked SQL, or shell metacharacters |
-| `-32012` | `ErrCodeTaintExfil` | `taint/store.go#L150-L199`, `taint/semantic.go#L113-L119` | Cross-turn entity/Base64/Salami/Winnowing or Tier-2 semantic MaxSim confidential exfiltration match |
-| `-32013` | `ErrCodeHITLRejected` | `hitl/gate.go#L138-L155`, `multiplexer.go#L332-L338` | HITL operator rejected, invalid/replayed TOTP (`Decide`), approval timed out, caller disconnected, or no gate configured |
-| `-32014` | `ErrCodeRateOrLoop` | `ratelimit/limiter.go#L117-L148` | Token-bucket exhaustion or identical-argument loop breaker tripped |
-| `-32015` | `ErrCodeBidirectional` | `multiplexer.go#L490-L500` | Unsolicited upstream server-initiated RPC rejected (`sampling/createMessage`, `elicitation/create`) |
+| `-32002` | `ErrCodeUpstreamUnavailable` | `multiplexer.go` | Supervisor failed to acquire healthy upstream transport |
+| `-32003` | `ErrCodeUpstreamExec` | `multiplexer.go` | Upstream transport failure or upstream HTTP non-2xx (`4096` byte capped body) |
+| `-32004` | `ErrCodeResponseBlocked` | `dlp/redactor.go`, `multiplexer.go` | Response size exceeded `max_response_bytes` or default response-block denial |
+| `-32010` | `ErrCodeTOFURugPull` | `multiplexer.go` | Tool quarantined by TOFU hash mismatch or `pin_new_as_quarantined` |
+| `-32011` | `ErrCodeArgInspection` | `inspector/args.go` | Null bytes, traversal/symlink escape, metadata/private SSRF URI, blocked SQL, or shell metacharacters |
+| `-32012` | `ErrCodeTaintExfil` | `taint/store.go`, `taint/semantic.go` | Cross-turn entity/Base64/Salami/Winnowing or Tier-2 semantic MaxSim confidential exfiltration match |
+| `-32013` | `ErrCodeHITLRejected` | `hitl/gate.go`, `multiplexer.go` | HITL operator rejected, invalid/replayed TOTP (`Decide`), approval timed out, caller disconnected, or no gate configured |
+| `-32014` | `ErrCodeRateOrLoop` | `ratelimit/limiter.go` | Token-bucket exhaustion or identical-argument loop breaker tripped |
+| `-32015` | `ErrCodeBidirectional` | `multiplexer.go` | Unsolicited upstream server-initiated RPC rejected (`sampling/createMessage`, `elicitation/create`) |
 
-When an upstream itself returns a JSON-RPC error without triggering a response interceptor block, Outpost forwards its error body verbatim with `jsonrpc: "2.0"` and the caller's `id` restored ([`multiplexer.go#L379-L398`](../../internal/multiplexer/multiplexer.go#L379-L398)).
+When an upstream itself returns a JSON-RPC error without triggering a response interceptor block, Outpost forwards its error body verbatim with `jsonrpc: "2.0"` and the caller's `id` restored ([`multiplexer.go`](../../internal/multiplexer/multiplexer.go#L1-L869)).
 
 ### Decision actions
 
-All four [`core.DecisionAction`](../../internal/core/types.go#L22-L29) constants are actively used: `ALLOW`, `DENY`, `SUSPEND` (latched by `Pipeline.RunRequest` unless overridden by `DENY` and resolved by `hitl.Gate`), and `MUTATE` (composed across argument unwrapping, sanitization, and Vault DLP redaction in [`pipeline.go#L29-L100`](../../internal/interceptor/pipeline.go#L29-L100)).
+All four [`core.DecisionAction`](../../internal/core/types.go#L1-L100) constants are actively used: `ALLOW`, `DENY`, `SUSPEND` (latched by `Pipeline.RunRequest` unless overridden by `DENY` and resolved by `hitl.Gate`), and `MUTATE` (composed across argument unwrapping, sanitization, and Vault DLP redaction in [`pipeline.go`](../../internal/interceptor/pipeline.go#L1-L200)).
 
 ## HTTP status matrix
 
-### MCP Ingress (`POST /mcp`, [`ingress/http.go#L69-L165`](../../internal/ingress/http.go#L69-L165))
+### MCP Ingress (`POST /mcp`, [`ingress/http.go`](../../internal/ingress/http.go#L1-L407))
 
 | Status | When | Response body |
 | --- | --- | --- |
@@ -77,13 +82,13 @@ All four [`core.DecisionAction`](../../internal/core/types.go#L22-L29) constants
 | `413` | Request body exceeds `server.max_body_bytes` (`http.MaxBytesReader`) | JSON-RPC `-32600` |
 | `500` | Unexpected Go error returned by `HandleMessage` | JSON-RPC `-32603` |
 
-### Other ingress routes ([`ingress/http.go#L50-L67`](../../internal/ingress/http.go#L50-L67))
+### Other ingress routes ([`ingress/http.go`](../../internal/ingress/http.go#L1-L100))
 
 - `GET /healthz`: unauthenticated `200` `{"ok":true}`.
 - `GET /mcp`: checks `ValidateHostAndOrigin` (`403` on failure) and otherwise writes `405` with `Allow: POST` and `"method not allowed: use POST /mcp"`.
 - Any unknown path or unsupported HTTP verb is handled by Go's `http.ServeMux` with plain-text `404` or `405`.
 
-### Control plane (`/v1/*`, [`control/server.go#L105-L253`](../../internal/control/server.go#L105-L253))
+### Control plane (`/v1/*`, [`control/server.go`](../../internal/control/server.go#L120-L235))
 
 | Status | When | Response |
 | --- | --- | --- |

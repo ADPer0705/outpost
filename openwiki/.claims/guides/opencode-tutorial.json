@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:736347d2db2ea6a9b0e761bb2d4130f0b6ff1237d693acda1aba334170f53b15",
+  "claims": [
+    {
+      "id": "claim_7d0febbe6d40464aa93cd72448af7273",
+      "statement": "`outpost client add <client-id> --profile <name>` validates the profile against `cfg.Policies`, mints an `op_live_<48-hex>` Bearer token, and persists only its `sha256:<hex>` digest in `outpost.yaml`.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/client.go#L31-L100",
+          "version": "repo-lines-v1:sha256:a2694881fdf83098af329d053b1ff87a2d41f0972f84fa08f7ee3859b46598c9:eyJzZWxlY3RlZExpbmVDb3VudCI6NzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJiMDE2MmU3MDNjNmVmMWZjZDQzNjk2ODY5ZTdhYzMzOTg2MjM3OGYzY2M4MmViOWUxMGI5YThlNWI3Y2NlYTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFhZmM4YzI3OTI0MzMwNzFjYmM4ZDRmODY4MjI1M2Q3MGQyMjA5OTMwODNjMTdmMmQwNGRlMzc2NWZkOWNlZmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUyZDYxZGQzZDA5OTM2NWQwZTc4NDY1MDQ2YzFlYjAwZmU3NDJlNDVmYmY4NzQ2Yjk0MzAzMzBmNWNhYjczYmEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8e6c4d01796e4002a173087638a3074b",
+      "statement": "`outpost approvals` lists suspended HITL requests over the admin socket, and `outpost approve <approval-id> --otp <code>` submits an approval decision with optional 6-digit TOTP verification.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/approvals.go#L19-L100",
+          "version": "repo-lines-v1:sha256:c0242a780cd1dd0b8e347403be9405ee6a83bee9a36d253e94222959c8b1caf5:eyJzZWxlY3RlZExpbmVDb3VudCI6ODIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU4NWQyYzk1ZWNjNGJkNGQwYWU4NTBkMDI2YmUzOTBmNTc1Nzc4Yzc2ZmIzMjQ2YTlhZWM2YTVmYjVhNGEzMWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEwYzMyMTgyMDBjOWIzNmQ1ZjYyNDA5NDM1YmQ5YWE2N2VjNDZiZGJkZTA1NjIxMWU5OThjYmVlZThjNjc3N2UiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcwZDIxMjE5MjNiZTdiN2ZjMmRiOWI3NjRlYzJmYzMzY2UzMzQxOWVlODg0YTRmMDE4ZWRmOTk4MTExZTFhODAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcxYTNiN2YwYTMxMDMwZGY0ZGI2ODI5ZGRjYWUyZmJjMTdlYjVjNmUwZGQ5MTlhNDZlZDcyNDcwZDYyZGE3YTYifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-12-03T06:34:42.962Z"
+  }
+}

@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:35fc89993545e89c163a6dff25b8dc33b3260d06d832c8390635984bb088fd19",
+  "pageVersion": "sha256:e6727531e0a37c043113e9a9ceb1b04b94d79583b3ba6208ff5330543557f9e3",
   "claims": [
     {
       "id": "claim_6a42851b52164baea7a6087d9ef7e1d6",
       "statement": "UpstreamTransport is the six-method contract Start, Send, Receive, Done, PID and Close, and Done is the supervisor's only crash signal.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/transport.go#L9-L17",
+          "resource": "repo://internal/transport/transport.go#L18-L26",
           "version": "repo-lines-v1:sha256:1d0964361f01f8cd45034eb8a7e5e42be6b07c31666f7d1c5ebc5251938e810e:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNGI4YTNjOWZmZGE4Mzk0MTkxNDY1ZTQ2NGFmN2RkMzkzYTJjNDdkNGFjM2M2M2I3MzQxODA5ZmQxOGZiYmEyNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzdlNmRlZTc0NDA0MDVjZTNmYzRjODBhZjkyYjMwNTk3MWU5MzljMzU1NTY3MGM1MDk2M2Q3N2Y0ZjEzNzljNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjIsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOWZhYzViMDBlOGE2OTNiOGQzMDgwMGUxZGUwYTBmMDk1MzA1OTYzYTU2YmU2ZTAyNTNiMGJmZTVlOTRhYmRjNyJ9"
         }
       ]
@@ -17,8 +17,8 @@
       "statement": "transport.Build accepts exactly the transport names \"stdio\" and \"streamable_http\" and errors for any other value rather than inferring from command or url.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/factory.go#L9-L19",
-          "version": "repo-lines-v1:sha256:79655716c6ff3acd1440660290bc8761675ae80f86b56526b218584024310679:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUyY2JiMWZhZTdjZjYwZTFmOWNmNjhhNzg1NjRjN2NhMThlNTk4NTI1YzZjYTMwOTk0NjkzNzVhY2ZkOWRkNzMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjNmODg0ODM3YWM2YTUzNDkyMjY0NmI3ZGMxOWViOGM5YzYzOTYwMjJlNWQ0MjIwNDI0OGEzZGEwZDM2ZTFlZGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "resource": "repo://internal/transport/factory.go#L16-L25",
+          "version": "repo-lines-v1:sha256:98338ea9c1ff37c319b830a0a4de81219d308cfea2bf5dfcbb6cb725306a8c9f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ2M2NmMWJiMmNlNzMwMzRlOTQzNzk1OTFhY2Q0ZDgwMTQ3OGYxNjJmMDM2YmQ5MGFiZTQyZGEzMTFlYzBiN2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJiNzFmOWRjZTQ1NzFiYWQ1ZDU0MjIzNzdkZWMxYTg1N2IwZDIyNDdlZGIwNjg3MGI1ZjFmOTVjZDhiMDA3MDgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
     },
@@ -27,8 +27,8 @@
       "statement": "StdioTransport requires a non-empty command, validates env keys via validateEnvMap, and when sandboxing is enabled requires bwrap in PATH or fails with \"sandbox enabled but bwrap not found\".",
       "evidence": [
         {
-          "resource": "repo://internal/transport/stdio.go#L63-L90",
-          "version": "repo-lines-v1:sha256:dba361def4a614c720a30acecf2d8a95528c2948ee24ade845c774fb901e865c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhYzcxMDIyMTlhZjM3MWFiMWEzYWUwN2RkMjMzNmUzODY0YTRmZDIzNTE2ZTBmMTEwYTczZTdiYmQ4Y2QxZjYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdmMmY3ODI3NjBlZGMwZjhhNmExZWZlYTdkZjUzYjE0Y2Y2NjViZjE5MzIyODU3MTk0ZTVkMTNlZmIzZTM4OTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImRhNjU4MWE1NWY0NTgyMmE1ZGI5Yjg3ZjcxYjllYzJlZTI0NzA4ZGZiOTdkZTVkZGYwZDY2MjAyYTEyOTM0YWEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE2ZjIwY2I5NzlkZTAxN2VmYThhM2Q4ODE0ZWU0YmU3MWUwN2FiMmQyOTAxZTFlM2UzNDRhMDRiZTIxYmFlNmUifQ"
+          "resource": "repo://internal/transport/stdio.go#L107-L152",
+          "version": "repo-lines-v1:sha256:c16bf03da50b2f5132788ecf86d3be3289275ed295747bcf20beddf53a4a684f:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0ZWZjNDk0MThkMjZkY2YxMjliMjJhNmFhMjExMDhjZWVjMzc2NzdhMzJkMDhlOWQ1ZmVlMzVkZGE2NmJiOWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjAwZGMyMmJkNjZjZjRlNDRjYTFjNmMyZGUxNDVjM2NjMmU3YzRjZGU3YzFjZTJkOWQ5ODczNzZmODA3YTRmOTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRiMmZhYjYxOWUzNmY0MGM5YjFiNGNlYzg5YmVjNzNjMWIyMmY4ZjhiNjYzMWZhY2M2OGQyNzE2MjFiODQ4OGUifQ"
         }
       ]
     },
@@ -37,12 +37,8 @@
       "statement": "StdioTransport.Start passes sanitized PATH/HOME/LANG plus resolved secrets and SandboxHook overrides through cmd.Env rather than bwrap --setenv, isolates PID/IPC/UTS namespaces with --die-with-parent and --cap-drop ALL, and adds --unshare-net unless unrestricted network is configured.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/stdio.go#L168-L239",
-          "version": "repo-lines-v1:sha256:6b3cb1709ad0f0428c7583da7459d7864eebd820ecd5eab4eb93bb4aa635b5a2:eyJzZWxlY3RlZExpbmVDb3VudCI6NzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI2MDZkY2I3ZTNiMjc1NzlmMGQyODI2YzVjOTZiNjVhOGI2ZmY2YTc4ZjU2MWYwMWU0Mzg4ZGE3NmEyMDJiZjQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIxNjljOTA2Nzk5MGFmMmEwNmFkZmZlMDkwZmNjN2QxNTYxYTRjYTNiYzhjMWM5MWU4ZjkyNDZlYzE1MjIzNjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRkZTc4OTE4YzBlYmY2NTNjYzIzYzJiY2U1Nzk3MmJlYTFmZmMzZTdjZGE3NmQzM2UyYjI0ODc4YWYwMTM2YWMifQ"
-        },
-        {
-          "resource": "repo://internal/transport/stdio.go#L94-L109",
-          "version": "repo-lines-v1:sha256:8a143546b96807053b219c15cd1be0779ca2a0d1cdc27e3a98928308578cf818:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY5ZmE2YTAyMGY5MGU2ZjJmYmRlY2IyYzUyMmRlMDFmODE2M2Y4ZTU0NGY2NWZhOGFkNTBlMmM4Nzg1N2Q1NDEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0ZWZjNDk0MThkMjZkY2YxMjliMjJhNmFhMjExMDhjZWVjMzc2NzdhMzJkMDhlOWQ1ZmVlMzVkZGE2NmJiOWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2ZjIwY2I5NzlkZTAxN2VmYThhM2Q4ODE0ZWU0YmU3MWUwN2FiMmQyOTAxZTFlM2UzNDRhMDRiZTIxYmFlNmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZkYTQ1ZGY3MjUyNzMwOTg1YWM1NzQyYTkxMjA5ODYzYjg4MTlhYjRhYmE2MjhmMDFlOTUzMGVmYjNlMmZjYTUifQ"
+          "resource": "repo://internal/transport/stdio.go#L125-L345",
+          "version": "repo-lines-v1:sha256:9761b11f72962f1dc5194cb66932f754e0a59dd26d9da4391dff92d5ecca1a82:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIxLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJhYjM5ZDYwOWQ4M2Q0YTNlYzZiNzI0YzY2NmQ1NjlkMGYyOWYxNDZiMmIyZTQ3MDAyOTg1ZTBiMTRkZjMyYTY4IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJiODg1MDdjNmE3NWNlZDg5MzBlNGE0ZGI2NTE3MjNjYjc5N2U0ZjRjNWQ1YzZhNjViYmJhOGZkZDFmOTI4MzA0IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJiYTYyMDU3ZjRjOTNiMmQ5MjFiNTNlY2M4ZTEzMWJjZDFhNWMwNzBjZGU1ZDg4YjNmNWJlZjUyYWNkZDVhMzVlIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI1N2ZlMmRkYzc4YjBhYWNjNTRmMTU0YTFjNTI3YWEyNGQwNjgxNmNmMzY3ODNhNDMxNTQ0Y2MxZGFhOGU2ODhiIn0"
         }
       ]
     },
@@ -51,8 +47,8 @@
       "statement": "Read-only bind paths that do not exist on the host are skipped silently via os.Stat, whereas read-write binds are passed unconditionally to bwrap.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/stdio.go#L202-L214",
-          "version": "repo-lines-v1:sha256:b62469507318e0d57b89d0643961002c00f9491c1bef7383f98efd4679358fab:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRlYzA1ODYwYWQyM2M0NzVjMzU3MDAyMGNiMGQxZTE5ZDE5ZjkwM2YyN2JlOWIxNWYxODVjODQyZDBlNTg1ZDAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk3ODQzYmEwYTM2ZGI4YjM1YWRjYTcwY2Y2NzAwN2FmODcyMDBiZDUzZTBkNmY4ZWIzOTJkOTljNWY0MmUzYWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ0ZDVmMGQ2NTA4MmJmOTVmOGRkZTU3YmMzOTI0MmY1ODg2NTAzYWIwOGU2YjA0MGIxYzU5ODM5MmI4ZTYzMWUifQ"
+          "resource": "repo://internal/transport/stdio.go#L301-L320",
+          "version": "repo-lines-v1:sha256:8e84029cbe7179604b6d0b2168e2258aecb4c95b38274a7548f7d64fd953918c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM4MmYxYmY4MmZmNWU2ZGMwZmUyNmNmNDcyYjQ1YTgwNzQ3ZTA0NGM0Y2Y4YTg4NDMwZWRmZDc0M2EwMmIyZTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ0ZDVmMGQ2NTA4MmJmOTVmOGRkZTU3YmMzOTI0MmY1ODg2NTAzYWIwOGU2YjA0MGIxYzU5ODM5MmI4ZTYzMWUifQ"
         }
       ]
     },
@@ -61,12 +57,12 @@
       "statement": "stdio framing is newline-delimited JSON scanned with a 64 KiB initial buffer and a 10 MiB maximum frame; non-JSON lines are dropped and recorded in the stderr tail.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/stdio.go#L241-L262",
-          "version": "repo-lines-v1:sha256:cdda95bfdc9bd020815d3cdf9aa5ebaa573573db901b0d25f6c1a8393503d652:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE2OTIzMWYyZDQ0ZWRhMzhkYTdiMDQzY2Y4N2RmNjI1NGQ2Yjg3MmYzZjIxNTU3ZmQzNmJlOGJiNmY0YjAyNDciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRjOTYwMmUxMzljZjg4Y2ViMGU5ZjQ2MWYyZTA0YmFhMDE0YWU2MmE5MjQyYjYwOTI1NWQyZmUwNjkxN2MyZjEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVjNjdkZWIyOWU5OWE3ODYxNjAxOTkxMmVlOGRlMzE3MjU3NmViYzRlNWE4OGE2NjFiZDNjMWRjOGYxMzcwZTkifQ"
+          "resource": "repo://internal/transport/stdio.go#L21-L21",
+          "version": "repo-lines-v1:sha256:1cc60a7998199d91c56a9f0b72e7e8b313dfb96e72213a3f02708d124ac32a40:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMWNjNjBhNzk5ODE5OWQ5MWM1NmE5ZjBiNzJlN2U4YjMxM2RmYjk2ZTcyMjEzYTNmMDI3MDhkMTI0YWMzMmE0MCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMWNjNjBhNzk5ODE5OWQ5MWM1NmE5ZjBiNzJlN2U4YjMxM2RmYjk2ZTcyMjEzYTNmMDI3MDhkMTI0YWMzMmE0MCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiM2Y4ODQ4MzdhYzZhNTM0OTIyNjQ2YjdkYzE5ZWI4YzljNjM5NjAyMmU1ZDQyMjA0MjQ4YTNkYTBkMzZlMWVkYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjE1Y2NhNmQ4ZDE4NzdkNTRiN2M0MTA5OTQ2ZmRlZWYwMDU0YTJlZTE5OWZkNmQyYTNmZDk4YzEyMTVhNjhkZCJ9"
         },
         {
-          "resource": "repo://internal/transport/stdio.go#L19-L19",
-          "version": "repo-lines-v1:sha256:1cc60a7998199d91c56a9f0b72e7e8b313dfb96e72213a3f02708d124ac32a40:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMWNjNjBhNzk5ODE5OWQ5MWM1NmE5ZjBiNzJlN2U4YjMxM2RmYjk2ZTcyMjEzYTNmMDI3MDhkMTI0YWMzMmE0MCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMWNjNjBhNzk5ODE5OWQ5MWM1NmE5ZjBiNzJlN2U4YjMxM2RmYjk2ZTcyMjEzYTNmMDI3MDhkMTI0YWMzMmE0MCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiM2Y4ODQ4MzdhYzZhNTM0OTIyNjQ2YjdkYzE5ZWI4YzljNjM5NjAyMmU1ZDQyMjA0MjQ4YTNkYTBkMzZlMWVkYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODMwMDc3NjQ5NDhiMTc1ZTliYzk4NDZlYjZjMGFhOTU0MjVjZDUyN2VkMTdmNzRjN2U2NmZhOGM0NWVlODBkMiJ9"
+          "resource": "repo://internal/transport/stdio.go#L347-L376",
+          "version": "repo-lines-v1:sha256:d0dea418593a24a7eda847e458721133741bfc1bd11ade56410513698e92b295:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFlNzYwY2Q3ZDViMDM5M2ZmY2YyYmFhYWE2NjFmZTU1OTZlNDU5ZjljMmRiYTM4MWZiOTI3OWY5YjE4ZWEyZjEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImMxM2YyYWM5YWY3OWEzNDM0ZTk5MDIzYWViNzZhNDJkY2I0M2NjNzRiYmQwYzIxZGQ4ZDMwMGI2OTE5MDkzMGMifQ"
         }
       ]
     },
@@ -75,12 +71,12 @@
       "statement": "The stdio transport keeps only the last ten stderr lines and exposes them through LastStderr, which the multiplexer reaches by interface type assertion.",
       "evidence": [
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L527-L534",
-          "version": "repo-lines-v1:sha256:719f43acb2d80de0870ef6eb80815ed823d9055f8081292cf8b943f0d42a798a:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmUxYjQ5ZGM3MmY2MzI2M2RjNGY4MWRkMjFkZjNlZGJmZTY1ZTk2NWU3YWYyOGM0Mzg4YWYyNzQ1OGVlNjBjZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjQzNmE4ZTEzMzNkZjljZGIzZmQ0ZDY1MWUxOWZhNDY2M2FkYmE4N2NjZWRiOGU2MGMwOGQ0YTFhMDVkYmFjMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMmUxMjg3NDlhZTFkNzc5ZGMwYTAyZDQ4YjlhOGY2YWMyZjI1NjFkMWQ2ZTIwNmI5OGQyMTA4NzQ2MzkxODAyYiJ9"
+          "resource": "repo://internal/multiplexer/multiplexer.go#L684-L690",
+          "version": "repo-lines-v1:sha256:bfbb6c6565f73c132a5842f5cfcaff95613549d792fb7588e8b88211ac84c4c7:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmUxYjQ5ZGM3MmY2MzI2M2RjNGY4MWRkMjFkZjNlZGJmZTY1ZTk2NWU3YWYyOGM0Mzg4YWYyNzQ1OGVlNjBjZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODMxNWJmMzA2MmM4MjRjMmIyOTlkMjY1ZjNlMTQwNjYzYzcyMDE1NThkYmQyNzllZGE4OGEwOWMxNjEyMmExNSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjQzNmE4ZTEzMzNkZjljZGIzZmQ0ZDY1MWUxOWZhNDY2M2FkYmE4N2NjZWRiOGU2MGMwOGQ0YTFhMDVkYmFjMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzYwMjgwNWU2M2JmMjU0MjJlMjllNjljY2MxMDIwZjdjNTU4MGQ5ZmU3Njk1MTE0YzViOWFhOTYyMDcxNDRjMSJ9"
         },
         {
-          "resource": "repo://internal/transport/stdio.go#L271-L284",
-          "version": "repo-lines-v1:sha256:cfef462bf04c668c2bc0743fc9a7ec1b5bc77ed3e29c6f53fb08e6dd0ed3ff11:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI4YmU2OWM0YjhkODA2NzhmNTkzYTc1NjRjYTcwYmVjODJmZTZkODA1ZjY4YTI2MWRiZGE0YmY2NDMyMmQyZWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ5NTY3YmJjNDJhZjFiYzcwOTJlMGIzZWJlZGQyZDNjNzRlNDE0NzY4YWVjNmEwNTAzNmQ2NWQ2OTU5NjA2MmQifQ"
+          "resource": "repo://internal/transport/stdio.go#L418-L435",
+          "version": "repo-lines-v1:sha256:f6f5a1af68a9e7ba395e42b8dbf718dcfd81e5ae19067f537f7ff252dc1ecff5:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFiN2RiMmE0Y2U2Y2QwNjMzOTI0NTkyMzVlNThkNzRmMWVhYmEwYmFhOWUxMDcwZGMyYzQwY2VhNDA2MzBiMGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ0YTZkNGFlZTBhYjBlNDNlNmYzYmMwNTY0N2VmZGE3ZTUwNzI1YjI5ZWM5MWZhZTkwNzc4YWVjYTE1ZGFjZTciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjMxZGUzMTAxNThlYTBjZDlmYmIwZmU4ZjQyNDE5YWRmYTQyZDBjOGExZWM0YTlhNWI3YzgzYjNhOTYyZmM5MzAifQ"
         }
       ]
     },
@@ -89,12 +85,12 @@
       "statement": "StreamableHTTPTransport persists returned Mcp-Session-Id headers, clears the session and returns ErrSessionExpired on HTTP 404 when a session was active, treats HTTP 202 as bodyless success, and reads 4096-byte capped error bodies on non-2xx responses.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/http.go#L19-L19",
-          "version": "repo-lines-v1:sha256:a5d36c696b416392bbf0ef5d11e1d366dd6c4edf078d065720914e9491f584c7:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTVkMzZjNjk2YjQxNjM5MmJiZjBlZjVkMTFlMWQzNjZkZDZjNGVkZjA3OGQwNjU3MjA5MTRlOTQ5MWY1ODRjNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTVkMzZjNjk2YjQxNjM5MmJiZjBlZjVkMTFlMWQzNjZkZDZjNGVkZjA3OGQwNjU3MjA5MTRlOTQ5MWY1ODRjNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiM2Y4ODQ4MzdhYzZhNTM0OTIyNjQ2YjdkYzE5ZWI4YzljNjM5NjAyMmU1ZDQyMjA0MjQ4YTNkYTBkMzZlMWVkYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjU4NmRlZTU1ZjU2MzQ3NzhmOWY4OTdiYTk0MjNhZmEyOTQwODMyODg5OTE5MTYzNDExNjNiYTY1YmZiMDY3OCJ9"
+          "resource": "repo://internal/transport/http.go#L181-L320",
+          "version": "repo-lines-v1:sha256:9ea225ecf66e641bfd951ca36e0761d2750800a3a5aba88769847fecdf5551db:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQwLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIyZjU0NGFjOTI5MDhmZDQ5ZDlhNjRlMjA5NjlmODliMzE0YzNmYmVkNTNhNzg2YWRlNTE4NDBjNTQ2ZjJjM2QxIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI1MWFjODAwZWVkODBkZTJiZDIzODhlN2E4ZmI2YTYxNjQ4ZTZlOGNkYmI3OTI2MTI3M2Q2OTE2ZDc5ZWEzNjllIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI0ZWI5NWM0NTlhZDk3MDlmZjA1YjRiNTY4MjBmZWE0ZjU2M2Y2MWY3NjllZDAxYjg4Mjc5MmU5NDFhNWI4N2U2IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI0MGFhMDFhYzAyNTJmYmJiY2Y4ZjBhM2NlNzJhYTExOGYyZWE1NTdkNjYxMzEzMDA3MWNmMWVjZjAwNDMzOTJhIn0"
         },
         {
-          "resource": "repo://internal/transport/http.go#L80-L154",
-          "version": "repo-lines-v1:sha256:7452cb8c12841f796b622f76029cbcbd24eed39a8e78283321be3cdf2c225f42:eyJzZWxlY3RlZExpbmVDb3VudCI6NzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNiZjlhZDkwODI5OTQ2NzBlMzg3ZGFjNmM0MmZjNjA2NjlmYzY0YTQwMDk5ZjZiZmEzNzk2NTZmODhiZjBiZGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdkYTllMjViZmFmYTRlZjYxZWZiYTI5MmFiZTYzMmJhMzYxNGQxZDNiYWJmMWFlNzYwYjVlYmMzNWEzZTBkOTgifQ"
+          "resource": "repo://internal/transport/http.go#L27-L27",
+          "version": "repo-lines-v1:sha256:a5d36c696b416392bbf0ef5d11e1d366dd6c4edf078d065720914e9491f584c7:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTVkMzZjNjk2YjQxNjM5MmJiZjBlZjVkMTFlMWQzNjZkZDZjNGVkZjA3OGQwNjU3MjA5MTRlOTQ5MWY1ODRjNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTVkMzZjNjk2YjQxNjM5MmJiZjBlZjVkMTFlMWQzNjZkZDZjNGVkZjA3OGQwNjU3MjA5MTRlOTQ5MWY1ODRjNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzk5NGU5OTBkYTk2Njg0NmY4Y2U4MDcxNWQxMjMyN2U4YzAxNmMzZWM2MzdmM2E4MzFmNWNlMzhlMGM0ODE1ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOGUwZjM3YmYxNDAxNDcyY2JiZDE5NjVjNzYzMmYyZmE5MTZiMzY4ZjcyNDg3MDJiYzkxNTY5MDM5OTFmMjFlYSJ9"
         }
       ]
     },
@@ -103,8 +99,8 @@
       "statement": "SSE responses are parsed by reading only data: lines, skipping empty payloads and [DONE], and delivering each valid JSON payload as a separate frame while ignoring event, id and retry fields.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/http.go#L156-L175",
-          "version": "repo-lines-v1:sha256:191e9b6ef27db95f75adf9229ea5dc76f6b5d4cae890cc45dc3d147d6f859166:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI3NDFiODI3NTQ0NmUyYzAyZDMzODc2MmJhODNmYzY0YTEyZGMyMTdmMTQ3NDBiY2EwOTg3ODNlNDg5NDdhNTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE2ZDQwYzk0N2UwNTVlOGY3NmQyNmRkMDc3ZDc5M2FlZjg1YmRkZTc4ZTM0OGU0NGVkZDRlMzlkMmE0NDMxMTgifQ"
+          "resource": "repo://internal/transport/http.go#L322-L370",
+          "version": "repo-lines-v1:sha256:b42bdf68432d139f572395b4c90a60bfa5f3167dc8557d588c7bc85f5315f638:eyJzZWxlY3RlZExpbmVDb3VudCI6NDksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU2ODA2ZjE1NWM1YWMxYWUyNzIyY2EwNmYyYWM5Y2FkY2I4ODFiOTEyM2NiNjI0YTNjMTA0NzViNDQ0OWRjMmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ3M2ZiYzYzOGZhZWQ5MTM0Y2NmYzQwZTMwZmQ4OWRlMmYyNjU0OTRiZDQ1MmEyNzc5ZGJmNjY2ODM1ZjEzOTkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIzYzNiY2IyZTVjNWMwYzFhMzY2OTRlYjZmMjNiN2I2OTU4YjZhMjA0NGUyNDE4NzE0NjFhNjk3NmM3NGFkZDgifQ"
         }
       ]
     },
@@ -113,46 +109,46 @@
       "statement": "The HTTP transport never writes to its Done channel, so HTTP upstream failures cannot trigger supervisor restarts or the circuit breaker.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/http.go#L177-L195",
-          "version": "repo-lines-v1:sha256:0ecaccbe8cea0eb5a39b41991686df4cabe511e1f30a0cd78f3b5f69e4666bf7:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUxOTE2YmU2NDViZGIxMTYyN2U0NTgyZjIyYmQxMDRlMGNlNDc2NDZlYzkyMWY4NzYxMDU5YmU3NTkxMWEzNjYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNmNGI1YTVkNDU3ZGZmNjc2YmFlYmNlOWI0NTU4OGIzYjJlYmNmNGZiZTA0ZDBlZjZiM2EzNjQ1ZTc4YjllMTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "resource": "repo://internal/transport/http.go#L372-L411",
+          "version": "repo-lines-v1:sha256:a91f55acd0a950eb7cbce45f85d63a3d0aae10935d66184cb5b4543354cedfd7:eyJzZWxlY3RlZExpbmVDb3VudCI6NDAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFkM2M1MzhlMGU5YzdkMWFiZWEyMTNmNWQ1ODEyMjhiZGZkZDgwYmFkOTI1OGJhY2JiZjYwZDRlNDZiZDJiM2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjU5ZmNjNGM2NTI1YzM4MjdmOTMxNGQ4OGVkYTcwOTc0ZGUxY2ViOGU1ODkwYWNhNTI4ZTA1YjcwYmI3ZjBiZWIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
     },
     {
       "id": "claim_85be7213a2d94da4942be773cafa7bb2",
-      "statement": "SafeDialer pins resolved public IPs to defeat DNS rebinding while blocking metadata, loopback (unless AllowLoopback), private, link-local, and CGNAT CIDRs; BuildTLSConfig configures TLS >= 1.2 custom CAs and mTLS client certificates for StreamableHTTPTransport and OAuth requests.",
+      "statement": "SafeDialer pins resolved public IPs to defeat DNS rebinding while blocking metadata, loopback (unless AllowLoopback), private, link-local, special-use, and CGNAT CIDRs; BuildTLSConfig configures TLS >= 1.2 custom CAs and mTLS client certificates for StreamableHTTPTransport and OAuth requests.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/dialer.go#L25-L157",
-          "version": "repo-lines-v1:sha256:443b02ca7888732b7be54c244a2b5adce422475b70cf41f03a014704c3dae65b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMzLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI0Njk4M2JmYjk2MDFmY2Q5MjcwZTNhMTZjZTAwYTY0OGViYjllNzFiNTUyNjFiMDgwYzBlOGIyYmYzZmE5OGZhIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI4YmRkNjk3MTJiYTJjYmVkZWE2YWIwZGRlZjNiNzUyMzY4YmZiY2I2ZTE5MzVhMjNhN2ViYmYzMjhmODU4OGZkIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+          "resource": "repo://internal/transport/dialer.go#L49-L234",
+          "version": "repo-lines-v1:sha256:a5d8b0851d9ff32915101ae6aef7b7c12dbe2d4a26f7d647b93f95fbc90a1288:eyJzZWxlY3RlZExpbmVDb3VudCI6MTg2LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI0Njk4M2JmYjk2MDFmY2Q5MjcwZTNhMTZjZTAwYTY0OGViYjllNzFiNTUyNjFiMDgwYzBlOGIyYmYzZmE5OGZhIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJmNGQwOTVjM2JlZjlhMWU1NjRjNjFkZjIyYzEzNTMzNGQ5MTQyNzU4N2Q0NTc0ZWQwM2QzNDkyMTIxOGNkMWE2IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         },
         {
-          "resource": "repo://internal/transport/http.go#L56-L78",
-          "version": "repo-lines-v1:sha256:3721247e7f630435817523d781e4f5ebfc076b1bd9c516db13a60efe636bfbbe:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhmZTA3NjJjMzQ2ZDAxNGMxZDIwOGQxYTE1OWQ5ZjgyMmNhZjZjNTUwOThjNTQ5NGVmZjFiNDNlZWUxNTgzZmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjI1NDUyZjM3OGQ4MjAwZTBmNjNiMmJhZTc4MTdjOWYxYjI5OWQ0YzA4MjhkMDBlMzBhZDM1YTY3YTA0OThjNzYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE2MjNmYWNmMDdkNDFjYTFlYzY2NWQ5ZDVhNmY5ZjAzNjA4NTU1ZjY2OGFlMTI5NjI2MWMwNGJiYmMxNDY5NmEifQ"
+          "resource": "repo://internal/transport/http.go#L100-L150",
+          "version": "repo-lines-v1:sha256:3a28100be51e804d9b908e03e0572959230e1d159a77a88d38f815cdc6613d81:eyJzZWxlY3RlZExpbmVDb3VudCI6NTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU1OGU1YWZkOTJlMjgyYzRiYWUyZGJjMDE1YjQzYmYxNDJjNzBlNTQxNDNmMDk2MTVjZGEyOTdlN2I0MTFiNzQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU2ODA2ZjE1NWM1YWMxYWUyNzIyY2EwNmYyYWM5Y2FkY2I4ODFiOTEyM2NiNjI0YTNjMTA0NzViNDQ0OWRjMmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE5Y2NkMzllMTc0NzIwNzVmYTlhOTkxNWI5MzZlZTk3MTdmMGNjNDgzNzZkN2FmZGVmYzc1MTI1ZTM4ZWU2MDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImYzNWU4ODU5ZDVlOGU3MDBhMDE4NmEyNTVhM2JhZDRmNzM4ZjkwYzYxMTg2ZWU5OTNhYjk1NjU2ZmM5ODUxZTQifQ"
         }
       ]
     },
     {
       "id": "claim_0697facb9a8945a9a6f0bf676653b5d1",
-      "statement": "broker.Manager injects short-lived (<= 5m cached) OAuth 2.1 tokens via HeaderProvider using HTTPS token_url (or HTTP when AllowLoopback), vault-resolved client_secret/subject_token, RFC 8707 resource indicators, and client_credentials or RFC 8693 token_exchange grants over SafeDialer.",
+      "statement": "broker.Manager injects short-lived (<= 5m cached) OAuth 2.1 tokens via HeaderProvider using HTTPS token_url (or HTTP for loopback when AllowLoopback), vault-resolved client_secret/subject_token, RFC 8707 resource indicators, and client_credentials or RFC 8693 token_exchange grants over SafeDialer.",
       "evidence": [
         {
-          "resource": "repo://internal/broker/oauth.go#L20-L201",
-          "version": "repo-lines-v1:sha256:2cb690b3db3200ee96eedb2e9f69159f40c40d45d6ec086e51889c5b427e241b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJmNzA3MTU2NWRkM2E0NTc4ZmEwYzc4OThmYjk1ZjNkMGJhYWUzNDYyOGEzMmM0NzQ2MzhmMGVlNjkyYmFiNGQ5IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJhMmNlY2E5Zjg0Zjk5Y2QwOTA1NmQzYjczYmUzMTM4YTQ0NGUzNjE5ODI4OWZiODljZTI0Zjc2NGIxMmY4NWQ0IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+          "resource": "repo://internal/broker/oauth.go#L44-L260",
+          "version": "repo-lines-v1:sha256:0ebe4722d515fa4fae909be01303ec368333007c0b1c4b1312cd5d898cd06c22:eyJzZWxlY3RlZExpbmVDb3VudCI6MjE3LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI3ZTdhZjg4YWQ3YjFlMTc1NjNlMmU1MTg1MjEwMDE1Njc3NTdjMDM5NDhmMzU3YzEzN2YyMjAwNWE3OTk4Mzg3IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJlZjE1NjkzNjY4ZWNiNjMxMjEzNmExY2EyYTI1OTU4MjQ2YWE3NzIyM2FmNzRhYTg2MWI3ZDhhMjhkNDkzMDk1IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI5YTIwOWFmNzNjNzc1NmY4ODE1MDI1MDZiOGRlNDliNzg4OTNjNmM5NjhkMmU1NTBjNzlhZDBlNGJmYzI2YWE0IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI2NDI4OWMzZjRmZjZhZjEzM2ExY2Y3YzNlZWFmOWYzMGE5M2Y1ZjkyYjlmMmM3NzQxYjllZGQ4OTE5MDFjZjVkIn0"
         },
         {
-          "resource": "repo://internal/transport/http.go#L22-L22",
-          "version": "repo-lines-v1:sha256:91cc6cd90a48cbf4b6282f8aaaa41fc9bbe4c733b035d41dc3b7e8987dc2be09:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOTFjYzZjZDkwYTQ4Y2JmNGI2MjgyZjhhYWFhNDFmYzliYmU0YzczM2IwMzVkNDFkYzNiN2U4OTg3ZGMyYmUwOSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOTFjYzZjZDkwYTQ4Y2JmNGI2MjgyZjhhYWFhNDFmYzliYmU0YzczM2IwMzVkNDFkYzNiN2U4OTg3ZGMyYmUwOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNDRjZGYwNTM0OTRkOTM1NDQyMThmNzI3NGJmYWMxM2ZiYTQ5YTdhNDcyMTJiNjA2ZDJlZDEyZjU3NDQzMzkxYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMTY2NDU0ZDZiYTRhYzFjOGI5NTI4MzE5MzY2NjE3NTUzYmMwOGI1NjdiM2U1MmEzYmE3NWE3OTZlZTQyZmVlYSJ9"
+          "resource": "repo://internal/transport/http.go#L200-L220",
+          "version": "repo-lines-v1:sha256:99b3f9aabd075c5b1baf26f66ea755c1391345496edfe488a892e58fe94b2b52:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVlOGFjYzI0ZTEwY2U2OGYzZmZjOWZmZWI2NGNmZjNjNDA0Zjc0OTk0NjYxNmRmMzMxN2RhYzUzNGU0MDA3ZDkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0ZWZjNDk0MThkMjZkY2YxMjliMjJhNmFhMjExMDhjZWVjMzc2NzdhMzJkMDhlOWQ1ZmVlMzVkZGE2NmJiOWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZkZWU3MmZlZTcyOTNjZDY2ZmJiMTQ4NGY1ZmYyYjRhYTBkZGZkODcxOTJhMjc5NjY1MTRiOTRmNDI5YjQ5YWEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhjZjdhOTBkNGNkMDkwZmM2NGJiM2QwMjllZGE3NTY0YTJiZjBhNTEyYzIzYTMyZjE3OTZiZGU2ODMyMDUyMDUifQ"
         },
         {
-          "resource": "repo://internal/transport/http.go#L94-L102",
-          "version": "repo-lines-v1:sha256:d9032616921953e5544b451fd6d5b7eb775e7a75bcbea5acee3e3d75acabf33f:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzkxZmI2MTU1MDY3MDhiNWIwOTg0ZDM3NTZhZTM3M2I4MjU4ZjUyZmFiZGM2Y2FmODE2NzQ5OTEyMjhhYzJlNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODgwYmUyOGU4OTdkN2YwOGEwYjZjMjM5NzI4NWMyMmRjY2FlZjdkNDM4ZTI3M2Q2YTczNjk2ODRhYmI5NzM3ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWYzMTVlNWIwNzAwYWJiOTdkOWM2YzQyNmRmZWRkNWI5MGRjOWU0NzEyYzRkY2EwMzkwODUyZjkwNTc4Nzc4YyJ9"
+          "resource": "repo://internal/transport/http.go#L33-L33",
+          "version": "repo-lines-v1:sha256:bd448eda39123bb4d1e94ebca1f074e19abace129da847569ac7c902bb2dfbeb:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYmQ0NDhlZGEzOTEyM2JiNGQxZTk0ZWJjYTFmMDc0ZTE5YWJhY2UxMjlkYTg0NzU2OWFjN2M5MDJiYjJkZmJlYiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYmQ0NDhlZGEzOTEyM2JiNGQxZTk0ZWJjYTFmMDc0ZTE5YWJhY2UxMjlkYTg0NzU2OWFjN2M5MDJiYjJkZmJlYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjRiMjRmNzlmZjk5NTdiMDczYjJjMGQwN2Y1MzZhZjU4MGI3YmFlOWExYTAxODBmZTBmZDA5MWUzY2NmMGZiOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGJiMDVhZjEzZDcyNWQwZTEzY2I4NTgxOTQ4OGJkZTg1NDIyNGEzMjE0YjM1NWM3ZDk2YjE3YjA0MzEzZDQ1MyJ9"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-25T20:45:46.386Z"
+    "at": "2026-12-03T06:34:42.962Z"
   }
 }

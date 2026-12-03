@@ -1,11 +1,18 @@
 ---
 type: quickstart
 title: Quickstart
-description: End-to-end setup for Outpost v2.0.0 from building binaries to initializing vault/signing keys, running strict pre-boot audits, issuing MCP requests, handling HITL approvals, and verifying signed audit chains.
-tags: [quickstart, tutorial, setup, cli, security, mcp]
+description: End-to-end setup for Outpost from building binaries to initializing vault/signing keys, running strict preflight checks, issuing MCP requests, handling HITL approvals, and verifying signed audit chains, with a task-routing index including the OpenCode tutorial.
+tags:
+  - quickstart
+  - tutorial
+  - setup
+  - cli
+  - security
+  - mcp
+  - opencode
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-25T20:45:46.386Z
+    at: 2026-12-03T06:34:42.962Z
 sources:
   - id: openwiki-source-c668ab2b8ba91e0384027acd
     resource: repo://internal/cli/audit.go
@@ -23,12 +30,12 @@ sources:
     resource: repo://internal/multiplexer/multiplexer.go
   - id: openwiki-source-7156667619b20e53a03289b1
     resource: repo://internal/supervisor/supervisor.go
-generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
+generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
 ---
 
 # Quickstart
 
-Get Outpost v2.0.0 running in under five minutes—sandboxing MCP servers, isolating credentials, pinning tool schemas with TOFU, and signing tamper-evident audit trails.
+Get Outpost running in under five minutes—sandboxing MCP servers, isolating credentials, pinning tool schemas with TOFU, and signing tamper-evident audit trails.
 
 ## 1. Build binaries (`outpost` & optional `outpost-detector`)
 
@@ -50,10 +57,10 @@ outpost models pull --variant int8
 ```bash
 outpost init
 outpost doctor
-outpost audit-config --strict
+outpost preflight --strict
 ```
 
-[`outpost init`](reference/cli.md) creates `~/.config/outpost/outpost.yaml`, a `0600` 256-bit `master.key`, an empty AES-256-GCM `secrets.enc`, and an Ed25519 signing keypair (`audit.key` / `audit.pub`), printing all four paths ([`init.go#L43-L91`](../internal/cli/init.go#L43-L91)). The starter config ships one sandboxed `on_demand` upstream (`example-fs` with `seccomp`, `landlock`, `trust: trusted`, `sensitivity: internal`), a deny-by-default `dev-standard` profile, and enabled TOFU, DLP, Taint, HITL, RateLimit, and AuditSign defaults ([`config.go#L253-L329`](../internal/config/config.go#L253-L329)).
+[`outpost init`](reference/cli.md) creates `~/.config/outpost/outpost.yaml`, a `0600` 256-bit `master.key`, an empty AES-256-GCM `secrets.enc`, and an Ed25519 signing keypair (`audit.key` / `audit.pub`), printing all four paths ([`init.go`](../internal/cli/init.go#L30-L150)). The starter config ships one sandboxed `on_demand` upstream (`example-fs` with `seccomp`, `landlock`, `trust: trusted`, `sensitivity: internal`), a deny-by-default `dev-standard` profile, and enabled TOFU, DLP, Taint, HITL, RateLimit, and AuditSign defaults ([`config.go`](../internal/config/config.go#L250-L350)).
 
 ## 3. Register a client token & optional secrets
 
@@ -91,7 +98,7 @@ curl -sS http://127.0.0.1:8080/mcp \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 ```
 
-Every `POST /mcp` request carries `Authorization: Bearer <token>`, tools are addressed as `<upstream>__<tool>`, and the first allowed `tools/call` launches `on_demand` upstreams automatically ([`http.go#L77-L86`](../internal/ingress/http.go#L77-L86), [`multiplexer.go#L262-L266`](../internal/multiplexer/multiplexer.go#L262-L266), [`#L359-L366`](../internal/multiplexer/multiplexer.go#L359-L366), [`supervisor.go#L332-L340`](../internal/supervisor/supervisor.go#L332-L340)).
+Every `POST /mcp` request carries `Authorization: Bearer <token>`, tools are addressed as `<upstream>__<tool>`, and the first allowed `tools/call` launches `on_demand` upstreams automatically ([`http.go`](../internal/ingress/http.go#L1-L407), [`multiplexer.go`](../internal/multiplexer/multiplexer.go#L1-L400), [`supervisor.go`](../internal/supervisor/supervisor.go#L1-L400)).
 
 ## 5. Monitor, approve, and verify logs
 
@@ -102,12 +109,13 @@ outpost approvals ls           # review calls paused on "ask" policy or Lethal T
 outpost audit verify           # cryptographically validate Ed25519 hash-chain integrity
 ```
 
-A suspended `tools/call` emits a `SUSPEND` event before blocking on HITL, followed by its terminal `ALLOW`, `DENY`, or `ERROR` record ([`hitl/gate.go#L110-L124`](../internal/hitl/gate.go#L110-L124), [`multiplexer.go#L316-L398`](../internal/multiplexer/multiplexer.go#L316-L398)).
+A suspended `tools/call` emits a `SUSPEND` event before blocking on HITL, followed by its terminal `ALLOW`, `DENY`, or `ERROR` record ([`hitl/gate.go`](../internal/hitl/gate.go), [`multiplexer.go`](../internal/multiplexer/multiplexer.go#L1-L400)).
 
 ## Task-routing index
 
 | Task | Guide / Component |
 | --- | --- |
+| Connect OpenCode to Outpost (`opencode.json`, approvals, TOFU, session resets) | [Using Outpost with OpenCode](guides/opencode-tutorial.md) |
 | Overall daemon architecture & request lifecycle | [Overview](architecture/overview.md), [Request lifecycle](architecture/request-lifecycle.md), [Runtime model](architecture/runtime-model.md) |
 | HTTP ingress, Host/Origin checks & sessions | [HTTP ingress](components/ingress.md), [HTTP API reference](reference/http-api.md) |
 | Policy rules, `max_tier` & pipeline order | [Authorization and policy](components/authorization.md) |

@@ -5,7 +5,7 @@ description: Non-blocking hash-chained Ed25519 JSONL audit logger, in-memory 100
 tags: [audit, telemetry, otlp, ed25519, logging, tracing]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-25T20:45:46.386Z
+    at: 2026-12-03T06:34:42.962Z
 sources:
   - id: openwiki-source-f42f58941c9d73aeae96953f
     resource: repo://internal/audit/audit.go
@@ -23,7 +23,7 @@ sources:
     resource: repo://internal/multiplexer/multiplexer.go
   - id: openwiki-source-6ae57f54e129dbd55b7d47f7
     resource: repo://internal/sandbox/egress_proxy.go
-generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
+generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
 ---
 
 # Audit and telemetry
@@ -36,17 +36,17 @@ In Outpost v2.0.0, audit events are emitted across all five enforcement boundari
 
 | Origin | Method / Action | Verdicts emitted | Trigger | Source |
 | --- | --- | --- | --- | --- |
-| Tool discovery | `tools/list` | `DENY` | Quarantined tool / TOFU mismatch detected | [multiplexer.go](../../internal/multiplexer/multiplexer.go#L195-L206) |
-| Request / response execution | `tools/call` | `ALLOW`, `DENY`, `ERROR` | Policy, inspector, taint, DLP, sanitizer, or upstream outcome | [multiplexer.go](../../internal/multiplexer/multiplexer.go#L316-L397) |
-| HITL circuit breaker | `tools/call` | `SUSPEND` | Execution paused awaiting operator decision / OTP | [gate.go](../../internal/hitl/gate.go#L110-L124) |
-| Server-initiated RPC defense | upstream JSON-RPC method | `DENY` | Upstream attempts unsolicited `sampling/createMessage` or `elicitation/create` | [multiplexer.go](../../internal/multiplexer/multiplexer.go#L492-L500) |
-| Sandbox egress proxy | `egress/connect` | `DENY` | Outbound TCP/HTTP destination rejected by domain allowlist or CIDR block | [egress_proxy.go](../../internal/sandbox/egress_proxy.go#L239-L253) |
+| Tool discovery | `tools/list` | `DENY` | Quarantined tool / TOFU mismatch detected | [multiplexer.go](../../internal/multiplexer/multiplexer.go#L317-L329) |
+| Request / response execution | `tools/call` | `ALLOW`, `DENY`, `ERROR` | Policy, inspector, taint, DLP, sanitizer, or upstream outcome | [multiplexer.go](../../internal/multiplexer/multiplexer.go#L430-L560) |
+| HITL circuit breaker | `tools/call` | `SUSPEND` | Execution paused awaiting operator decision / OTP | [gate.go](../../internal/hitl/gate.go#L225-L239) |
+| Server-initiated RPC defense | upstream JSON-RPC method | `DENY` | Upstream attempts unsolicited `sampling/createMessage` or `elicitation/create` | [multiplexer.go](../../internal/multiplexer/multiplexer.go#L646-L657) |
+| Sandbox egress proxy | `egress/connect` | `DENY` | Outbound TCP/HTTP destination rejected by domain allowlist or CIDR block | [egress_proxy.go](../../internal/sandbox/egress_proxy.go) |
 
-When the multiplexer calls `recordAudit`, any configured `reasonScrubber` (`dlp.Redactor.RedactText`) strips vault secrets or DLP patterns from `Reason` and copies contextual `SpanID`, `SessionID`, `Tier`, `RiskScore`, and `Mutations` onto the event before enqueuing ([multiplexer.go](../../internal/multiplexer/multiplexer.go#L414-L438), [daemon.go](../../internal/daemon/daemon.go#L199-L221)).
+When the multiplexer calls `recordAudit`, any configured `reasonScrubber` (`dlp.Redactor.RedactText`) strips vault secrets or DLP patterns from `Reason` and copies contextual `SpanID`, `SessionID`, `Tier`, `RiskScore`, and `Mutations` onto the event before enqueuing ([multiplexer.go](../../internal/multiplexer/multiplexer.go#L576-L598), [daemon.go](../../internal/daemon/daemon.go#L287-L291)).
 
 ## Audit event schema
 
-Each JSONL record serializes [`audit.Event`](../../internal/audit/audit.go#L18-L37):
+Each JSONL record serializes [`audit.Event`](../../internal/audit/audit.go#L40-L59):
 
 | Field | JSON key | Presence | Notes |
 | --- | --- | --- | --- |
@@ -71,17 +71,17 @@ Each JSONL record serializes [`audit.Event`](../../internal/audit/audit.go#L18-L
 
 ## Tamper-evident Ed25519 hash chain
 
-[`NewSignedLogger`](../../internal/audit/audit.go#L67-L89) pairs the writer goroutine with an [`audit.Signer`](../../internal/audit/signer.go#L19-L136) managed via `LoadOrCreateSigner` (`0600` private key, `0644` `audit.pub` public key). When present, the daemon defaults key paths to `<dir(master_key_path)>/audit.key` and `audit.pub` ([daemon.go](../../internal/daemon/daemon.go#L89-L101)).
+[`NewSignedLogger`](../../internal/audit/audit.go#L108-L134) pairs the writer goroutine with an [`audit.Signer`](../../internal/audit/signer.go#L70-L148) managed via `LoadOrCreateSigner` (`0600` private key, `0644` `audit.pub` public key). When present, the daemon defaults key paths to `<dir(master_key_path)>/audit.key` and `audit.pub` ([daemon.go](../../internal/daemon/daemon.go#L145-L163)).
 
-At startup, [`preloadRing`](../../internal/audit/audit.go#L91-L114) scans any existing audit log file in two roles simultaneously: retaining the last `ringCapacity` (`100`) events for immediate control-plane tailing and capturing the highest `Seq` and `Hash` so new entries seamlessly continue the existing cryptographic chain before reopening the log `O_CREATE|O_APPEND|O_WRONLY` with `0600` permissions.
+At startup, [`preloadRing`](../../internal/audit/audit.go#L145-L207) scans any existing audit log file in two roles simultaneously: retaining the last `ringCapacity` (`100`) events for immediate control-plane tailing and capturing the highest `Seq` and `Hash` so new entries seamlessly continue the existing cryptographic chain before reopening the log `O_CREATE|O_APPEND|O_WRONLY` with `0600` permissions. When signing is enabled (`signer != nil`), `preloadRing` strictly decodes (`DisallowUnknownFields`) and verifies every existing entry's sequence, hash, and Ed25519 signature, aborting startup on corruption or tampering.
 
-For every dequeued event, [`Signer.SignEvent`](../../internal/audit/signer.go#L103-L136):
+For every dequeued event, [`Signer.signEvent`](../../internal/audit/signer.go#L190-L210):
 1. Clears `Seq`, `PrevHash`, `Hash`, and `Sig` temporarily and canonicalizes the remaining event payload via `core.CanonicalizeJSON` (RFC 8785 deterministic JSON).
 2. Assigns `Seq = lastSeq + 1` and `PrevHash = lastHash` (initially `genesisPrevHash`, 64 `'0'` chars).
 3. Computes `Hash = sha256("<seq>:<prev_hash>:<canonical_json>")`.
 4. Signs the ASCII hex `Hash` string with the Ed25519 private key and encodes `Sig` in standard Base64.
 
-Offline verification via `outpost audit verify` calls [`VerifyChain`](../../internal/audit/signer.go#L139-L219), reading line 1 to EOF and rejecting gaps in `Seq`, broken `PrevHash` links, tampered payloads, or invalid Ed25519 signatures.
+Offline verification via `outpost audit verify` calls [`VerifyChain`](../../internal/audit/signer.go#L267-L310), reading line 1 to EOF and rejecting gaps in `Seq`, broken `PrevHash` links, tampered payloads, or invalid Ed25519 signatures.
 
 ## Async pipeline and ring buffer
 
@@ -94,19 +94,19 @@ Caller goroutine ──(RLock, non-blocking ch<-256)──▶ loop() writer
                                                       └── 5. Non-blocking fan-out to 64-slot subs
 ```
 
-- [`Logger.Record`](../../internal/audit/audit.go#L116-L129) takes `sendMu.RLock()`, performs a non-blocking send to the `queueCapacity` (`256`) buffered channel, and drops the event silently without blocking the caller if the queue is full (no counter is maintained).
-- [`Logger.Subscribe`](../../internal/audit/audit.go#L131-L164) copies up to `lines` entries (clamped to the 100-event ring) under `mu` and registers a `64`-slot subscriber channel drained over NDJSON by `GET /v1/audit/tail` ([control/server.go](../../internal/control/server.go#L131-L175)). Slow subscribers lose live messages rather than backpressuring the file writer ([audit.go](../../internal/audit/audit.go#L208-L217)).
-- [`Logger.Close`](../../internal/audit/audit.go#L166-L187) uses `sync.Once`, acquires the write lock on `sendMu` so in-flight `Record` calls finish, closes the queue, waits for `loop` to flush and exit, and closes subscriber channels and the file handle.
+- [`Logger.Record`](../../internal/audit/audit.go#L209-L221) takes `sendMu.RLock()`, performs a non-blocking send to the `queueCapacity` (`256`) buffered channel, and drops the event silently without blocking the caller if the queue is full (no counter is maintained).
+- [`Logger.Subscribe`](../../internal/audit/audit.go#L242-L280) copies up to `lines` entries (clamped to the 100-event ring) under `mu` and registers a `64`-slot subscriber channel drained over NDJSON by `GET /v1/audit/tail` ([control/server.go](../../internal/control/server.go#L284-L335)). Slow subscribers lose live messages rather than backpressuring the file writer ([audit.go](../../internal/audit/audit.go#L354-L366)).
+- [`Logger.Close`](../../internal/audit/audit.go#L285-L299) uses `sync.Once`, acquires the write lock on `sendMu` so in-flight `Record` calls finish, closes the queue, waits for `loop` to flush and exit, waits for dispatched in-flight OTLP HTTP exports (`l.otel.wait()`), and closes subscriber channels and the file handle.
 
 ## OTLP/HTTP span exporter
 
-When `observability.otel_endpoint` is set, [`newOTLPExporter`](../../internal/audit/otel.go#L20-L33) normalizes the URL by appending `/v1/traces` unless already present and creates a bounded HTTP exporter (`1500ms` request timeout, `sem` channel capacity `8`). If 8 exports are in flight, new spans are dropped without queuing.
+When `observability.otel_endpoint` is set, [`newOTLPExporter`](../../internal/audit/otel.go#L32-L47) normalizes the URL by appending `/v1/traces` unless already present and creates a bounded HTTP exporter (`1500ms` request timeout, `sem` channel capacity `8`). If 8 exports are in flight, new spans are dropped without queuing.
 
-[`otlpExporter.send`](../../internal/audit/otel.go#L53-L122) formats each `Event` as a single OpenTelemetry `ExportTraceServiceRequest` span named `mcp <method>` (`kind: 2` SERVER) with resource `service.name = "outpost"` and attributes:
+[`otlpExporter.send`](../../internal/audit/otel.go#L81-L152) formats each `Event` as a single OpenTelemetry `ExportTraceServiceRequest` span named `mcp <method>` (`kind: 2` SERVER) with resource `service.name = "outpost"` and attributes:
 - `mcp.client_id`, `mcp.session_id`, `mcp.upstream`, `mcp.tool`, `mcp.tier`, `mcp.verdict`, `mcp.reason`
 - Span `status.code` is `1` (`OK`) when `Verdict == "ALLOW"`, and `2` (`ERROR`) for `DENY`, `ERROR`, and `SUSPEND`.
 
-[`normalizeTraceID` and `normalizeSpanID`](../../internal/audit/otel.go#L131-L148) validate incoming W3C identifiers: a 32-hex `trace_id` is kept as-is, a 16-hex `trace_id` is left-padded with zeros, and any non-matching value is replaced with a random 16-byte hex ID; `span_id` keeps valid 16-hex IDs and substitutes random 8-byte hex values otherwise.
+[`normalizeTraceID` and `normalizeSpanID`](../../internal/audit/otel.go#L184-L204) validate incoming W3C identifiers: a 32-hex `trace_id` is kept as-is, a 16-hex `trace_id` is left-padded with zeros, and any non-matching value is replaced with a random 16-byte hex ID; `span_id` keeps valid 16-hex IDs and substitutes random 8-byte hex values otherwise.
 
 ## See also
 

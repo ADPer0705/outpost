@@ -1,62 +1,58 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:098554ac24ca238721e199cd3c17582fbc1dea133278683a5befb3c728d6f437",
+  "pageVersion": "sha256:6550300dfef2fdc411d26fd3577d6f89dc6bc6422056077ef7374ee53823ecac",
   "claims": [
     {
       "id": "claim_0096d68e152b4732a6520a7aa729c481",
-      "statement": "outpost init refuses to overwrite an existing config without --force, creates master.key, empty secrets.enc, outpost.yaml, and Ed25519 audit signing keys, and prints all created paths.",
+      "statement": "`outpost init` refuses to overwrite an existing config without `--force`, creates `master.key`, empty `secrets.enc`, `outpost.yaml`, and Ed25519 audit signing keys, and prints all created paths.",
       "evidence": [
         {
-          "resource": "repo://internal/cli/init.go#L32-L91",
-          "version": "repo-lines-v1:sha256:934e96dd557b7127ec36389f08adcd9854ab0434c269d7b9975b61e20e4a2491:eyJzZWxlY3RlZExpbmVDb3VudCI6NjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBkYjY0NzQxYzU4MDIwYTZiOTMzMWZkZjQ3ZGE5YWIzNjA5ZDEyMWEwMjYyYzZiMjMyZWY3MDFlNWYwYTlhNTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQyYjExYmY1Mzg4MjQ5ZDlmM2I1YzAzN2Y4OGRlMjc2ZjBhODYyMjFkYWU0MGY1ODlkMTFmYzZhNWY0ZTJlYmEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI5OWM0NTk1MTVkN2I0Y2Q2YjI0OTg1ZGNmZDk0YWZmNGQ4NjI1ODMxYWFiMWE1ZjY4MmE3MTI1YzQ3NTFhYjkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFhM2UxMGI2ZDUxNzRhMTA1MzBhNDI3OTk1YWM4N2I1ZmQyYjBiMWI4Y2ZiMjA0ODUwZTdiMjY3NGM5NTJjMjIifQ"
+          "resource": "repo://internal/cli/init.go#L30-L150",
+          "version": "repo-lines-v1:sha256:2a00f3d3f31ea14f814e45bf8468cc0aeb920961868c3e5357586fec0b66a65e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIxLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI2YjNhM2E1MDFjODZkMWRhZWRlMTQ4ZWVhMjNjYWM1ODM3MWY2Yjg4OWJiZTIwM2NlN2ViOTMyODhjNjg0Zjc2IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJkN2E3MWIyNjZlZGZmMDc4ZDZiYTAyYzExZjc4OTI1ZWRkYjU5ZDU5YjE5MTU4MGEyMTEyNTdjNzY1YzE0MzFkIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJiZDRlMzAzNDQzZmUyODU0NGY1YzVlYjU1MTdjMjk2ZjlmYWY2NWQ1NTIzZWZkZDc1NjllMjQxYTk4N2Q4NzgzIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI5NmRkODc1OWQwMTVkMjg0YTg4MTA5ZmEwYmZlMDBhYzkxY2IyM2U3NGY2N2Q2NzI3NGFmOWI4MDQwOWU2NzYwIn0"
         }
       ]
     },
     {
       "id": "claim_a73f53d9e3074bd1bccacd0c36bdcaf4",
-      "statement": "outpost client add prints the bearer token exactly once and stores only its sha256 hash, with the profile defaulting to dev-standard.",
+      "statement": "`outpost client add` prints the bearer token once and stores only its `sha256:` hash, with `--profile` defaulting to `dev-standard`.",
       "evidence": [
         {
-          "resource": "repo://internal/cli/client.go#L38-L66",
-          "version": "repo-lines-v1:sha256:46af191d60ea3a7ea89cb7b0837eee968dc7f6280da3117c8ef81e99eab0d318:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUwMGRkZThjMTI2NGNiOGJjOTMxNDEzY2ZhMzgyNzBjOGNjNjdiZjI5ZTNjNTMwMTVmYmMyMGI1NTIyMzU4MzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ0OWQwODc5ZjJhNWUzMDBmNWMzODRlMzJlN2Y3Y2MzNzE5Y2FiN2U0MDFjOTBlM2QwOTAzNjg1NGIxZWI4NDMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIxZjRlODg3YTk5NjE2YTA0YzFiY2Y1MDE1YWQzZjQzY2E3ZGE3NTAxNzI1M2YyNDhlNzM4M2ViZmY1NmIxZjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZmZTJkNzUzYjRlY2M3YmUyNTM0NzhmOGQ1YWMxZmI3NWYyZDJkOGZhMTgzOTEwNzUwYTM1N2I1NDFkMGMyNjQifQ"
+          "resource": "repo://internal/cli/client.go#L31-L100",
+          "version": "repo-lines-v1:sha256:a2694881fdf83098af329d053b1ff87a2d41f0972f84fa08f7ee3859b46598c9:eyJzZWxlY3RlZExpbmVDb3VudCI6NzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJiMDE2MmU3MDNjNmVmMWZjZDQzNjk2ODY5ZTdhYzMzOTg2MjM3OGYzY2M4MmViOWUxMGI5YThlNWI3Y2NlYTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFhZmM4YzI3OTI0MzMwNzFjYmM4ZDRmODY4MjI1M2Q3MGQyMjA5OTMwODNjMTdmMmQwNGRlMzc2NWZkOWNlZmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUyZDYxZGQzZDA5OTM2NWQwZTc4NDY1MDQ2YzFlYjAwZmU3NDJlNDVmYmY4NzQ2Yjk0MzAzMzBmNWNhYjczYmEifQ"
         }
       ]
     },
     {
       "id": "claim_fda3096a66f34dcfacf4c61707159054",
-      "statement": "There is no client rotate command; rotation requires client rm followed by client add, and every client mutation rewrites the YAML config file.",
+      "statement": "There is no client rotate command; rotation requires `outpost client rm` followed by `outpost client add`, and every client mutation rewrites the YAML config file under `config.WithLock`.",
       "evidence": [
         {
-          "resource": "repo://internal/cli/client.go#L64-L66",
-          "version": "repo-lines-v1:sha256:c011fe1cfe0b7924419824aea3f2b677cc309e194aac400df06479c3942d0c46:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNWJhZDdjYzJkZmFmYzIxNzVmYTJkOTcwNGUwMjAyZjk0MDgzYTlkYTY5YTU4NWIwYjE4YzQ4YmVhMjM2Mjc1ZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDQ5ZDA4NzlmMmE1ZTMwMGY1YzM4NGUzMmU3ZjdjYzM3MTljYWI3ZTQwMWM5MGUzZDA5MDM2ODU0YjFlYjg0MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjc4MDMyNDQ4NWFjZjkwMjkyMjJlNTVmMWIyNTYyODEwOWRlM2E5MmQwYmVmZjkyYjRlM2QwMjU4YzgwYTIyYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmZlMmQ3NTNiNGVjYzdiZTI1MzQ3OGY4ZDVhYzFmYjc1ZjJkMmQ4ZmExODM5MTA3NTBhMzU3YjU0MWQwYzI2NCJ9"
-        },
-        {
-          "resource": "repo://internal/cli/client.go#L93-L121",
-          "version": "repo-lines-v1:sha256:33ddbfb5dc9e312ab505f8562acda1bc676b45965ab77f45e9d70ade5837237b:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJjZjY2MTM2NGYyNTU0YzNlOGMwYTNiZWUxZWJjYjUxOTk5Mzk3Nzg5MzliMTJkMDlmYTgzMGIzNmEwODUwMTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjllOTEyM2ZjODdmODRlZDdiZjFmNmQxMDFlNjgyMTZiMDkxMDdjNzkyNTA4YzdmYjMyN2M5NmJmYzk1Y2JkNTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg0MmVlYTc1YjBkODBhZGQ0ZDkzMjU4YjcyYjRlZDA0MjQ5NDk5ZjFjOTk5MzIyY2JiNDg5ZWI1NzY5N2M5YjkifQ"
+          "resource": "repo://internal/cli/client.go#L17-L171",
+          "version": "repo-lines-v1:sha256:57d4de6878e5bbd4d6bc1b217eb2e5413f3a138b55323d9ecaacb79c192da192:eyJzZWxlY3RlZExpbmVDb3VudCI6MTU1LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI1MmNmODQ1NjY3ODYyY2RjYjRiYmEyNTZjMjcxZTM1NTFiMWRkYjJlODgxNWE2NTFmNjZiNDQzZDhlZTFiNTBjIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI5NDQ4NGRiMDcxNjk3ODhjZTNlMDc1YzBlYThjOWQ1ZjAyNDk3ZTM0MTdmNDlhZjFiNDZlNTIzZGFhNzMwNTA0IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         }
       ]
     },
     {
       "id": "claim_ee219f9ea6bf46a39b145183e5529f29",
-      "statement": "outpost doctor executes seven host diagnostic checks (bwrap_binary, bwrap_sandbox, config_file, master_key permissions, secret_vault decryption, landlock_abi, and audit_key permissions) and exits non-zero when unhealthy.",
+      "statement": "`outpost doctor` executes host, config, permission, vault, audit key, and ONNX detector readiness checks (`bwrap_binary`, `bwrap_sandbox`, `landlock_abi`, `config_file`, `config_dir`, `config_perms`, `master_key`, `secret_vault`, `audit_key`, `audit_pub`, `detector_binary`, `detector_model`, `detector_embed_model`) and exits non-zero when unhealthy.",
       "evidence": [
         {
-          "resource": "repo://internal/cli/doctor.go#L27-L123",
-          "version": "repo-lines-v1:sha256:08f50f9f8364d658f9074f34e084d94cdea60dbc36844645c591e8761faa5079:eyJzZWxlY3RlZExpbmVDb3VudCI6OTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdmZmEyMzg4NmUyOTcyOGFiODMzMTQ2YmYxNTdkNzg1ZDM1NGFkNDk2ODg1MDJhNThjOWJjMGQwZDA1NjMyOTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQyYjExYmY1Mzg4MjQ5ZDlmM2I1YzAzN2Y4OGRlMjc2ZjBhODYyMjFkYWU0MGY1ODlkMTFmYzZhNWY0ZTJlYmEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU0MmRiMmVmOTU2OTFkMmM2NGVmZjMxMTNhYjdkODRjN2I4YmU2OWJhNTIxZTY5YjI5YzJmMGQ0ODlkNGVlNjgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBlM2IwM2I0NTY2MjBkOWNiMzk1ZDBmMjI4OWE0MTdhNWU0YWJjZDdiNjkzOTJjNDFjMjliMmIyNGMzNmUyMjUifQ"
+          "resource": "repo://internal/cli/doctor.go#L22-L100",
+          "version": "repo-lines-v1:sha256:4fc4f60981cebcabf3d34bddcfb611eeb81d62e3c58c67abb6fa15ab96d9904f:eyJzZWxlY3RlZExpbmVDb3VudCI6NzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjllOGFjOGFiNmRhMzM4NDFmMzUyNjZjYTY3ZjYwOGRiZmUwMmMwZmJmMmZmNDg2ZDYyMGY4NWFjZTIwN2VkMDEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYxMmI4ZGJkMzkwOTcxODkwMTkwNWIyN2I4Y2M0MjdmNzUxODM0MDcwMjZiNTlmYWVmNTU5M2FkZTk3Y2IxNjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFkNmM3NzQ3ODZjOGRhYzllOTViNDI2YWM2ZTE3NzhkYmNlMjc1MjJkMzk3ZThkZTMyM2QxY2JhZGIyZWE4YzEifQ"
         }
       ]
     },
     {
       "id": "claim_8d4de28817cc457b8f05410636b20940",
-      "statement": "There is no upstream add command; upstreams are added by editing YAML and applying with outpost reload or SIGHUP.",
+      "statement": "There is no `upstream add` command; upstreams are added by editing YAML and applying with `outpost reload` or `SIGHUP`.",
       "evidence": [
         {
-          "resource": "repo://internal/cli/upstream.go#L13-L61",
-          "version": "repo-lines-v1:sha256:c887e3d3d0307a98090b94640fb0fa69e6e05caf4132b02bee0fa294234e4082:eyJzZWxlY3RlZExpbmVDb3VudCI6NDksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhiNDY3OGU0NmFlNDEyZTU3YzVmY2UwYzRlZTExNzYwYTA2NDQxMWQzYzRlMWQ0YTliMDEwNDQ1NThjOTU2MzgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmNWJmYTBmZjMyZTQ5NDA3MDZlMGQ2ZjcwNzExMjYyYjdhYzkzNjI0OTM3YTdjMDE1YzVhYWUxMmYwZWExMWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIwNjk2NzkxMGUzMjRkOTdjZmFjMjZjZmYzMjBkNDE3ZjA0ZmY1Y2JjYjZjYzljYTY3Y2M4M2ZiYjEzMjk4N2MiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+          "resource": "repo://internal/cli/upstream.go#L1-L98",
+          "version": "repo-lines-v1:sha256:e0dc6a1e57eafca7e19efca26181b3b0de90f3212684c8df0f3366307e1b057f:eyJzZWxlY3RlZExpbmVDb3VudCI6OTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU1ZmViOGRhOGQ3NGVhZDYxYWRjZjA1ZGZiYzkwZDRlYzcxN2U5NTEwZThmMTRlMGU4OWJmMWU4MzhkM2JkMjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         },
         {
-          "resource": "repo://internal/daemon/daemon.go#L241-L263",
-          "version": "repo-lines-v1:sha256:3ee5e0f9a332e2a10e120318f15be750a8eb6a7f1d7456e3e393f473a2aba23e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY1MThjY2ZkZTE1NGMyMTM2Y2VmOGE3YTVmZWExNjA3NTI2NjYwMGVkMmMyMWFkMjA5N2ViODkwMjE2MmIxN2QiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQwOTJkMWRiNmRmOGIwNmE4Y2VhYzY2Y2UyOGU3YmE1YzhjNjE5Nzg2NjA5OGJjOWViYzU4OGYxNGUzMmJiYzAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ0MjdiM2Q5NTNiZjU4OWEyNTJkMWE4ZGRjZjNlMWE3MzRjZGY0MGZiOGI5YzlkNjE4ZGNjMGRlNjVkOTdhM2UifQ"
+          "resource": "repo://internal/daemon/daemon.go#L605-L654",
+          "version": "repo-lines-v1:sha256:38e9468f10eb74696103bc7294afc1bdb6586c24f80f34fa27e092eaf47f8eec:eyJzZWxlY3RlZExpbmVDb3VudCI6NTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU4M2U5NzFkZWI3ZjNkZDU3YWUyM2M3NWU5MDNjYmI4ZTViNDg0ZmYwY2Q3YzExYzRmZjkwNGRhM2NkYzkwMjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA5NDY1MzI2NGNiYjQ3NzRmZDA3OTVkMmIxZDk2MTZlMzcxYTQ1ODMzNjY0Mzg3OGM3NGY1NDQwMjQ0MjUxZTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
     },
@@ -65,16 +61,16 @@
       "statement": "Reloading swaps config for per-request ingress auth and policies, recompiles DLP vault patterns, updates HITL/OAuth vault pointers, stops removed upstreams, and queues upstream config changes until an upstream restart.",
       "evidence": [
         {
-          "resource": "repo://internal/daemon/daemon.go#L417-L448",
-          "version": "repo-lines-v1:sha256:873980a660e3268aeee34feb8f17d7c7a3650d32a4aa0a785f499ea2e829080b:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU4M2U5NzFkZWI3ZjNkZDU3YWUyM2M3NWU5MDNjYmI4ZTViNDg0ZmYwY2Q3YzExYzRmZjkwNGRhM2NkYzkwMjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "resource": "repo://internal/daemon/daemon.go#L605-L654",
+          "version": "repo-lines-v1:sha256:38e9468f10eb74696103bc7294afc1bdb6586c24f80f34fa27e092eaf47f8eec:eyJzZWxlY3RlZExpbmVDb3VudCI6NTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU4M2U5NzFkZWI3ZjNkZDU3YWUyM2M3NWU5MDNjYmI4ZTViNDg0ZmYwY2Q3YzExYzRmZjkwNGRhM2NkYzkwMjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA5NDY1MzI2NGNiYjQ3NzRmZDA3OTVkMmIxZDk2MTZlMzcxYTQ1ODMzNjY0Mzg3OGM3NGY1NDQwMjQ0MjUxZTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         },
         {
-          "resource": "repo://internal/interceptor/policy.go#L19-L43",
-          "version": "repo-lines-v1:sha256:c20b06a0dc3f7eefb3ce71dc0ad9f3cf4d1cba959de24fa66221aff712a32a80:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE5NTJkMDhlNjkzNzRkZTdjZGQ5MjY1NjViYjg3N2Q1ODE3NzVjNTlkNDBmYWZhODYzYWQ2ZjQ5NDRhOWIxYTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQwOGM5MDUzMzYyODk4M2U5YmIxN2ZjNTdkNjk0YTY0MGMxNzgxOTAxZmRiNjc0Y2Q1MmEwZGRhYjZhYTE0YzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE3MWUzYzU5NDJmODg0ZWFlMjIxMGFkYjZmMDgxZDQ2MTk5MTVkZWFiNmJiYmFhY2I0YzA2ZGMyN2RjMDM1NDYifQ"
+          "resource": "repo://internal/interceptor/policy.go#L1-L178",
+          "version": "repo-lines-v1:sha256:a3dc6def078d24500bbffd2293e340ca02ec5597bb8533cbb77d259ed26dc0eb:eyJzZWxlY3RlZExpbmVDb3VudCI6MTc4LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJkYmUzMWJmOWY3MGY2ODFkOTgwODAyZWE2YjE1ZDFhNWYwNGViMGMwNjk4YjYwOGY2N2M4NzllYjM3NjkyMWJlIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         },
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L279-L309",
-          "version": "repo-lines-v1:sha256:55085c7a32bf95f5f0bdddde18bb8b9ff0304c20f5da8f98c39152e8fb3e9328:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2NzU0YzE1ZDllZDU5NzNhY2MwMGNkYTNhODlmYjFmNWU1NTc3YWQzNDUyMDk4MDRhNmY0NDJiMzg5ZjliYjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA4Y2U2ZDVjZGQwMDEwZjNlY2YyNWVkODMzOTNlM2Y5YjFiNTg3YWY5OWU0YjY2MzJiNWM1MjllMGJlMWY0YjEifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L1-L350",
+          "version": "repo-lines-v1:sha256:2f0780444372cf8d27bbeea91a28eb72816de2fea9fb88cf336c053f215471b0:eyJzZWxlY3RlZExpbmVDb3VudCI6MzUwLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI3YzMzN2JhMmNlNWJjYjg2OTI4YWVjNjdkYzBhMzVhOWJiZjJlZjI1ZjdjNjc3NmExNmU0OGY3NmIyN2Q0MWIxIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJhNDYxZjBmN2I1NGExNDRhODBkODFiMWQ3OGFhOTY3MjcwNzA3MDRiZTEwZjJjZDBiZjc1NjViNmJmYzFkZmQ1IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIxMTFjZDI2N2VhYjBkNmUwNTVjYmFlMzJlYTU0NTAxM2M2NjNkNWRlNzIyYjM2NjQwZjVmMTMwNjA5MjIxMjg1In0"
         }
       ]
     },
@@ -90,53 +86,53 @@
     },
     {
       "id": "claim_e50731563306447eaf574676e3e36458",
-      "statement": "outpost status reports version, PID, uptime, ingress address, socket path and per-upstream state, tool count and restart count from the control socket.",
+      "statement": "`outpost status` reports version, PID, uptime, ingress address, socket path and per-upstream state, tool count and restart count from the control socket.",
       "evidence": [
         {
-          "resource": "repo://internal/cli/status.go#L12-L38",
-          "version": "repo-lines-v1:sha256:25fe4f0581ee63621dff494dbdd8dffc19a93532dbda1168aadc180923a256f3:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU0MDE1MDhlNTc5ZGYwODEyNzBhZjBkYTEyMTQ0ZmJkYmQyY2VkMTJlZDNlZjZmZmMxMzI1N2U3MzlkMDU2YTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM4OTExMzY3Y2U0NzI1ZTM0OTY3NmQxZTA5MzQzNWYxNzU1ZDE5ZDlkMTY3ZmU4MGU2ZmVmN2U1NTM5NzkwMTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "resource": "repo://internal/cli/status.go#L1-L63",
+          "version": "repo-lines-v1:sha256:205175c6b41d25d181808659d16003482c2e8e0970ae50de6c833693629d5324:eyJzZWxlY3RlZExpbmVDb3VudCI6NjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU1ZmViOGRhOGQ3NGVhZDYxYWRjZjA1ZGZiYzkwZDRlYzcxN2U5NTEwZThmMTRlMGU4OWJmMWU4MzhkM2JkMjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
     },
     {
       "id": "claim_c75d3dc1021149129a8e1e3d07651ea2",
-      "statement": "The daemon prints \"Outpost <version> listening on http://<addr> (control: <socket>)\" at startup and \"Shutting down Outpost...\" on termination.",
+      "statement": "The daemon emits `\"Outpost <version> listening on http://<addr> (control: <socket>)\"` at startup and `\"Shutting down Outpost...\"` on termination.",
       "evidence": [
         {
-          "resource": "repo://internal/daemon/daemon.go#L265-L280",
-          "version": "repo-lines-v1:sha256:980ffda4e68c054dd89e08e00d699fcf1acbbb1d3d6a0de9a5ee461193877700:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU0NzM1MjhkMmI4N2NkOTMzNDYwNDdiM2ViMzVlMGQ0MGE0YzFlNWM4MjUwNDU2YzJmNzE4ZjQwNjljMjcwYTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE4NmM1OTlkYzI0MzFkY2UyNGY3MDZjYTVjYmExZjI4MWY1OTU5NTcxYWZhMDRjMjFiNmY1NWU5MmM1MjBkODIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE4ZmZhMmNjMDBmNGIyMjc1NmM4YmZlMjE3MTJhMTA3MjY3NmY5NmVkOTU1MTUzYWQzOWU5N2I0Yzc4MjFmZWYifQ"
+          "resource": "repo://internal/daemon/daemon.go#L380-L392",
+          "version": "repo-lines-v1:sha256:cce9bdc03368d55fb665e5b500e5f0eaf246503e45ea76938177ec7325dfbc28:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZkYjEyMDdjZjkzYzg1YzRmMDRhZmE4ZThiZWQxZmVlOTEwYWIwOGQyZTg4MDMzMzE3NTU5MzY0YTQzMzA1YjQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBmNDQ0MWEzM2UzM2RlODkzYTY1NWRiNWZiZDJjZWEwODRmMjczMzZiMmMzODhlMGM4MmUxNDgwMWJkNTJkYTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE4ZmZhMmNjMDBmNGIyMjc1NmM4YmZlMjE3MTJhMTA3MjY3NmY5NmVkOTU1MTUzYWQzOWU5N2I0Yzc4MjFmZWYifQ"
         }
       ]
     },
     {
       "id": "claim_8ac52e6d69574fe18675d8d428450cd9",
-      "statement": "Operations CLI subcommands and deploy/systemd/outpost.service cover Ed25519 log verification (audit verify), TOTP provisioning (totp init), HITL decisions (approve/deny), TOFU quarantine remediation (tofu trust/revoke/reset), and SHA-256 verified model pulls (models pull).",
+      "statement": "Operations CLI subcommands and `deploy/systemd/outpost.service` cover Ed25519 log verification (`audit verify`), TOTP provisioning (`totp init`), HITL decisions (`approve`/`deny`), TOFU quarantine remediation (`tofu trust`/`revoke`/`reset`), and SHA-256 verified model pulls (`models pull`).",
       "evidence": [
         {
           "resource": "repo://deploy/systemd/outpost.service#L1-L14",
           "version": "repo-lines-v1:sha256:bf6f8ea365eb746e366c0d0caa689c25be4a0740612586563dbef621714f943e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFlNmM2M2NmZjMzYmNmYTNiNmEyZDZkMGM5ZGQxOTUyMWRlZGFhMzUxMTQ2YjFhNjQyZDJiZmM5Y2Y1YTFlMWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFjZDA3MzdjOTE4ZjRhYzIyMTdmZWQzNGQzOTRlZWY4M2ZiN2FlZDVhYTRkZTg0YTg2ZGYxNWU5OTdhMjUxYjUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         },
         {
-          "resource": "repo://internal/cli/approvals.go#L49-L123",
-          "version": "repo-lines-v1:sha256:256438b6cc0df11ec56db34a08b82f88b17a35d5df3b7658b51edd9fca4ae3aa:eyJzZWxlY3RlZExpbmVDb3VudCI6NzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRlNGYzZGIyNWI5MGFlODIyZDQwOThhYmYzYzgxMzE0YmUyZmYwZjlmNmRjMzFkYmJhZjI4ZjQwZTI5Y2VhNTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJhYTE4YmNiNDE3ZTJkZTVmMTFmOTEzNGY5NGNiZjExZmQyNzI2MDYzOWQ0ZTg4NTZiZDc1NTY1OTg4NTZjYWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQwOWQyMjI4NTIzZGQ0ZjVmMjJjNjU2OTBiNGZlOWYwODE3YWYzNDkyZTQ2MjA5Zjc0MTQzM2RjZTA2MWNkMzIifQ"
+          "resource": "repo://internal/cli/approvals.go#L1-L231",
+          "version": "repo-lines-v1:sha256:e0d975c627160bc74e1c00bd7ab45368939cd0f22728656c20e794038b65f104:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMxLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI1NWZlYjhkYThkNzRlYWQ2MWFkY2YwNWRmYmM5MGQ0ZWM3MTdlOTUxMGU4ZjE0ZTBlODliZjFlODM4ZDNiZDIzIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         },
         {
-          "resource": "repo://internal/cli/audit.go#L59-L97",
-          "version": "repo-lines-v1:sha256:6509fa6ba76f245b0b3b0d3af4dd943976569de71c7f48ee75f7e562983d21d1:eyJzZWxlY3RlZExpbmVDb3VudCI6MzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBlYzBkM2M2NWU3NjE5ZWE3MTkyNjRlOTdhMTdmMjkxMTljY2Y3NzdlZmU3YzRhZjk0YWUyZjExNWM2ZmFhYjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEzNTJlNWJiMzExNTY5ZjE4YjNlODI1ZDQ3MWFjYTc5Zjk4YTUyYzk4NDA0MmMxYTQ3ZWU4Mzc5MDU2ZmIwYjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFhOWUxZWE5OGI2YmQ1OGMwOTQ0M2I5MTFmYTU3YTM2ODA0NjNiYjU5MjE2NWNmNWFiMmVjMmI1MTE4NDU2MGIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcyMDM1MTZjMTcwMThjMjg3MGJjZjNlNDVmMjRmZTFmM2E2OWQ2YjVhMjExOTIyZjI3Y2ZmMjFhNDY5NTBjNjYifQ"
+          "resource": "repo://internal/cli/audit.go#L1-L160",
+          "version": "repo-lines-v1:sha256:35bfdb97ddefaf2367967e3a01ba3bbd4a6bde9c17de6cae62e09182f781a807:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYwLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI1NWZlYjhkYThkNzRlYWQ2MWFkY2YwNWRmYmM5MGQ0ZWM3MTdlOTUxMGU4ZjE0ZTBlODliZjFlODM4ZDNiZDIzIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         },
         {
-          "resource": "repo://internal/cli/models.go#L16-L65",
-          "version": "repo-lines-v1:sha256:d6492b7e26939c8a5aebad88281bcb0b443b64519dfdbf8d855be3807f53a3d5:eyJzZWxlY3RlZExpbmVDb3VudCI6NTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQwNjMzMmEzZWFkNjU4YjdiNjRjNmY5MTFlNGRlYWZkODg3NDcyM2FhNWE4YWUzMjAzYTZjYTMwM2U2MzAxNjciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE0MzJlODJjMWU3OTdhYWQ1YzNlZjY4MWVjNGY3ZTgyZmY0Y2U5ZWJlMGJhMzMzMGI1NWFiMWQyNzlkNDYwMmQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI2MTljZGE1YTgxMjZkYTEyMGM5ZmU4NTc4MGQyZmM5OTY5OTBmOGJiMTc3YmQxNGI5MDEzZTcwY2Y3MDNkOTIifQ"
+          "resource": "repo://internal/cli/models.go#L1-L153",
+          "version": "repo-lines-v1:sha256:af89355abc80d4c61a9f46b2e2bfaf39fb5761d388723e84daf5159bbe35366f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUzLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI1NWZlYjhkYThkNzRlYWQ2MWFkY2YwNWRmYmM5MGQ0ZWM3MTdlOTUxMGU4ZjE0ZTBlODliZjFlODM4ZDNiZDIzIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         },
         {
-          "resource": "repo://internal/cli/tofu.go#L93-L168",
-          "version": "repo-lines-v1:sha256:d6510e1c955ccacf2bd3e9d3b0d8b16b1f2986a378d246803706f06696ad485a:eyJzZWxlY3RlZExpbmVDb3VudCI6NzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ4NjhjY2NmNTU5YjZhOTZmZTIyOTEwMzhjNGIwMTBjMzA0YTIyOWYxZmI3MGRiZThiY2MwOTZkNzk4MDBkYzMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFhM2UxMGI2ZDUxNzRhMTA1MzBhNDI3OTk1YWM4N2I1ZmQyYjBiMWI4Y2ZiMjA0ODUwZTdiMjY3NGM5NTJjMjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIzYzJjOTJmY2UwMmM1NDk0ZDRhYjI3ZmNhMWU1NDc2NGM1MmEyNDNkNTY1ZjhlYjM4NzBjNzI0NmFiYWY1NjUifQ"
+          "resource": "repo://internal/cli/tofu.go#L1-L269",
+          "version": "repo-lines-v1:sha256:a4b1bff9402a98946e9d8851fe4d98084ed9f4d5932634bc5e5f9ea8f75b2fc1:eyJzZWxlY3RlZExpbmVDb3VudCI6MjY5LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI1NWZlYjhkYThkNzRlYWQ2MWFkY2YwNWRmYmM5MGQ0ZWM3MTdlOTUxMGU4ZjE0ZTBlODliZjFlODM4ZDNiZDIzIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-25T20:45:46.386Z"
+    "at": "2026-12-03T06:34:42.962Z"
   }
 }

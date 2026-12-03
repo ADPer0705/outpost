@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:af0bae8a83a3425eaf9d7630f15da244c9ba3121024d8195bcc8ffce566913a8",
+  "pageVersion": "sha256:d22232af2a6109889e4c7663ae207d5dafa940093ef41dc69a743139a87f2203",
   "claims": [
     {
       "id": "claim_9707896cbf8840b8aa30ab9a700841b9",
-      "statement": "taint.Store tracks extracted confidential entities (up to 512 per session in normalized, compacted, Base64, and Base64URL forms), 64 KiB cumulative per-upstream Salami buffers (sinkStream and compactSink), and Winnowed 5-word/24-char shingles (up to 4096), denying leaks with -32012.",
+      "statement": "taint.Store tracks extracted confidential entities (up to 512 per session in normalized, compacted, Base64, and Base64URL forms), 64 KiB cumulative per-upstream Salami buffers (committed via CommitRequest), and Winnowed 5-word/24-char shingles (up to 4096), denying leaks with -32012.",
       "evidence": [
         {
-          "resource": "repo://internal/taint/shingle.go#L20-L180",
-          "version": "repo-lines-v1:sha256:498236d8859e782d30a2456aaf15c2d52f43341e2367f965b138794474fd44b5:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYxLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIzOTk0MDQ1YTlmNGUxM2Y5ZGI5N2Q5NDFhZWUxNzQ4ZGFlZjE3MTZiNjY3NjkyZDE5MDI2Yzk1MGExYjUzMzE1IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIxZjkyZTBlNzBkN2UyMWZlN2UyMjhhY2MxOTkwNzE3ODlkZjRmNDdhZWNmMTE4YWYwZTdhMjYxMjM5ZGVhNzVlIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+          "resource": "repo://internal/taint/shingle.go#L1-L211",
+          "version": "repo-lines-v1:sha256:15c0986832601af33bbbdb8eaf2f37204e130f30032a16f0087597887c2b6c3a:eyJzZWxlY3RlZExpbmVDb3VudCI6MjExLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI2NDBjMzhkMDM3NDBhYmNkNmJmZTE0MTlmZTUzZDVkNzAzZGEzYThkNWIyNGFmZWJmZjg4YmMwZmYzYmMwYmU0IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         },
         {
-          "resource": "repo://internal/taint/store.go#L102-L285",
-          "version": "repo-lines-v1:sha256:56e2e9cbaaa3a6fa3c2ea0ed1f494616a0e997ad4d0fb9dd8130782453d3d180:eyJzZWxlY3RlZExpbmVDb3VudCI6MTg0LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJiNDRkMWUzNmUxNTRjODYyNmMwODVjMjVhMmRlZjI1ZTlmNjA5NGE2YmNmNzRjZGRkMGIyYTFmNzZiMjM4NDJlIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIzYzdjM2RkOWRkMTQwY2VlNjNhNmY3Yzc3NTQ1ZDlhOWI0MzUwZjhkNGI1MDM3ZWM1NWI0YTk0NTNjNmM5MjhkIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIyYWYwODBjMmI5ZTcyMzIwNTIxZTZhMDNiNmUxOTZjNjNlMzg1NjhjNzI1MjcxZTVlOGE0NWJmYWY1NDY1MWNlIn0"
+          "resource": "repo://internal/taint/store.go#L226-L610",
+          "version": "repo-lines-v1:sha256:dd010966ee48914e567c73169006185a2bbb847e252409304ba308ae4ec10b66:eyJzZWxlY3RlZExpbmVDb3VudCI6Mzg1LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJiNDRkMWUzNmUxNTRjODYyNmMwODVjMjVhMmRlZjI1ZTlmNjA5NGE2YmNmNzRjZGRkMGIyYTFmNzZiMjM4NDJlIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJjMGUyZWZlZWM0MmQ1MjcwOWQ0MTEwZTliYzI2NGViOGQwNDhiYzVjYzRiMDhjZGMyNzA1MDU2YTZkMDIxMTRhIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         }
       ]
     },
@@ -21,16 +21,12 @@
       "statement": "When an embedder is active, taint.Store stores up to 256 sentence-clause embeddings (SplitClauses <=36 words) per session and runs AsymmetricMaxSim on ExfilSink calls, suspending at >= 0.80 and blocking at >= 0.88 by default.",
       "evidence": [
         {
-          "resource": "repo://internal/taint/semantic.go#L16-L127",
-          "version": "repo-lines-v1:sha256:fb2dff34881c7f2709de745042f08d697ac031d15dc9e3845181f01734dbd81a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJkNTc0YmIzZmUzYzJiOWUyOGIyZDk0NjJlN2IwNjA2MzFiN2QxMzljMDAyNzM2OTgyNTU4OWViMmM5ZjkzZjVmIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIwMWJlMzQyMjM1NWZiMzI2NTkwNGI5N2E3NTY0ZTUxYTFlYjQ2ZDUzN2ZiNWQyOGRkMjRkMWNmMjJhNTY1NjFhIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+          "resource": "repo://internal/taint/semantic.go#L1-L148",
+          "version": "repo-lines-v1:sha256:39b00e6ddd772f325655cbf0eb712f3817b45a8d9d44de1d673fa17d7c41d2be:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQ4LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI2NDBjMzhkMDM3NDBhYmNkNmJmZTE0MTlmZTUzZDVkNzAzZGEzYThkNWIyNGFmZWJmZjg4YmMwZmYzYmMwYmU0IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         },
         {
-          "resource": "repo://internal/taint/store.go#L205-L208",
-          "version": "repo-lines-v1:sha256:281bd4e0a053e41771c035e3b2ff894cf59490794673160b3a763fe234c1aac0:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjg1Zjc0OGJiYTU0YTExNWFmMTQ5NTA3YmM3OTFhMWIwZjUyNTBjNGJiMTcwODk1Y2U3ZDIyZmUxZTJhNGUxZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZjMzNDY0YWFhNDg1MjJkNTI1MjAzMWZlNjIxOGE3MDgyYmRhZjJhYzI0ZTk4YWU2MDFkMGNjNTAxYjgwMjY2OSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmE4NjAxOTUwYTNmMTYzMDQwMzNjZDgzYmU4ZjE4NzRiODA0N2U0YzZkOTFmNDUwYzg2M2NkOTBmNGM1ZTBkYyJ9"
-        },
-        {
-          "resource": "repo://internal/taint/store.go#L265-L282",
-          "version": "repo-lines-v1:sha256:08d9e26f40275cce9635bd01ba41cbf084973962b7273dbadc73e3fb7eeb2030:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjllOWRmMGJhZTQzY2YyNjg2NmVlYjkwYWEwZTkxNjVlMWVmMjE3MDM1ZThmZTJiNThiZTMwN2E0MGZmNjMyMWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYzMzQ2NGFhYTQ4NTIyZDUyNTIwMzFmZTYyMThhNzA4MmJkYWYyYWMyNGU5OGFlNjAxZDBjYzUwMWI4MDI2NjkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZhODYwMTk1MGEzZjE2MzA0MDMzY2Q4M2JlOGYxODc0YjgwNDdlNGM2ZDkxZjQ1MGM4NjNjZDkwZjRjNWUwZGMifQ"
+          "resource": "repo://internal/taint/store.go#L226-L363",
+          "version": "repo-lines-v1:sha256:44c01a278403a96f3aea794ffa48ea600a23633271eee8ff8b630b5246760035:eyJzZWxlY3RlZExpbmVDb3VudCI6MTM4LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJiNDRkMWUzNmUxNTRjODYyNmMwODVjMjVhMmRlZjI1ZTlmNjA5NGE2YmNmNzRjZGRkMGIyYTFmNzZiMjM4NDJlIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiIwMWJhNDcxOWM4MGI2ZmU5MTFiMDkxYTdjMDUxMjRiNjRlZWVjZTk2NGUwOWMwNThlZjhmOTgwNWRhY2E1NDZiIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJjMGUyZWZlZWM0MmQ1MjcwOWQ0MTEwZTliYzI2NGViOGQwNDhiYzVjYzRiMDhjZGMyNzA1MDU2YTZkMDIxMTRhIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI4MjNhMmZkMTcxNzVlZGQ5YWMyYTJjOGY4N2RlZmExZGY2ZDBkMGQ1YmE3MDIzOTFlNjNhYzVkNmIzMGE5MzQ4In0"
         }
       ]
     },
@@ -39,32 +35,32 @@
       "statement": "session.Manager maintains a monotonic non-decaying risk score (CLEAN <30, ELEVATED >=30, QUARANTINE >=70), escalating on untrusted multi-chunk injection scores, stripped hidden characters (+20), and lying hints (+25), while enforcing Quarantine revocation, Lethal Trifecta HITL suspension, and post_untrusted_sink_call_budget.",
       "evidence": [
         {
-          "resource": "repo://internal/session/state.go#L53-L259",
-          "version": "repo-lines-v1:sha256:0fabdf1a33847719aaa109fe4eeb75ef360d17d9a5cc671414a5cdfe428cbba3:eyJzZWxlY3RlZExpbmVDb3VudCI6MjA3LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIzNmFkNTQ4MTUzNGVhZGJlN2VjOGQ1YTM3ODYyMmRiYmNmZTA4MjMzYzM4YzJjNjA0NGNmNmQ2ZWFlZDFkNDJlIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI0NTM4ODg0M2IyOTM2Yzc0ZWQxMTBjZDlhMjdiZWQ0ZjAzMzg2N2RjNzg1Y2VkNzI0YzJiZTVmOGVhOTNhNGM3IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI3Y2RhNzdjODBlZmViYzM0MjYzMzQ5YWRiYmZlOWNlMTdhM2M1ZjUxZjAxNThkZGExNjhhNjI1MDJiMWQ0ZDgxIn0"
+          "resource": "repo://internal/session/state.go#L66-L460",
+          "version": "repo-lines-v1:sha256:3d402d7db1150d6d669ef98f15a65a2028b6c82150dd1c97a6a4e55b312cc958:eyJzZWxlY3RlZExpbmVDb3VudCI6Mzk1LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIzNmFkNTQ4MTUzNGVhZGJlN2VjOGQ1YTM3ODYyMmRiYmNmZTA4MjMzYzM4YzJjNjA0NGNmNmQ2ZWFlZDFkNDJlIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiIwMWJhNDcxOWM4MGI2ZmU5MTFiMDkxYTdjMDUxMjRiNjRlZWVjZTk2NGUwOWMwNThlZjhmOTgwNWRhY2E1NDZiIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI0NTM4ODg0M2IyOTM2Yzc0ZWQxMTBjZDlhMjdiZWQ0ZjAzMzg2N2RjNzg1Y2VkNzI0YzJiZTVmOGVhOTNhNGM3IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIyMjRmMzBkYmUwMTEzMGQzMDUzZTcyMzAxNjcwMGUyYWYzMDE4NWY2N2E5OWEzN2YwMDQ1ZTcyMjYzYmI5Y2FlIn0"
         }
       ]
     },
     {
       "id": "claim_dd40e786af3d46d9bff6a4571e80bd69",
-      "statement": "detector.Service combines always-on HeuristicScore with an optional Setpgid-isolated outpost-detector ONNX subprocess (150ms RPC timeout, fail_mode closed/escalate/open, SHA-256 pinned models) handling sliding-window classify and mean-pooled L2-normalized embed inference.",
+      "statement": "detector.Service combines always-on HeuristicScore with an optional Setpgid-isolated outpost-detector ONNX subprocess (5s workerCallTimeout, fail_mode closed/escalate/open with 0.50 floor, SHA-256 pinned models) handling sliding-window classify and mean-pooled L2-normalized embed inference.",
       "evidence": [
         {
-          "resource": "repo://detector/src/main.rs#L288-L360",
-          "version": "repo-lines-v1:sha256:8c0975de0ab484c390f216d27b722362c9415f2c95ad35339e96b73cc9f39e1e:eyJzZWxlY3RlZExpbmVDb3VudCI6NzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE3MDM3ZmJmNDM3NzNjYjY0ZWJlODRjZmY5MmRkYTA0ZjUzYzExMjA4YzdhMGM1MTUzMjNhNzIzNGM5OWI5ZDIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjMyMzllNDljZjI5ZWNiYzQyMzBlZGE2ODE4M2QzMDZmNTk1ZDJhMWM4N2M0ZTMxMWZlMWY3ZWU5OGUzMjA2NWEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjExYTMwOTAzNjE2YzJkY2YyOTU1OTUxMzJkMGFkYjcyY2QzODYxMGI4YTYyN2UxMWJiNDQ3N2E0MGQ0YmI4ZDEifQ"
+          "resource": "repo://detector/src/main.rs#L1-L1311",
+          "version": "repo-lines-v1:sha256:8356e4ad7f09369d664643885e905e03ff02f8dcfc3f54a045712fa31211816f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMxMSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmViYjlmMGVhNDg4NTliMzhiZWJjYTA4NTIwY2Y2MDQxZTYwODU3MTY2MDZiNTlkNzk4ZDk4MTA3YjE0MWYyYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
         },
         {
-          "resource": "repo://internal/detector/detector.go#L59-L366",
-          "version": "repo-lines-v1:sha256:e73b4de1198f7078245717697079f0a175a18ee8fb64c157bc9be141702d28c5:eyJzZWxlY3RlZExpbmVDb3VudCI6MzA4LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJjYzc3YThiMTY5ODMwNWUyYzcxYmJjZDllZjdkYzE1OWZjNDExNTQxNDQ1ODYzODQwNTNlMjJmZjc2NmVhZDRhIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJmOThjNGI0ZWQ0MTIwMzk4MjU2ZGIzYTU5NjI2ZTYwNmY2MTY4ZjhlNDgwNzliZGYxMWZhZDM2YTNmN2Q5Yzc4IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJmYTFjYTk4N2IwNmViYWNiNDc2ZGZlMDEwMGRmMDdjMmE0ZDViOWFlOTBmMGI0YWMxOTkxMDY5ZGU3YzM3MmQyIn0"
+          "resource": "repo://internal/detector/detector.go#L65-L1078",
+          "version": "repo-lines-v1:sha256:12d7cd4f322a40b21d8a9f53fc9bc7621b3c20523ad789ff50b8aea1cf0e7d3b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAxNCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNDdlZTNlODcwNGZlZWU3OTE3N2MyZTY3ZjUyY2Q3ZjJjNjFlOWE5ZTY1Y2Q2YzA0YTA4Nzk3ZTcyMTRmYTE0ZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDRkNjQ5ZTM1NmE0NGI2OTRlODRlNGNlNDRiNDQwNzhkNTRmOWJiMzNiOTk0Yzk1MmIxNmM2OTQxYmJlYjYzOSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
         },
         {
-          "resource": "repo://internal/detector/models.go#L51-L352",
-          "version": "repo-lines-v1:sha256:7a96b5db7677de6802c72e19a3a13fc8300ca32b02bd77386a9fdde6c15c4036:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJmM2ZiMWZkY2ExYjBjMDE0NDgyZWIzN2IzMDk5ODYzNTI4ZWVmYjNlZTBhN2M4ZTQzNGJjNmI3NDg5ZmUzNDFmIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJiMTI4MjBhZGVkMDE5ZDEwMTVmZWU3NWZlMzliYzQwYTk4Nzc1NWQxY2JiOTI0NDliMWM2NDUxZjM1YmQ4ZmQ1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+          "resource": "repo://internal/detector/models.go#L90-L601",
+          "version": "repo-lines-v1:sha256:6cfa10928c60ac42cd2a75fe32699ef3d4ca7ec7b78edc58724af7392612104d:eyJzZWxlY3RlZExpbmVDb3VudCI6NTEyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJmM2ZiMWZkY2ExYjBjMDE0NDgyZWIzN2IzMDk5ODYzNTI4ZWVmYjNlZTBhN2M4ZTQzNGJjNmI3NDg5ZmUzNDFmIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIwNDVlMjAzZTFlYmJjMjMzMThkYmQ3MzM1N2EzNDMxMTM0YTU1MGM5ZTk2NDdkMWU1NjliMDRmM2VkYjBjZGE1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-25T20:45:46.386Z"
+    "at": "2026-12-03T06:34:42.962Z"
   }
 }

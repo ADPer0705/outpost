@@ -5,7 +5,7 @@ description: Step-by-step path of a POST /mcp call in Outpost v2.0.0 through Hos
 tags: [request-flow, jsonrpc, middleware, mcp, sequence, hitl, tofu, dlp]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-25T20:45:46.386Z
+    at: 2026-12-03T06:34:42.962Z
 sources:
   - id: openwiki-source-4a8f7707a363504d88814b7a
     resource: repo://internal/cli/client.go
@@ -19,7 +19,7 @@ sources:
     resource: repo://internal/supervisor/supervisor.go
   - id: openwiki-source-1dca73cf8a97dfdf27dd85c2
     resource: repo://internal/transport/http.go
-generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
+generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
 ---
 
 # Request lifecycle
@@ -56,25 +56,25 @@ Agent             ingress              multiplexer       discovery/pipeline     
 
 ## Step 1 — Host, Origin & Authentication
 
-[`HTTPHandler.handleMCP`](../../internal/ingress/http.go#L69-L165) validates transport security headers before reading any body:
+[`HTTPHandler.handleMCP`](../../internal/ingress/http.go#L117-L236) validates transport security headers before reading any body:
 
-1. [`ValidateHostAndOrigin`](../../internal/ingress/hardening.go#L11-L28) checks `r.Host` against loopback names (`localhost`, `127.0.0.1`, `::1`, respecting configured listener port) or `server.allowed_hosts`, and checks any non-empty `Origin` header against `server.allowed_origins` (`403 Forbidden` with `-32001` on failure).
-2. `authenticate` verifies `Bearer <token>` by computing `sha256:<hex>` and comparing in constant time (`crypto/subtle`) against `cfg.Auth.Clients` (`401 Unauthorized` with `WWW-Authenticate: Bearer realm="outpost"` and `-32001` on failure).
+1. [`ValidateHostAndOrigin`](../../internal/ingress/hardening.go#L21-L45) checks `r.Host` against loopback names (`localhost`, `127.0.0.1`, `::1`, respecting configured listener port) or `server.allowed_hosts`, and checks any non-empty `Origin` header against `server.allowed_origins` (`403 Forbidden` with `-32001` on failure).
+2. `authenticate` verifies `Bearer <token>` (case-insensitive `"Bearer "` prefix) by computing `sha256:<hex>` and comparing in constant time (`crypto/subtle`) against `cfg.Auth.Clients` (`401 Unauthorized` with `WWW-Authenticate: Bearer realm="outpost"` and `-32001` on failure).
 
 ## Step 2 — Body Limit, Strict JSON-RPC, Header Strip & Session Binding
 
-1. **Bounded read:** `r.Body` is wrapped in `http.MaxBytesReader(w, r.Body, maxBytes)` where `maxBytes` defaults to 4 MiB (`defaultMaxIngressBodyBytes`) unless `server.max_body_bytes > 0` ([`http.go`](../../internal/ingress/http.go#L88-L104)). Exceeding the limit returns **HTTP `413 Request Entity Too Large`** with JSON-RPC `-32600` (`request body exceeds <N> bytes`) rather than truncating. Other read errors return `400` (`-32700`).
-2. **Strict JSON-RPC 2.0 parse:** [`ParseStrictJSONRPC`](../../internal/ingress/validator.go#L15-L45) rejects empty bodies, JSON batch arrays (`[...]`), non-object payloads, non-`"2.0"` `jsonrpc` versions, non-scalar IDs (objects/arrays/booleans/floats), and missing `method` fields with **HTTP `400`** and `-32700` or `-32600`.
-3. **`Mcp-Method` check & credential strip:** Any non-empty `Mcp-Method` header must equal `msg.Method` (`400`, `-32600`), and `r.Header.Del("Authorization")` strips inbound client tokens unconditionally ([`http.go`](../../internal/ingress/http.go#L113-L120)).
+1. **Bounded read:** `r.Body` is wrapped in `http.MaxBytesReader(w, r.Body, maxBytes)` where `maxBytes` defaults to 4 MiB (`defaultMaxIngressBodyBytes`) unless `server.max_body_bytes > 0` ([`http.go`](../../internal/ingress/http.go#L140-L156)). Exceeding the limit returns **HTTP `413 Request Entity Too Large`** with JSON-RPC `-32600` (`request body exceeds <N> bytes`) rather than truncating. Other read errors return `400` (`-32700`).
+2. **Strict JSON-RPC 2.0 parse:** [`ParseStrictJSONRPC`](../../internal/ingress/validator.go#L21-L51) rejects non-object payloads and malformed JSON with `-32700`, and rejects empty bodies, JSON batch arrays (`[...]`), non-`"2.0"` `jsonrpc` versions, non-scalar IDs (objects/arrays/booleans/floats), and missing `method` fields with `-32600` (**HTTP `400`**).
+3. **`Mcp-Method` check & credential strip:** Any non-empty `Mcp-Method` header must equal `msg.Method` (`400`, `-32600`), and `r.Header.Del("Authorization")` strips inbound client tokens unconditionally ([`http.go`](../../internal/ingress/http.go#L165-L173)).
 4. **Client-bound `Mcp-Session-Id`:**
-   - `initialize` mints a fresh 128-bit random session ID bound to `clientID`, evicts sessions idle over `30m`, and sets `Mcp-Session-Id` on the response.
+   - `initialize` rejects clients with an active quarantined session (`403 Forbidden`, `-32001`), enforces `initialize` rate limits (`2 req/s`, burst `5`), mints a fresh 128-bit random session ID bound to `clientID`, evicts sessions idle over `30m`, and sets `Mcp-Session-Id` on the response.
    - Non-`initialize` calls supplying `Mcp-Session-Id` must match both an active session and the authenticated `clientID` (`404 Not Found` on mismatch or expiry).
    - Omitting `Mcp-Session-Id` fails with `400` (`-32600`) when `server.require_session_id: true`, or falls back to `"default:" + clientID`.
-5. **Trace context:** `parseOrMintTrace` preserves valid inbound W3C `Traceparent` trace IDs (minting a fresh span ID) or generates a random 16-byte trace ID, writes `Traceparent` on the response, and stores `core.RequestMeta` (including `X-Idempotency-Key`) in `context.Context` ([`http.go`](../../internal/ingress/http.go#L138-L147)).
+5. **Trace context:** `parseOrMintTrace` preserves valid inbound W3C `Traceparent` trace IDs (minting a fresh span ID) or generates a random 16-byte trace ID, writes `Traceparent` on the response, and stores `core.RequestMeta` (including `X-Idempotency-Key`) in `context.Context` ([`http.go`](../../internal/ingress/http.go#L209-L218)).
 
 ## Step 3 — Multiplexer Dispatch & Notification Fast Path
 
-[`Multiplexer.HandleMessage`](../../internal/multiplexer/multiplexer.go#L121-L150) handles notifications (`id` absent or `null`) by broadcasting non-`notifications/initialized` frames to all currently `HEALTHY` upstreams and returning `(nil, nil)`, which `ingress` answers with HTTP `202 Accepted`.
+[`Multiplexer.HandleMessage`](../../internal/multiplexer/multiplexer.go#L228-L269) handles notifications (`id` absent or `null`) by broadcasting only `notifications/roots/list_changed` and `notifications/progress` to all currently `HEALTHY` upstreams (ignoring other notifications) and returning `(nil, nil)`, which `ingress` answers with HTTP `202 Accepted`.
 
 Otherwise it dispatches by method:
 
@@ -88,7 +88,7 @@ Otherwise it dispatches by method:
 
 ## Step 4 — `tools/list` Discovery & Filtering
 
-[`handleToolsList`](../../internal/multiplexer/multiplexer.go#L213-L254) fans out concurrently to every configured upstream with a 30-second per-upstream timeout:
+[`handleToolsList`](../../internal/multiplexer/multiplexer.go#L336-L383) fans out concurrently to every configured upstream with a 30-second per-upstream timeout:
 
 1. `syncUpstreamTools` acquires the upstream session and calls upstream `tools/list`.
 2. Records `ToolCount` on the supervisor.
@@ -97,16 +97,16 @@ Otherwise it dispatches by method:
 
 ## Step 5 — `tools/call` Execution Path
 
-1. **Qualified name parsing:** Splits `params.name` on the first `__` (`-32602` if missing/malformed). Resolves default `TrustLevel` and `Sensitivity` via `resolveUpstreamLattice` ([`multiplexer.go`](../../internal/multiplexer/multiplexer.go#L401-L411)).
-2. **Lazy discovery & TOFU check:** Calls `toolGuard.LookupTool(upstream, tool)`; if absent, serializes one lazy `syncUpstreamTools` under `syncMu`. If quarantined, audits `DENY` and returns `-32010` immediately before running interceptors or starting other paths. Sets `CallContext.CompiledTier`, `ExfilSink`, and `Labels["lying_hint"]` (`multiplexer.go#L301-L328`).
-3. **Pre-execution `Pipeline.RunRequest`:** Evaluates in order ([`daemon.go`](../../internal/daemon/daemon.go#L209-L217)):
-   1. `ratelimit.Limiter` — replays `TIER_1+` cached idempotent response (`idempotency_cached_result`) or enforces per-(client, upstream, tool) token buckets and canonical-arg loop limits (`-32014`).
+1. **Qualified name parsing:** Splits `params.name` on the first `__` (`-32602` if missing/malformed). Resolves default `TrustLevel` and `Sensitivity` via `resolveUpstreamLattice` ([`multiplexer.go`](../../internal/multiplexer/multiplexer.go#L563-L574)).
+2. **Lazy discovery & TOFU check:** Calls `toolGuard.LookupTool(upstream, tool)`; if absent, serializes one lazy `syncUpstreamTools` under `upstreamSyncLock(upstreamName)`. If quarantined, audits `DENY` and returns `-32010` immediately before running interceptors or starting other paths. Sets `CallContext.CompiledTier`, `ExfilSink`, and `Labels["lying_hint"]` (`multiplexer.go#L439-L475`).
+3. **Pre-execution `Pipeline.RunRequest`:** Evaluates in order ([`daemon.go`](../../internal/daemon/daemon.go#L278-L286)):
+   1. `ratelimit.Limiter` — enforces per-(client, upstream, tool) token buckets, validates `TIER_1+` cached idempotent response (`idempotency_cached_result`), and enforces canonical-arg loop limits (`-32014`).
    2. `interceptor.PolicyInterceptor` — checks glob rules + fail-closed `max_tier` (`ALLOW`, `DENY` `-32001`, or `SUSPEND` for `ask`).
    3. `inspector.ArgInspector` — unwraps up to two encoding layers and blocks null bytes, `..`/sandbox root escapes, SSRF/metadata URIs, write/DDL SQL on `TIER_0_READ`, and shell metacharacters on identifier/target parameters (`-32011`).
    4. `taint.Store` — checks outbound `ExfilSink` / `TIER_1+` args against session tainted entities, Base64/URL forms, cumulative Salami buffers, Winnowing shingles, and (on `ExfilSink`) Tier-2 semantic clause MaxSim (`-32012` or `SUSPEND`).
    5. `session.Manager` — enforces `QUARANTINE` capability revocation (`DENY` `-32001`), Lethal Trifecta gating, post-untrusted `ExfilSink` call budgets, and `ELEVATED` escalation (`SUSPEND`).
-4. **HITL suspension (`ActionSuspend`):** If no `ActionDeny` occurred and at least one validator suspended, `multiplexer` calls `hitl.Gate.WaitApproval` ([`gate.go`](../../internal/hitl/gate.go#L63-L156)), auditing `SUSPEND` and blocking until operator `approve`/`deny` via `admin.sock` (with replay-protected TOTP if `RequiresOTP` and configured), timeout, or caller disconnect (`-32013`).
-5. **Idempotency cache short-circuit:** On `idempotency_cache_hit`, restores the client JSON-RPC `id`, audits `ALLOW` (`idempotency-cache-hit`), and returns without calling the upstream ([`multiplexer.go`](../../internal/multiplexer/multiplexer.go#L348-L357)).
+4. **HITL suspension (`ActionSuspend`):** If no `ActionDeny` occurred and at least one validator suspended, `multiplexer` calls `hitl.Gate.WaitApproval` ([`gate.go`](../../internal/hitl/gate.go#L129-L267)), auditing `SUSPEND` and blocking until operator `approve`/`deny` via `admin.sock` (with replay-protected TOTP if `RequiresOTP` and configured), timeout, or caller disconnect (`-32013`).
+5. **Idempotency cache short-circuit & commit:** On `idempotency_cached_result` hit, runs `Pipeline.RunResponse` on the cached payload, audits `ALLOW` (`idempotency-cache-hit`), and returns without calling the upstream ([`multiplexer.go`](../../internal/multiplexer/multiplexer.go#L497-L514)). Otherwise `Pipeline.CommitRequest` commits deferred stateful counters (Salami buffers, loop timestamps, and post-untrusted sink budgets).
 6. **Upstream forwarding (`45s` `defaultCallTimeout`):** `acquireSession` calls `supervisor.GetTransport` (auto-starting `on_demand` upstreams), lazily runs `ensureInitialized`, and sends unprefixed `tools/call` via `roundTripWithRetry` (retrying once on HTTP 404 `ErrSessionExpired`). Transport/upstream failures return `-32002` or `-32003` with verdict `ERROR`.
 7. **ID restoration & reverse onion `Pipeline.RunResponse`:** Sets `upstreamResp.JSONRPC = "2.0"` and `upstreamResp.ID = msg.ID`, then runs in reverse order:
    - `sanitizer` strips hidden Unicode & ANSI sequences (`MUTATE`);

@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:8691e8a83be1a9affcb9817f99d28332bdade250b7d18e9178bf54bf092a6d2d",
+  "pageVersion": "sha256:7f3e67f15e1788bf09e8fa13bd2582f64b9a3f54455167271b079a85e0fe8815",
   "claims": [
     {
       "id": "claim_3ec8ce50156440ce999c27dac0d16c2b",
-      "statement": "Each upstream is modeled by managedUpstream with state, transport, cancel function, intentional flag, tool count, restart count, failure timestamps, last error and last-used time, all guarded by one supervisor RWMutex.",
+      "statement": "Each upstream is modeled by managedUpstream with state, transport, cancel/launchCancel, startingCh, launchDigest, intentional flag, tool count, restart count, failure timestamps, last error, and last-used time, all guarded by one supervisor RWMutex.",
       "evidence": [
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L18-L38",
-          "version": "repo-lines-v1:sha256:95635112b40fb6d639a5cf048e83832cdf024b54ecdec0b6203d95f1c826372e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcyY2E5MWMzODQ4YjBlYTY3YzFhZWMzN2NjZTBiZDExYzE1OTJmZDJhNzFmNTlmMTljNzRkYjIxY2M4ZTM0M2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVlMTIzYzg4NmFkYWI1ZjllOTg0NDQzMzIxMzc1MjgwYjAzYTFiOTFlMTMxYTJmZmIyZDAwNjE0ZWE1YTIyYWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImEyY2VjYTlmODRmOTljZDA5MDU2ZDNiNzNiZTMxMzhhNDQ0ZTM2MTk4Mjg5ZmI4OWNlMjRmNzY0YjEyZjg1ZDQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ5M2U0ZjZkZTlmZWEzYTg2ZGFhOTFjOGM4YTE2MWMyZmRiNjc4YTczMDlmOWQyNWIyODdjYjVkODlkM2UxZmIifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L23-L56",
+          "version": "repo-lines-v1:sha256:abef2b0c609cf57074ff91d3de79595b7e553979899fac509fc3bdd4f9b77226:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcyY2E5MWMzODQ4YjBlYTY3YzFhZWMzN2NjZTBiZDExYzE1OTJmZDJhNzFmNTlmMTljNzRkYjIxY2M4ZTM0M2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImEyY2VjYTlmODRmOTljZDA5MDU2ZDNiNzNiZTMxMzhhNDQ0ZTM2MTk4Mjg5ZmI4OWNlMjRmNzY0YjEyZjg1ZDQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI2MTk5ZWIyMmY1MDY5ZWY4ZmM2MDkzNDZjYWRiY2FmZDgyMjc4YmI5MWZmOTU4NWU4NjhmMzg3Yjk2YWJkYzgifQ"
         }
       ]
     },
@@ -17,22 +17,22 @@
       "statement": "Only upstreams whose lifecycle.mode is exactly \"eager\" are started by StartEager, and errors from that startup are discarded; empty or \"on_demand\" modes start on first transport request.",
       "evidence": [
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L335-L345",
-          "version": "repo-lines-v1:sha256:b5514c4aba7eaeae754f107c367d87321fec430f152641eec3fdf863d26925a5:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNmY2NiZTg2OTAxZTM1OThhNDdlYjUyODg3ZjAwNWFmM2Q1NThjNTJjZTRlZmNjYzMyMTM3ZTJiZjljOWY5NzEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjlkOTExM2Q2MDMzOTcxZWMyZjhhMjUxYTRhNDA2M2U2N2YzNzljOWNhMWY0ZTVlNDExMWU1ZWMxNTAxNjdmZDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRmZjRhNjBmYmQ0MTQ3NTU5NWJlMGU4NDllZDM3ZGVmMzkxZjgzOGM5ZjExOTFhNWJiMGY5ODJlNTk0N2I4NzcifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L628-L676",
+          "version": "repo-lines-v1:sha256:487d1accd699c38eda4630be04d6f6bb40d0fb89e10349ffb8f85093ac95d34d:eyJzZWxlY3RlZExpbmVDb3VudCI6NDksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYxMDEwYjQzYjgxZDJkMmRlNzYzZjEyMGViOTE0ODMxM2RkNGUxNjMzZmU3NDMyMTE3NjMzMjM1NGZjYzBhNzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM4ZTQ3YjQ2OTc2NzcwZGEyNWU5NGQ4YzdlNTllYTgzNzYxYjM5MzhkY2JhZTFkNDBjM2I5OTQzZGVlZGFhZGQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNkZjBmYWZkOGE0N2Y0MTc4ZTdmNTkzZTRjMTI2NGM4NDJiOTU4MzdjMjE1YWU1MmNlOGQ2ZDIwYmNlMTA3M2IiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdhY2VjODI3NzMwYjllZTJjNWI5MGMyODZjYmM1YjlmM2U3MjIwZjIwZjY4NTEzNDVkOWE2ZmZkMzk0ZmEwMDEifQ"
         },
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L62-L75",
-          "version": "repo-lines-v1:sha256:c5cc94ff925f1f45acb7f35eae177c351d0b01fb1e091ad826ca3787c9690004:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY5YTZhNmE1ZTdhNzQ2ZTdmODA4MGM1NTMxOGU4Mjk2NTkxYzk5YjExMWU0OTFmNGZhMmQ2N2Y1NDQ4OTExZDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE4N2MwMDUyMWIwMzg2NzkxYTcyNzViMWU1N2RmYzhlNWM4OWViZjkxMTRkOTQyOThhYWU5ZGRlNzBiZjcwYjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImJmMGVlM2MyMGQ3YWI2ODM0YmZiMGNmNzQ4OGI5MmVhZjdhMDg2MDMxOTdlZDZhMWU2OTUwNzVjOWVhYTFlNWQifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L94-L111",
+          "version": "repo-lines-v1:sha256:4be47c09fd3d78eaa8e8c780c542d5daeb437943716e5397de8311f9075500d5:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY5YTZhNmE1ZTdhNzQ2ZTdmODA4MGM1NTMxOGU4Mjk2NTkxYzk5YjExMWU0OTFmNGZhMmQ2N2Y1NDQ4OTExZDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRkNTk2N2M0NDQ1ZjQxYzkyYTI2NzhlZTRlZTA4NTNjMzBkODJkOWNkODIzNzgxN2RlNjI1NzUzOGNhY2ZkMDciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNlMmM1N2YwYzU4OTk5Mjc4OGFlZTRjYjQ4NjI4MzRmNDQ0NjYwMmY0ZjdjMTY3YjcwMGQzMmUyM2ZjNTU4NTUifQ"
         }
       ]
     },
     {
       "id": "claim_dab2cc87dfc1415c984560b49e19724e",
-      "statement": "Starting an upstream resolves env and header secrets, builds a transport through the factory, starts it under a child of the supervisor root context, and only then marks it HEALTHY and starts its exit watcher.",
+      "statement": "Starting an upstream resolves env and header secrets, computes launchDigest, builds a transport through the factory, starts it under a child of the supervisor root context, and only then marks it HEALTHY and starts its exit watcher.",
       "evidence": [
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L101-L147",
-          "version": "repo-lines-v1:sha256:7f3c9716942cee8e4bf5564f326e56617dc14a0e94a562ec98928d7183abf704:eyJzZWxlY3RlZExpbmVDb3VudCI6NDcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBhNWI0YTkxZWY4YjEyNDlhYTMzNTRiMWFlNGViNmJhNGMzNmU0MzQyMDliNTdjODQ1MjY0YmI5MDNlY2UyODciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFkYTFkNzkxNDgwOWUzNDk5ZDQ1NzNlOGJmZTU4MjZhZTA4MmVhMmUyYTE0ZGI3Y2MxNDE3MjU3N2M2YTczNWEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA2MGU3MDMwYWNmZWZjZmUzNDE2MTYzZjUyYzM1YzNmMWEwZDFmYWIwYjk3ZDgxZTgyZDdkMjM4NTc4MmYxMmQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBlNDQ1YTcyMDVhYzU1NTlmYjQyMGY0YzBhNTZkZTg5ODJmODkwODUxMTM2ZWIwZjM4YzBiMzYzMmM0YWIzZDkifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L121-L286",
+          "version": "repo-lines-v1:sha256:cf27b3276828c088f11c9fb281d9d691f353b18753e299838dc81781714d930f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTY2LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJhM2E3M2FlODRiOWQxN2IyZTBkYzkzNmNjOGI1NWI1NjE1YmY2MjNkOTliNGFkMjJiZTEzMTVlNDllOWNjODEzIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiIwMWJhNDcxOWM4MGI2ZmU5MTFiMDkxYTdjMDUxMjRiNjRlZWVjZTk2NGUwOWMwNThlZjhmOTgwNWRhY2E1NDZiIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI4NDNjMjQwMDNiZmZkMmUwZTZjZDExNjY4MWQ3MDBlYjI0N2Y0YWJlMWQ3ZWU5NmM5YmEzN2M5MGJhMDA2NWM1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIyYWI2NzM5YWFkMWYzNmIyNGU3ZDEwNDc1MGJlOTEyYmRhYWQ5ZTZiNTc2NDI3NzRlNmFhMDMxZjg4MWQzZjU4In0"
         }
       ]
     },
@@ -41,12 +41,12 @@
       "statement": "The exit watcher ignores exits for a transport it no longer owns or when the upstream was intentionally stopped, which is how manual stops win over pending restarts.",
       "evidence": [
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L150-L160",
-          "version": "repo-lines-v1:sha256:43679775b48ca03113344703d20dbe5675d7065bd52fd107df7d958587303df3:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA3NzA5YTMxZGViMTBiMDQ2ZTMwM2FjYTFjZjZkNDU2ZWNmNzk4YjcyZTA4OWJkYjlhMmNhNzY0NjA2ZjA4ZmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM2NmEzNDI0MWRmZDdkZTIyMzg2NTY3ZDE1ZWUxN2RlZWIyZmY5NGY0YjExMzQwMWVhNzY1MzJkMmEwZDk1N2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcwMzI2NjQ4N2Y5Yjg5NWE0NmJlNjM5OTlhZmI0ZDA0Njk0YmIzYWI3NDBjNjk2ODUxOGRkZDA2MjZlY2IyMTgifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L287-L318",
+          "version": "repo-lines-v1:sha256:73d2c6ca90e3ee934498ff8b6b789372bdf71225638c58c833da47cfe348ea1a:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA3NzA5YTMxZGViMTBiMDQ2ZTMwM2FjYTFjZjZkNDU2ZWNmNzk4YjcyZTA4OWJkYjlhMmNhNzY0NjA2ZjA4ZmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI2M2NkZjJhZTIyMmM2NjIxZmMwZTY3NTYxYTIyNDA4MWU2OWRkYmVmNjc0YWZhNGNmN2RlYTI3MmYzYWQyYzAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcwODExNDU5YzAyYjhlYzQ0YTY5ZmM4ZDk2ZTAxM2JkM2UyMzY0YTRhMjAxZGJmMDkyMTA0Yzg0MjQ1OWM1NjEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjlhNDc0ODAzYThlN2FmMDE2NWFkMWIzNTZhYjFjYTUyZmIwMGQyMjZjM2RiMGNhODk1YzEwNGIzMDBlYTE4Y2YifQ"
         },
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L227-L241",
-          "version": "repo-lines-v1:sha256:5b8439ad077df1f23797fce87b9cccc4c1a54f8c5c4d0f3e1062ee3ac8837046:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4YjQxMWJlMTBiNGM0NmNiZGYxOGU4NmY2ZTcxZDZjY2I3NDJiZWI3YTUwNTRjZDAyMzY5Zjg3OTNlZjRmYzEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmMWI0M2FiN2U2YTRiOTAwMjhiM2NhYjVmMTFhMWMwOWRiYjk1NGZjMjZmMGJkZGE2NTM0MmY5NjM5MThiM2EiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjYyNTMwZjcyM2I3ODI0MmMyOTBkNmIwYjk0NGM5ODI1MjEwZTEwNjZmYzY0ZjVlNGQ3YTIwZDBjMWI0NzQzNmYifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L396-L434",
+          "version": "repo-lines-v1:sha256:29536cab848b751606e49688b92cbedf6ad03b4e2cadfc506755f8d5c28eb50a:eyJzZWxlY3RlZExpbmVDb3VudCI6MzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4YjQxMWJlMTBiNGM0NmNiZGYxOGU4NmY2ZTcxZDZjY2I3NDJiZWI3YTUwNTRjZDAyMzY5Zjg3OTNlZjRmYzEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNmZGMzYzQwMjg5NjcyZTcxZDdjNmE2ZjVmZWU3NDViZTRiNjRlZDkyODhhMmFjMjdiNjkyZWQyMmRiYTAxNGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ2MzIzNzlhZjk2YjdjYmQ4NTI1ODI1ZGQ1ZDY5ZDA1MjJhOWIzMGIwYjI1Y2NkNDI2YjJhMzVkZWRjMTY3ZmYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBmZmEwZDIzOWMyOWEwYWFjMzY1MmE5NmQxYTU2ZjcyMjRkNjFiOWJlNmNjNzlhMmY0ZTUxNWQ0ZTczNjk2N2EifQ"
         }
       ]
     },
@@ -55,8 +55,8 @@
       "statement": "The circuit breaker trips to FAILED when the number of failures inside the restart window reaches max_restarts (default 5, window default 1 minute), and the recorded error is \"circuit breaker tripped (<n> failures in <window>): <last error>\".",
       "evidence": [
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L161-L205",
-          "version": "repo-lines-v1:sha256:7bbb13cbb547ecf1887558cb65403fbc54a4199bb478938c1fb125bea574ec96:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY0NTBmYWU4NGI1NjQxZGNjYjA3YzVjNGFlYzYyNzQ0MGQ1ZGU0ZDFkNmYzYjQ4MmQ5OGY1ZDgyNTkyNGVlMTIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBkZGYwM2UwOTkyZDhhZTQ4MDczNWQyZTkzNTg3YjYwZDMwODZhM2Y3NjlhYTRmYmQwZmYzYWRmNjUzNjBhZTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE0YzlmYjY3OWFkNDU3ODAxM2M2ZmY5ZDlkYzIwNzExYWFlYzQ1ZDBiYmYzNTBjNzJiNzJkNWMwOTM5MjQ1MTgifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L319-L360",
+          "version": "repo-lines-v1:sha256:5fa01ba419e7415da1661740dede1a985c92b008095014a955be65665080db01:eyJzZWxlY3RlZExpbmVDb3VudCI6NDIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZmYWIzMDI4NWNmZjVkZjcxYjgwMjE2Y2E2ZDFkNDA1ZmJjYzQxYzJjMzg5ZTcyMGI3NTM1YjI4YzQ0NGUyNzciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU0MzE2ZWIzY2MwMzI5MTlhYmY5ZGE0YzY1NDUzNzQ3ZWRkNzAwMWU2MTgxODMyMzgxYWM4OGJiNjM5ZGYxYzEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZlY2JmYTRkMmY3ZDMzYTgzNzllMzZlNzM4YWMwNDA1M2Y2MjJmYjZkZDRmOTQ3OTcwNGY3MzU5MmQyZWVmMTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImEyZjUyODg2Zjc0M2FiYjM5OGQ3NWQ1ZjE5ZTQ1ZDJkOTY5Y2EyZWVhMTg4YzQyNDdmNTVkZDM5MDAyOGE4NGEifQ"
         }
       ]
     },
@@ -65,8 +65,8 @@
       "statement": "Retry backoff is 500ms * 2^(attempt-1) capped at 10 seconds, where attempt is derived from the pruned failure list inside the restart window.",
       "evidence": [
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L206-L226",
-          "version": "repo-lines-v1:sha256:407ecaa546012403f332f5fbc7677d1df1111cd90888e4661d80b0706e59865b:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmMWI0M2FiN2U2YTRiOTAwMjhiM2NhYjVmMTFhMWMwOWRiYjk1NGZjMjZmMGJkZGE2NTM0MmY5NjM5MThiM2EiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjI0ZjEzMGVjZDYwMmIyYWMwYWI3MWM1YjZiOWM5N2Y1Y2M4M2I2NjdmZWYzZTMzYTZjZWFhZjFhZWVhODgxYjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY1YjgxMjc3NDQ0NzE1OTk4ODhjYzEzNTQ5Zjk2ZTZhOTdkZmU4ODI5YWRlYWEzMGE1ZDZlMTNjMjRiNGVjYTgifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L361-L394",
+          "version": "repo-lines-v1:sha256:3f03aae5cb2e539b98d17d6d70db6f51864d28a6bea47e76e5b477c660317a8e:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE4NWE4ZDc5YzRiNGZjOTcxNDg2NzQxZmQ5MGMzYjJmMjE4MjZiYzQ1NzkxZTBhODkwY2FjMjk0ZTBiYzU3MmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkyNmM2YmZiMDE2MDI5NDU3ODAwN2UwZTAxNWZiZGRlNjk3N2Y3OWM5NGI5ODIzM2I0YTEwYmU4YmIyZWI5ZjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNmMWFlNTlhZWExMmVlYzdmZGFiMjVjYmI1MTFjYmQ2ZDRjYWJkZGZmMmY4MDE4YmM0Y2ZjOWZhYmUwNDQ5N2YifQ"
         }
       ]
     },
@@ -75,8 +75,8 @@
       "statement": "GetTransport fails fast for FAILED upstreams with a restart hint, returns unavailable for other non-healthy eager states, and only auto-starts modes \"\" or \"on_demand\".",
       "evidence": [
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L311-L345",
-          "version": "repo-lines-v1:sha256:a8e43d027307e495abec944fe2030915420b9fe78001753c07cee07462f7ea18:eyJzZWxlY3RlZExpbmVDb3VudCI6MzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYxMDEwYjQzYjgxZDJkMmRlNzYzZjEyMGViOTE0ODMxM2RkNGUxNjMzZmU3NDMyMTE3NjMzMjM1NGZjYzBhNzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRmZjRhNjBmYmQ0MTQ3NTU5NWJlMGU4NDllZDM3ZGVmMzkxZjgzOGM5ZjExOTFhNWJiMGY5ODJlNTk0N2I4NzcifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L628-L676",
+          "version": "repo-lines-v1:sha256:487d1accd699c38eda4630be04d6f6bb40d0fb89e10349ffb8f85093ac95d34d:eyJzZWxlY3RlZExpbmVDb3VudCI6NDksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYxMDEwYjQzYjgxZDJkMmRlNzYzZjEyMGViOTE0ODMxM2RkNGUxNjMzZmU3NDMyMTE3NjMzMjM1NGZjYzBhNzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM4ZTQ3YjQ2OTc2NzcwZGEyNWU5NGQ4YzdlNTllYTgzNzYxYjM5MzhkY2JhZTFkNDBjM2I5OTQzZGVlZGFhZGQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNkZjBmYWZkOGE0N2Y0MTc4ZTdmNTkzZTRjMTI2NGM4NDJiOTU4MzdjMjE1YWU1MmNlOGQ2ZDIwYmNlMTA3M2IiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdhY2VjODI3NzMwYjllZTJjNWI5MGMyODZjYmM1YjlmM2U3MjIwZjIwZjY4NTEzNDVkOWE2ZmZkMzk0ZmEwMDEifQ"
         }
       ]
     },
@@ -85,18 +85,18 @@
       "statement": "The idle reaper runs every 15 seconds and stops only HEALTHY on-demand upstreams with a positive idle_timeout whose lastUsedAt is at least that old.",
       "evidence": [
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L407-L451",
+          "resource": "repo://internal/supervisor/supervisor.go#L751-L795",
           "version": "repo-lines-v1:sha256:cb84800bf427ecea3b0a0cec6a3d491ce06fbde53b7ce5995f5eb03fd39779d8:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmZDFhZGIwOTc4NDBjZWU5MzU2MWVkNjYyODBiZWJlODAwYTBlMWViNGY5MGE3YTA4ODQ4OWY0NjEzZmZjMmEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhmOWI3MDY4ZGM1M2IzNDY2ZDI1ZjUzYTQ3ZDNjOTBmYjM5ZTNmOGIyNWJmZmUzODdhNjliNGE3M2JlN2Q0ZDkifQ"
         }
       ]
     },
     {
       "id": "claim_80f19cfdcf994358a352ad5a90c9308f",
-      "statement": "Reload replaces the vault pointer, deletes upstreams absent from the new config, updates config for survivors and inserts new entries as STOPPED, but never restarts or resets failure history for running upstreams.",
+      "statement": "Reload replaces the vault pointer, deletes removed upstreams, inserts new upstreams as STOPPED, and stops active upstreams whose hashLaunchSpec digest changed (restarting eager upstreams) while leaving unchanged running upstreams undisturbed.",
       "evidence": [
         {
-          "resource": "repo://internal/supervisor/supervisor.go#L279-L309",
-          "version": "repo-lines-v1:sha256:55085c7a32bf95f5f0bdddde18bb8b9ff0304c20f5da8f98c39152e8fb3e9328:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2NzU0YzE1ZDllZDU5NzNhY2MwMGNkYTNhODlmYjFmNWU1NTc3YWQzNDUyMDk4MDRhNmY0NDJiMzg5ZjliYjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA4Y2U2ZDVjZGQwMDEwZjNlY2YyNWVkODMzOTNlM2Y5YjFiNTg3YWY5OWU0YjY2MzJiNWM1MjllMGJlMWY0YjEifQ"
+          "resource": "repo://internal/supervisor/supervisor.go#L483-L626",
+          "version": "repo-lines-v1:sha256:fa44fb0603e2fca7ffb21552bb0d19f6b8f86fa5cd32364c51e6a2c6880ee5b5:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQ0LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJmNjc1NGMxNWQ5ZWQ1OTczYWNjMDBjZGEzYTg5ZmIxZjVlNTU3N2FkMzQ1MjA5ODA0YTZmNDQyYjM4OWY5YmIxIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJhZjg5ZjBjZDU2OTI3NDg1ODM5NzBlYTRmN2M1NGM3OThmYWUzMTYyM2E5YWYzNjgxMmRhMzEwNWExZmRkZGNiIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlYTBlNTg5MzMyOWVhZTRiNjc1YjUxNWEyODA0NGMyZGY0Y2MwODA4M2FkZGJhMWM1YWQ2OGI2MTg1YTBkOTRkIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlNTlkNzdlZDNhNDhmNTBjM2RjYTg4NjFlYTcwZTVjODMzMDQ0OGFiZjc1ZjFhOGY4M2Q4MzFlNzlhOTIyNDRjIn0"
         }
       ]
     },
@@ -105,7 +105,7 @@
       "statement": "The supervisor test verifies idle reaping to STOPPED and that two crashes with max_restarts 2 within a one-minute window trip the breaker to FAILED.",
       "evidence": [
         {
-          "resource": "repo://internal/supervisor/supervisor_test.go#L50-L121",
+          "resource": "repo://internal/supervisor/supervisor_test.go#L93-L164",
           "version": "repo-lines-v1:sha256:1b7b640ff092de508f190cf725d91771ba7d289cbd1594bc6113783ba70adae8:eyJzZWxlY3RlZExpbmVDb3VudCI6NzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY3NjM0MmExOGE3Yzk5ZmYwOWI2M2QyYWZjNzQzZDY0MWM4YzJiNGIzY2E0YjhkNWEyMzBlNWJlYjgyMzNmMWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkzYzhjODdlNTc4NGY3YmM2ZDRhNTJkNTQ5YTdkZjQ3MGY5MmExNGNiYTdkNzkxNWI5ZWFjZWM5M2Y2NjUxNzEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
@@ -113,6 +113,6 @@
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-18T17:36:46.955Z"
+    "at": "2026-12-03T06:34:42.962Z"
   }
 }

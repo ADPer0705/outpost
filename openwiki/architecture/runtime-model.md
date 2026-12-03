@@ -5,7 +5,7 @@ description: Goroutines, lock hierarchy, channel backpressure, child process gro
 tags: [concurrency, goroutines, shutdown, signals, mutex, backpressure]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-25T20:45:46.386Z
+    at: 2026-12-03T06:34:42.962Z
 sources:
   - id: openwiki-source-f42f58941c9d73aeae96953f
     resource: repo://internal/audit/audit.go
@@ -19,7 +19,7 @@ sources:
     resource: repo://internal/supervisor/supervisor.go
   - id: openwiki-source-1dca73cf8a97dfdf27dd85c2
     resource: repo://internal/transport/http.go
-generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
+generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
 ---
 
 # Runtime model, concurrency and shutdown
@@ -30,7 +30,7 @@ Outpost runs as one main daemon process (`outpost serve`) managing optional sand
 
 | Runner | Started by | Lifetime | Purpose |
 | --- | --- | --- | --- |
-| main goroutine | `cmd/outpost` | process lifetime | waits on `SIGINT`/`SIGTERM` or HTTP error in [`Daemon.Run`](../../internal/daemon/daemon.go#L237-L292) |
+| main goroutine | `cmd/outpost` | process lifetime | waits on `SIGINT`/`SIGTERM` or HTTP error in [`Daemon.Run`](../../internal/daemon/daemon.go#L317-L401) |
 | SIGHUP watcher | `Daemon.Run` | until cancel | invokes `Daemon.Reload` on `SIGHUP` |
 | MCP HTTP server | `Daemon.Run` | until `Shutdown` | serves `POST /mcp`, `GET /mcp` (`405`), `GET /healthz` |
 | Control HTTP server | `control.Server.Start` | until `Shutdown` | Unix socket `/v1/*` API (`0600`) |
@@ -43,11 +43,11 @@ Outpost runs as one main daemon process (`outpost serve`) managing optional sand
 | Audit writer loop | `audit.NewSignedLogger` | until `Close` | Ed25519 hash-chain signing, JSONL write, OTLP dispatch, ring/subscriber fan-out |
 | OTLP sender | `otlpExporter.export` | per exported event | best-effort HTTP POST capped at 8 concurrent callers |
 
-[`StreamableHTTPTransport`](../../internal/transport/http.go#L24-L45) starts no background goroutine; `Receive()` is populated synchronously inside `Send`, and `Done()` is closed only by [`Close`](../../internal/transport/http.go#L189-L195).
+[`StreamableHTTPTransport`](../../internal/transport/http.go#L41-L67) starts no background goroutine; `Receive()` is populated synchronously inside `Send`, and `Done()` is closed only by [`Close`](../../internal/transport/http.go#L393-L409).
 
 ## Signal handling and hot reload
 
-`Daemon.Run` cancels on `SIGINT`/`SIGTERM` and reloads on `SIGHUP` via [`Daemon.Reload`](../../internal/daemon/daemon.go#L417-L448), which reloads YAML, reopens the AES-256-GCM vault, rebuilds the DLP Vault Aho-Corasick matcher, swaps `hitl.Gate` and `broker.Manager` vault references, swaps `d.cfg` under `d.mu.Lock()`, and calls [`Supervisor.Reload`](../../internal/supervisor/supervisor.go#L279-L309).
+`Daemon.Run` cancels on `SIGINT`/`SIGTERM` and reloads on `SIGHUP` via [`Daemon.Reload`](../../internal/daemon/daemon.go#L601-L650), which reloads YAML, reopens the AES-256-GCM vault, rebuilds the DLP Vault Aho-Corasick matcher, swaps `hitl.Gate` and `broker.Manager` vault references, invalidates `discovery.Guard` manifest caches (`InvalidateAll`), swaps `d.cfg` under `d.mu.Lock()`, calls [`Supervisor.Reload`](../../internal/supervisor/supervisor.go#L387-L429), and records an admin audit event.
 
 | Config Area | Takes effect on `SIGHUP`? | Requires Restart |
 | --- | --- | --- |
@@ -71,23 +71,24 @@ Outpost runs as one main daemon process (`outpost serve`) managing optional sand
 
 Key concurrency invariants:
 
-- **No deadlock on hung ONNX sidecars:** [`detector.Service.roundTrip`](../../internal/detector/detector.go#L278-L374) serializes stdio I/O under `s.ioMu` without holding `s.mu` across blocking `stdin.Write` or `reader.Scan`. If `ctx.Done()` fires (150ms inference timeout or 5s startup probe), `killProcessLocked()` sends `SIGKILL` to `-cmd.Process.Pid` (killing the whole process group) and closes `stdin` so stdout hits EOF immediately and `Healthy()`/`Close()` never block.
-- **No lost or crossed upstream frames:** [`roundTrip`](../../internal/multiplexer/multiplexer.go#L616-L658) registers `pending[upID]` before calling `Send`; [`readLoop`](../../internal/multiplexer/multiplexer.go#L548-L596) rejects server-initiated requests on a separate path (`-32015`) and closes all pending response channels when the transport closes.
-- **Bounded memory & backpressure:** `audit.Logger` drops events quietly when the 256-slot channel is full (`116-129`) and skips slow tail subscribers beyond 64 queued items (`208-217`); `taint.Store` & `session.Manager` evict sessions idle >30m; `ratelimit.Limiter` prunes expired loop keys when map size reaches `8192`.
+- **No deadlock on hung ONNX sidecars:** [`detector.Service.roundTrip`](../../internal/detector/detector.go#L703-L796) serializes stdio I/O under `s.ioMu` without holding `s.mu` across blocking `stdin.Write` or `reader.Scan`. In-flight stdio IPC is bounded by `lifeCtx` and `workerCallTimeout` (`5s`, matching `workerProbeTimeout` for startup `probe`); if that timeout fires, `killProcessLocked()` sends `SIGKILL` to `-cmd.Process.Pid` (killing the whole process group) and closes `stdin` so stdout hits EOF immediately and `Healthy()`/`Close()` never block.
+- **No lost or crossed upstream frames:** [`roundTrip`](../../internal/multiplexer/multiplexer.go#L794-L845) registers `pending[upID]` before calling `Send`; [`readLoop`](../../internal/multiplexer/multiplexer.go#L708-L779) rejects server-initiated requests on a separate path (`-32015`) and closes all pending response channels when the transport closes.
+- **Bounded memory & backpressure:** `audit.Logger` drops events quietly when the 256-slot channel is full (`209-221`) and skips slow tail subscribers beyond 64 queued items (`253-273`); `taint.Store` & `session.Manager` evict sessions idle >30m; `ratelimit.Limiter` sweeps expired keys and evicts the oldest loop entry when map size reaches `8192`.
 
 ## Shutdown ordering
 
 ```
 SIGINT / SIGTERM
   │
-  ├─ d.supervisor.StopAll()      (cancel upstream contexts + close transports/egress proxies)
-  ├─ d.detectorSvc.Close()       (SIGKILL worker process group + reap)
+  ├─ cancelRun() & <-sighupDone  (stop SIGHUP reload goroutine)
   ├─ d.mcpServer.Shutdown(5s)    (drain in-flight HTTP requests & HITL waiters)
-  ├─ d.auditLog.Close()          (sendMu write lock -> close ch -> drain signer/file/subs -> close file)
-  └─ d.ctrlServer.Shutdown(5s)   (close HTTP-over-Unix server + unlink admin.sock)
+  ├─ d.supervisor.StopAll()      (cancel upstream contexts + close transports/egress proxies)
+  ├─ d.detectorSvc.Close()       (graceful "shutdown" RPC + SIGKILL worker process group fallback)
+  ├─ d.ctrlServer.Shutdown(5s)   (close HTTP-over-Unix server + unlink admin.sock)
+  └─ d.auditLog.Close()          (sendMu write lock -> close ch -> drain signer/file/OTLP/subs -> close file)
 ```
 
-Because `mcpServer.Shutdown` drains HTTP handlers *before* `auditLog.Close()`, and `Logger.Record`/`Close` synchronize on `sendMu` + `closeOnce` ([`audit.go`](../../internal/audit/audit.go#L116-L187)), concurrent tool completions during shutdown cannot trigger a send-on-closed-channel panic ([`daemon.go`](../../internal/daemon/daemon.go#L282-L292)).
+Because `mcpServer.Shutdown` drains HTTP handlers *before* `auditLog.Close()`, and `Logger.Record`/`Close` synchronize on `sendMu` + `closeOnce` ([`audit.go`](../../internal/audit/audit.go#L209-L299)), concurrent tool completions during shutdown cannot trigger a send-on-closed-channel panic ([`daemon.go`](../../internal/daemon/daemon.go#L352-L363)).
 
 ## See also
 

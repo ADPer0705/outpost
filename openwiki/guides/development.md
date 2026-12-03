@@ -1,11 +1,11 @@
 ---
 type: guide
-title: Development guide
+title: Development Guide
 description: Repository layout, minimal Go 1.26 and Rust Cargo dependencies, build and test targets, cross-OS vet checks, kernel sandbox TestMain shims, and interceptor extension seams.
 tags: [development, build, testing, go, rust, makefile, architecture]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-11-25T20:45:46.386Z
+    at: 2026-12-03T06:34:42.962Z
 sources:
   - id: openwiki-source-d400b1fe446549f592471058
     resource: repo://detector/Cargo.toml
@@ -37,16 +37,16 @@ sources:
     resource: repo://internal/version/version.go
   - id: openwiki-source-012f2c78e3b1446dfc35803f
     resource: repo://Makefile
-generated: { by: "antigravity", at: "2026-11-25T20:45:46.386Z" }
+generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
 ---
 
-# Development guide
+# Development Guide
 
 Outpost v2.0.0 comprises a lean Go daemon (`./outpost`, zero CGO) and an optional Rust ONNX inference worker (`detector/target/release/outpost-detector`).
 
 ## Toolchains and minimal dependency footprint
 
-- **Go module ([`go.mod`](../../go.mod#L1-L15)):** Targets `go 1.26.8` with exactly four direct dependencies: `github.com/spf13/cobra`, `golang.org/x/sys` (seccomp/Landlock/rlimit syscalls), `golang.org/x/time` (token-bucket rate limiter), and `gopkg.in/yaml.v3`, plus two indirect Cobra dependencies (`mousetrap`, `pflag`).
+- **Go module ([`go.mod`](../../go.mod#L1-L15)):** Targets `go 1.26.8` with four direct dependencies: `github.com/spf13/cobra`, `golang.org/x/sys` (seccomp/Landlock/rlimit syscalls), `golang.org/x/time` (token-bucket rate limiter), and `gopkg.in/yaml.v3`, plus two indirect Cobra dependencies (`mousetrap`, `pflag`).
 - **Rust detector crate ([`detector/Cargo.toml`](../../detector/Cargo.toml#L1-L22)):** Rust `2024` edition depending on `ort` (`=2.0.0-rc.15`), `tokenizers`, `serde`, and `serde_json`, compiled with release stripping and thin LTO (`profile.release`).
 
 ## Build, install, and verification workflow
@@ -62,16 +62,16 @@ Outpost v2.0.0 comprises a lean Go daemon (`./outpost`, zero CGO) and an optiona
 | `make test-detector` | `cargo test --manifest-path detector/Cargo.toml` | Runs Rust unit tests in `detector/src/main.rs` | [Makefile#L28-L29](../../Makefile#L28-L29) |
 | `make vet` | `go vet ./...` | Static analysis (verify cross-platform stubs with `GOOS=darwin GOARCH=arm64 go vet ./...`) | [Makefile#L31-L32](../../Makefile#L31-L32) |
 
-When verifying changes to Rust inference code, also run `cargo clippy --manifest-path detector/Cargo.toml --no-deps -- -D warnings`. When testing configuration changes, validate with `./outpost audit-config --strict -c internal/config/outpost.example.yaml`.
+When verifying changes to Rust inference code, also run `cargo clippy --manifest-path detector/Cargo.toml --no-deps -- -D warnings`. When testing configuration changes, validate with `./outpost preflight --strict -c internal/config/outpost.example.yaml`.
 
 ## Testing kernel containment and full-daemon security
 
-- **In-sandbox `TestMain` shims:** Both [`internal/sandbox/sandbox_linux_test.go#L23-L37`](../../internal/sandbox/sandbox_linux_test.go#L23-L37) and [`internal/daemon/security_bench_test.go#L31-L42`](../../internal/daemon/security_bench_test.go#L31-L42) intercept `os.Args[1] == "__sandbox-exec"` so the `go test` binary itself mounts cleanly at `/.outpost-exec` inside `bwrap` without requiring a prebuilt `./outpost` binary. Kernel sandbox tests skip gracefully if `bwrap` user namespaces or `python3` are unavailable on the runner.
-- **Subsystem coverage:** Unit tests exercise canonicalization, policy `max_tier`/glob ordering ([`policy_test.go#L38-L84`](../../internal/interceptor/policy_test.go#L38-L84)), Vault round-trips and HKDF domain separation ([`vault_test.go#L10-L85`](../../internal/secrets/vault_test.go#L10-L85)), TOFU pins, rate-limit pruning, TOTP replay rejection, SafeDialer/stdio/OAuth transports, and detector timeouts, while `security_bench_test.go` verifies the full daemon against exploit and benign developer corpora and Rust unit tests verify ONNX windowing, pooling, and softmax edge cases ([`detector/src/main.rs#L622-L676`](../../detector/src/main.rs#L622-L676)).
+- **In-sandbox `TestMain` shims:** Both [`internal/sandbox/sandbox_linux_test.go`](../../internal/sandbox/sandbox_linux_test.go) and [`internal/daemon/security_bench_test.go`](../../internal/daemon/security_bench_test.go) intercept `os.Args[1] == "__sandbox-exec"` so the `go test` binary itself mounts cleanly at `/.outpost-exec` inside `bwrap` without requiring a prebuilt `./outpost` binary. Kernel sandbox tests skip gracefully if `bwrap` user namespaces or `python3` are unavailable on the runner.
+- **Subsystem coverage:** Unit tests exercise canonicalization, policy `max_tier`/glob ordering ([`policy_test.go`](../../internal/interceptor/policy_test.go)), Vault round-trips and HKDF domain separation ([`vault_test.go`](../../internal/secrets/vault_test.go)), TOFU pins, rate-limit pruning, TOTP replay rejection, SafeDialer/stdio/OAuth transports, and detector timeouts, while `security_bench_test.go` and `test/e2e` verify the full daemon against exploit and benign developer corpora and Rust unit tests verify ONNX windowing, pooling, and softmax edge cases ([`detector/src/main.rs#L972-L1311`](../../detector/src/main.rs#L972-L1311)).
 
 ## Architecture extension seams
 
-- **Pipeline interceptors ([`interceptor/pipeline.go#L12-L100`](../../internal/interceptor/pipeline.go#L12-L100), [`daemon/daemon.go#L206-L221`](../../internal/daemon/daemon.go#L206-L221)):** Implement `Name()`, `OnRequest()`, and `OnResponse()`. In [`daemon.New`](../../internal/daemon/daemon.go#L209-L217), seven stages register in order (`ratelimit` -> `policy` -> `arg_inspector` -> `taint` -> `session_fsm` -> `dlp` -> `sanitizer`). `RunRequest` runs forward enforcing precedence `Deny > Suspend > Mutate > Allow`, while `RunResponse` executes in reverse registration order (onion model) composing `Mutate` transformations and short-circuiting on `Deny`.
+- **Pipeline interceptors ([`interceptor/pipeline.go#L18-L202`](../../internal/interceptor/pipeline.go#L18-L202), [`daemon/daemon.go#L278-L286`](../../internal/daemon/daemon.go#L278-L286)):** Implement `Name()`, `OnRequest()`, and `OnResponse()`. In [`daemon.New`](../../internal/daemon/daemon.go#L278-L286), seven stages register in order (`ratelimit` -> `policy` -> `arg_inspector` -> `taint` -> `session_fsm` -> `dlp` -> `sanitizer`). `RunRequest` runs forward enforcing precedence `Deny > Suspend > Mutate > Allow`, while `RunResponse` executes in reverse registration order (onion model) composing `Mutate` transformations and short-circuiting on `Deny`.
 - **Transport, Sandbox, and Control seams:** Implement `UpstreamTransport` for new wire drivers, `SandboxHook` for OS-specific confinement (`sandbox_other.go` preserves non-Linux builds), and `control.Controller` for new admin APIs without coupling `internal/control` to `internal/daemon`.
 
 ## See also

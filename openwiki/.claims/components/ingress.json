@@ -1,28 +1,28 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:d424f1db8d39c172599b798a27c17ad0f6bfa306658c14557c3e2781465bf633",
+  "pageVersion": "sha256:04c6942540c3623864525d5c59d56bbd05d1a367405ac4d618c45d608efbca3e",
   "claims": [
     {
       "id": "claim_f7129da75f5e4e93a597369d68183844",
       "statement": "The ingress registers exactly GET /healthz, GET /mcp, and POST /mcp; GET /mcp enforces Host/Origin checks (403 on failure) and otherwise replies 405 with Allow: POST and \"method not allowed: use POST /mcp\".",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/http.go#L50-L67",
-          "version": "repo-lines-v1:sha256:835124756f4e51d543ded2e54957e1b43e340cc9c89ac9c5c9297cbc38d4c962:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRhYmM3YWQwOGQ1ZjdiMTJlMDA3NmRkZmMzMjVmYTBiZjFmNDcxYjM3MDBmYWUwMTMyMzgxYjVlZjcwYzEyYWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU0MmEwM2YyNTVkN2Q3YzY5MWViODFmZDQ1NTdhZjc3YTg4YTE4NzcyZGI4MzU4MDg5ODBiNDg3YmMyMThhYWMifQ"
+          "resource": "repo://internal/ingress/http.go#L84-L108",
+          "version": "repo-lines-v1:sha256:1f9fab6cb94b8f57247c7c94a05da5d1062f033c6d385463579145448db5e0e1:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRhYmM3YWQwOGQ1ZjdiMTJlMDA3NmRkZmMzMjVmYTBiZjFmNDcxYjM3MDBmYWUwMTMyMzgxYjVlZjcwYzEyYWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBiNzk0NTc2Yzg1MzcyNmJkMWIzZWY0MjdlMTczMjE4ZTgxNjNlOGM1YTZhMzRkYjUzOTBmMTlmMTY1NDM0NWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIwMWI2ZTExZGMxMmVhZWIwNzQwNDc3NzM4ZTQ4ZmJlMjVhODA0ZDU2NDY0YTQ4NDRkZGRjMDQ1ZmQ1MmQ0NjUifQ"
         }
       ]
     },
     {
       "id": "claim_5d9ef1366905409eb9b71f0af5804935",
-      "statement": "After Host/Origin validation and before reading the request body, authenticate requires a case-sensitive \"Bearer \" prefix and compares \"sha256:\"+hex(token) with configured TokenHash values via subtle.ConstantTimeCompare.",
+      "statement": "After Host/Origin validation and before reading the request body, authenticate accepts a case-insensitive \"Bearer \" prefix and compares \"sha256:\"+hex(token) with configured TokenHash values via subtle.ConstantTimeCompare.",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/http.go#L230-L249",
-          "version": "repo-lines-v1:sha256:18943191c2d06eaad7e57d79c869958bf89b6f0bf612fe12f6e73fabd61cb2c4:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI0Mzc0ODg0MThhMjYyNWNmMzA4OWU5M2U4ODc4MzEzMTZlODQwOGFhMDJhMjZhM2VkODg3MTJlYTg2NmU0ZmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYzYThlMjI3MzA4ZjlkYTY1OGQxYjE0NjIyZjBlZGY2OWQzNzkyZTllYjE4Mjk4YTExZTFlNmM4OWViYWI4OTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJhMWVhNWRkZDZiMDMzN2Y2YWY3MDg2ZTk5N2Q4YTEzYzI1ZTRiNzdiMzAyNGZkNjdiNzVjMmQwYmFmZGFiNWUifQ"
+          "resource": "repo://internal/ingress/http.go#L129-L138",
+          "version": "repo-lines-v1:sha256:83fe43fb72fe94732ae2821ef1c91c9c2412cd6148a1bf3e312702c74bac7292:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc2ZGYwYTQ0MzA3ODljNjA0NmRkYTcxNzdhYWUyZWU5NWEyMzEzOThiZjgxOWQwYTVlM2UwMDgzODhiMTA5Y2YiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk3OGJlYTllZGZmZDU3NWUzNmI4Y2ZlZWIxMmRjN2M0ZmEwNGViNWU0YWJkZjVmMjIyYjg5MGNlOWQ0MDJmYmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU2YjJlMGM0YzIxYTQ4ZGUwMTRjN2NhYzM3OTIxZjE0N2Q5N2M2YjBhMWVmYzI4OTcwOTEwMTY5ODkwZjExZDAifQ"
         },
         {
-          "resource": "repo://internal/ingress/http.go#L72-L86",
-          "version": "repo-lines-v1:sha256:554e94191f9243419fad7735446cb31dca1bf54b1fb2a22cfabaaa94c9732715:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY4ZDNkY2Q5ODYyYWIxMDEyNmZjMTk5YmFlMGFiZWRjOGQ4OGRhYjFlY2Y4YzZjOWI5Y2U2NjhiNWM2YjQ3YjQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkzNTk1ZGQyMTlkZmE4NmQyYmYxZjdkNGJiNGY4YjZmODk3MTYxMDhhYWMwNWEyZjQzNzc2NThjZGFjYjNlNTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU2YjJlMGM0YzIxYTQ4ZGUwMTRjN2NhYzM3OTIxZjE0N2Q5N2M2YjBhMWVmYzI4OTcwOTEwMTY5ODkwZjExZDAifQ"
+          "resource": "repo://internal/ingress/http.go#L377-L399",
+          "version": "repo-lines-v1:sha256:f5321eee6bbaca2536a42df1ee410257ecbd9a5797deb3773488d6880723f35f:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImIzMjVlMmEyM2RjYWQ1MjY2NWMwMzdmZDJlM2RlNjA1YzNmMGY2ZTcwYTM1MDA4MDlmYzc2MWY2NjNjN2NjM2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYzYThlMjI3MzA4ZjlkYTY1OGQxYjE0NjIyZjBlZGY2OWQzNzkyZTllYjE4Mjk4YTExZTFlNmM4OWViYWI4OTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJhMWVhNWRkZDZiMDMzN2Y2YWY3MDg2ZTk5N2Q4YTEzYzI1ZTRiNzdiMzAyNGZkNjdiNzVjMmQwYmFmZGFiNWUifQ"
         }
       ]
     },
@@ -31,7 +31,7 @@
       "statement": "An authentication failure returns HTTP 401 with header WWW-Authenticate: Bearer realm=\"outpost\" and JSON-RPC error -32001 \"unauthorized: invalid or missing bearer token\".",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/http.go#L78-L86",
+          "resource": "repo://internal/ingress/http.go#L130-L138",
           "version": "repo-lines-v1:sha256:9e6bc30b59f3012de17338b8a2f7e8d734d3957e80daa24c11b383925dd06c85:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzA4MDQ4N2FiYzEyYTEwODU2YTY1MDQwMTYzYzA0MTQzYzY5YTA1ODUzYTVmMjEwYTc2MmJkYWFjMzliNDhjNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzY0MGVkNjU5MDdmMGQ2MTI5MTVmNmEwOTAxM2EyNjY5MTY1MDI3NDkzZmZiMTc4NDQwYTVkYmViMWJkM2M1OSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTZiMmUwYzRjMjFhNDhkZTAxNGM3Y2FjMzc5MjFmMTQ3ZDk3YzZiMGExZWZjMjg5NzA5MTAxNjk4OTBmMTFkMCJ9"
         }
       ]
@@ -41,15 +41,15 @@
       "statement": "Request bodies are bounded with http.MaxBytesReader (default 4 MiB via server.max_body_bytes), rejecting oversized bodies with HTTP 413 (-32600) instead of truncating them, while other read failures return HTTP 400 (-32700).",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/http.go#L23-L23",
+          "resource": "repo://internal/ingress/http.go#L25-L25",
           "version": "repo-lines-v1:sha256:a262bc5911d21a167d4d5b217402ed8fe627f253e868315a2cd778002b09c638:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTI2MmJjNTkxMWQyMWExNjdkNGQ1YjIxNzQwMmVkOGZlNjI3ZjI1M2U4NjgzMTVhMmNkNzc4MDAyYjA5YzYzOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTI2MmJjNTkxMWQyMWExNjdkNGQ1YjIxNzQwMmVkOGZlNjI3ZjI1M2U4NjgzMTVhMmNkNzc4MDAyYjA5YzYzOCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiN2Y2YjAyZmMxYmFlNTM3ZWM5YjZjZDkwZjY3NmM1NDUwMzFlMTJjZGQxNjllMjkzNjdhOWZkNDNiY2FkMDMyOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDM3ZTM1N2M4YTJjYTczMDAzYWNmZGVmZGY5NDVjNGUzMmVkYjAwYTZiNWI4YmFkN2I5ZmEwN2JlMDNiNDQ3ZSJ9"
         },
         {
-          "resource": "repo://internal/ingress/http.go#L88-L104",
+          "resource": "repo://internal/ingress/http.go#L140-L156",
           "version": "repo-lines-v1:sha256:0db4421c389e43fb74b8f7de78d73a52a2e9b531858af9b08a6d0b7785f0dbe0:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFiODk4NTA3ZmFlODQ2ZjRkOTNhMTg0MzQ5YWNiM2NmM2UxNmJjZjI1YjljZmIyMjdiNmU0ZGFiZTU4ZTQ5ZjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk3OGJlYTllZGZmZDU3NWUzNmI4Y2ZlZWIxMmRjN2M0ZmEwNGViNWU0YWJkZjVmMjIyYjg5MGNlOWQ0MDJmYmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhiNDc1NWIzMTk2MTE2NTlkNjc1MTE5MTBkMDk2YzkwN2I2NmJjOGU5MDJmNTZlNTUwNjVhZGNmNTgzNTRiMjUifQ"
         },
         {
-          "resource": "repo://internal/ingress/http_test.go#L98-L102",
+          "resource": "repo://internal/ingress/http_test.go#L101-L105",
           "version": "repo-lines-v1:sha256:ccf86884cc6b3edca885cdf5d8d8f42558836b42067186962a592d15fe52b461:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNGM0YWY3Y2Y1MDU5YTg1ZGU3YmYwNTYyMDVkNzY2MzRhZGM2NTVkM2NiZmE1YzA4YzNjMjVhM2IxZDU3NTk5YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYWQwYTg4YWQwNjkyODAwYjdmOWQ1ZDg4ZTM4NTAwMjQ0YjcyMjAwZDYwOWFiOTk2OGI3NjRhMTZjZjg5NGUxMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNDU2YWJhNTg2MTZmYWQwZDgzZjJiODdmNWZjYWZmYTJlZTA4YWU1NGQyOWE2NDZjYjYwN2EyMDU2NzY1NGI3OSJ9"
         }
       ]
@@ -59,8 +59,8 @@
       "statement": "When the optional Mcp-Method header disagrees with the parsed JSON-RPC method, the handler returns HTTP 400 with JSON-RPC code -32600 and \"Mcp-Method header mismatch with JSON-RPC body\".",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/http.go#L112-L116",
-          "version": "repo-lines-v1:sha256:a735830ac23a4dc657c7ca3ad769ec2f74f636f775a5e83d5f4c0a646606ceb8:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjRmYWExZGNlN2QyZWRkYjVhODRjYzkxY2RkZTljZTQ0YmU4MGUwYTFlNTg5MDUxNTUzMDUxYWE3N2RhYWFhNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTc4YmVhOWVkZmZkNTc1ZTM2YjhjZmVlYjEyZGM3YzRmYTA0ZWI1ZTRhYmRmNWYyMjJiODkwY2U5ZDQwMmZiYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmFhNjgxMjRlY2Y5Njg3OWRmNWNkNzNmMjRlYzkzYWU0MGE5NWMxMTE5NmE4MzhlYTA2N2I4Y2Y1MjExNTFkOCJ9"
+          "resource": "repo://internal/ingress/http.go#L165-L170",
+          "version": "repo-lines-v1:sha256:b6dfd48999818fe27efa1433c96a7a44e802086f2c77a5fe42a56173d896875d:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiODcxMDA1ZWI2MDBmOWI1NjRmYzRjMjA0MTRiMzhkYmVkNzFkOTllNDUyYThhNGZhNGViNzhhMWQ1OWQxZjg0MSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMmM2NzMwNjZkMzc4Y2VjNDkxNjQ2NWM5ZTk0NGYzNDAwZGExNDdkMmNlYzBmNTcxNjkxNjU5NTE0NzZiZWFiZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmFhNjgxMjRlY2Y5Njg3OWRmNWNkNzNmMjRlYzkzYWU0MGE5NWMxMTE5NmE4MzhlYTA2N2I4Y2Y1MjExNTFkOCJ9"
         }
       ]
     },
@@ -69,7 +69,7 @@
       "statement": "Notifications produce HTTP 202 Accepted with an empty body, HandleMessage errors produce HTTP 500 with code -32603, and normal JSON-RPC responses return HTTP 200.",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/http.go#L149-L165",
+          "resource": "repo://internal/ingress/http.go#L220-L236",
           "version": "repo-lines-v1:sha256:259ef76199a7f93af6069a385ceb0f91948dbfac71cab7a1663eac76a2e97a37:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRmZjFjZDJiNjliZjUzMGI0ZmJmMDZjOWQzNjM5YjkyZjc5MWM3NDU4N2ZmMjRjMjcxYTRhZjhhN2FmMDcxMDkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIyYjdmYjhjM2VmZjI3NjVlOGEzZDE5MzE4OGQzY2JhYzk5YjNkMGI3ZDM5MGQ0OGUxYjY4YWQ3ODdiMTRkOTkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQyNGI3ZmQyNTZhYzI5OGUwNTY1ZDlhNjFlYmE4YWZmNTYyZDEwNDcxMDY5ZjQ4OGI4Mjc2YTJiODM3MDM1YTkifQ"
         }
       ]
@@ -79,7 +79,7 @@
       "statement": "The HTTP server sets only ReadHeaderTimeout to 10 seconds and leaves ReadTimeout, WriteTimeout and IdleTimeout at zero.",
       "evidence": [
         {
-          "resource": "repo://internal/daemon/daemon.go#L232-L236",
+          "resource": "repo://internal/daemon/daemon.go#L304-L308",
           "version": "repo-lines-v1:sha256:ad10e67470a282aed9e9b68ad2a3ecdd62ee47cd6f4d8803b73cf3cbfde3d0ff:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTk5MWM1YmM5Y2M1OWI0NzUwODMzZGU5MzIyMDUwZWIxMTE5M2UzYmU2NDgwZjg4NzNlNDBhMTg5NDk2YTg5MSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjdmNDhlZTRjMTNmMjhhYmMxOTdmYWM5MTBjYTEwOWVhNDk3MjEzNWY0NDE5MDBhODZiODU1MDVkMTA2MDM1NCJ9"
         }
       ]
@@ -89,8 +89,8 @@
       "statement": "The ingress exposes no metrics, events, TLS, CORS, or stdio-serving endpoint, and GET /healthz is the only unauthenticated route.",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/http.go#L50-L67",
-          "version": "repo-lines-v1:sha256:835124756f4e51d543ded2e54957e1b43e340cc9c89ac9c5c9297cbc38d4c962:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRhYmM3YWQwOGQ1ZjdiMTJlMDA3NmRkZmMzMjVmYTBiZjFmNDcxYjM3MDBmYWUwMTMyMzgxYjVlZjcwYzEyYWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU0MmEwM2YyNTVkN2Q3YzY5MWViODFmZDQ1NTdhZjc3YTg4YTE4NzcyZGI4MzU4MDg5ODBiNDg3YmMyMThhYWMifQ"
+          "resource": "repo://internal/ingress/http.go#L84-L108",
+          "version": "repo-lines-v1:sha256:1f9fab6cb94b8f57247c7c94a05da5d1062f033c6d385463579145448db5e0e1:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRhYmM3YWQwOGQ1ZjdiMTJlMDA3NmRkZmMzMjVmYTBiZjFmNDcxYjM3MDBmYWUwMTMyMzgxYjVlZjcwYzEyYWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBiNzk0NTc2Yzg1MzcyNmJkMWIzZWY0MjdlMTczMjE4ZTgxNjNlOGM1YTZhMzRkYjUzOTBmMTlmMTY1NDM0NWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIwMWI2ZTExZGMxMmVhZWIwNzQwNDc3NzM4ZTQ4ZmJlMjVhODA0ZDU2NDY0YTQ4NDRkZGRjMDQ1ZmQ1MmQ0NjUifQ"
         }
       ]
     },
@@ -99,12 +99,12 @@
       "statement": "ValidateHostAndOrigin blocks DNS rebinding and unauthorized browser cross-origin calls with HTTP 403 unless Host matches loopback/allowed_hosts and any Origin matches allowed_origins.",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/hardening.go#L11-L71",
-          "version": "repo-lines-v1:sha256:3c23d4b561cef07e07fcb428262fb50bfca51fbc98b4d925da7101ebeece0696:eyJzZWxlY3RlZExpbmVDb3VudCI6NjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMwNTJiZmRjYWJiMDJhY2VjYzkyNjJmYzZiYTY4MWU4YzhhMWNmM2QzYjI3MDUzZjlmNjcyZmI1YTcxMjQzYmEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFiNzMzM2Q0YTU3NTVhMTFhYjcxODI2ZjM5YzBiMjZjNjliYmFhNDZjMWQ2YzEyOGY4NGJmNWQ2YjM4ODUzZjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "resource": "repo://internal/ingress/hardening.go#L21-L91",
+          "version": "repo-lines-v1:sha256:7bd753121d46b109a2d05917b2a0b8039857760b0a36366d4f5f3f723f569586:eyJzZWxlY3RlZExpbmVDb3VudCI6NzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ0YWFlNjg3MzllNTIzMjFjZDVlYTkyZGNlMjExYzkxMzM4ODYzNjUzZTZhNzBiNzZiZDIzYzBmODAxOTlmYjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcyMjUzMjkwYjU1YTJmMmZjMjY4OGYyY2I2NDIyOWJlYzlhMTgyZjA4MzRhNmQ3MmY2OGQ0YmM2YmY2MTBiMTkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVjZGJjNDM1ZjI5MmRlYmFkZWQ0ZTRlZWRmNDdjZDAxY2NkOTBiNjgxZDI1ZTk5ZTYxZjJkZTUxMTNiMThiZmIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
         },
         {
-          "resource": "repo://internal/ingress/http.go#L56-L75",
-          "version": "repo-lines-v1:sha256:e7c65b0aa0c78a8209a3c6cdcd6c34c6f5072fe275151d80da5e8b39db06af95:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjllNzhmYmI0MzBlOGNiYWZkMGE2NjQ0ZDdmOTJkZjUxNjUwN2RkZGFlYzQwNGYxMjliMjI5ZTI5ZDhkMjlmZTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFmYTkzMzljNTY0MDdkOGM4NjdjNGFhODc0MGI2MDlkYzRkYzMzZWM0MTY3Mjc0NDlhNzQyMjcwOGRlNjhlNmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjljMzA0NzIyMWJiZDg4YjY1ZWE2NWY3MDk1YjQxNDVlNmJiM2Q5NWEzM2E3NmZjZWJiZmIyM2E2ZTUxZWNiYjAifQ"
+          "resource": "repo://internal/ingress/http.go#L99-L127",
+          "version": "repo-lines-v1:sha256:457bf63355e08e1d1427f969e455a7b4764a70894d2af361fa6267543492384c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNlMjVhYTExZDBiMmNhMmY0MDJkMzE4YTA3NjZlMzg0YmY1N2ZhZmJiMTg2YzUzMTY0ZGY4ZDVjN2QwMDE3NzEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVhZmUzYmMyZTFhZWRiMDVmZjhiYzM3YmU1ZTU0Mzk5YmJjNzVmOGE1ZThjYjk0NGNjMjBhN2Y5OThmZWMzODIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAyMjIyODQ5OTkzM2Y5Nzc4NGUzYTI1YmM5MDkxOTk5YjE5YjY1OWQ2YzQ1N2VmNGNlZWM3NzZjNGNkYTYxNGUifQ"
         }
       ]
     },
@@ -113,11 +113,11 @@
       "statement": "ParseStrictJSONRPC enforces single-object JSON-RPC 2.0 payloads by rejecting empty bodies, batch arrays, non-\"2.0\" versions, invalid/fractional IDs, and missing methods with HTTP 400.",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/http.go#L106-L110",
+          "resource": "repo://internal/ingress/http.go#L158-L162",
           "version": "repo-lines-v1:sha256:a58ef0a59728feed0aa2e3a25e0337d7e10ed975296acedfce5ae6bcfca7729c:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOTE4NzA5Yzk5M2QyMWE2ZTViZTVlM2NiMjg0YzRkOWU4ZWVkNWEyY2I2N2M4ODdkMTY2OTNiNGMxYTZkZDI1NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjdjZGE4MmRhNjA2MjM4ZTA1ZTYyMzk5NTY5YzVlZTAzOTkzNDE5NjQ4YWU1ZDQzYTJiZjhjZDYzNDdmODI2MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTc4YmVhOWVkZmZkNTc1ZTM2YjhjZmVlYjEyZGM3YzRmYTA0ZWI1ZTRhYmRmNWYyMjJiODkwY2U5ZDQwMmZiYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOTIxMDgwZjJiYTU4MGM3MzM2OTFjNzgzODNjNGU1ZTBmNDQ5NDFkNTkxZDNkODM1YjZjMWU3ZTg3YmUxOTUwYSJ9"
         },
         {
-          "resource": "repo://internal/ingress/validator.go#L15-L65",
+          "resource": "repo://internal/ingress/validator.go#L21-L71",
           "version": "repo-lines-v1:sha256:205b9cbf86a681ebb750edabb6f30dc0d6ef2f37c3f07c5231f45b7c5b5ed844:eyJzZWxlY3RlZExpbmVDb3VudCI6NTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZiZGIxOTJhM2MzNDMyYjA2YTFjMDcxYzk2YWY1YmZiZjMyMDgxNmY2Mjg4ZDdjOGYwNjhjNGY5NmVlMWU0NzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhiYjNhYjcwMTc1MDBkM2FmMmY2OWZjNGZhNDFhZGU1MDZiMWRmZjZlOWNkMmUzMTg0MTBmYmRjOWQwODAxMDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ4MmMyMDMzNGI1ZGU3MjAwZjg4M2U5Y2NkYTM0ZmI4YmNjOGI3ZjIwOGIzYmZlZTJjMzViNDY3ZDE2OTg3ZDEifQ"
         }
       ]
@@ -127,18 +127,18 @@
       "statement": "POST /mcp deletes the inbound Authorization header, mints/validates client-bound 30-minute Mcp-Session-Id tokens (404 across clients, or 400 when require_session_id lacks a header), and injects W3C Traceparent and X-Idempotency-Key metadata into ctx.",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/http.go#L118-L217",
-          "version": "repo-lines-v1:sha256:ff1375b337f23d273aae90ae7ababd641cab766a4b3614a085b0cbe725fa26b8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAwLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI5ZWJhNDM2OGI4ZTNlNWRjNzJiZDFmMjM0ZjA5MDE1NTAwMDliYmU3YmMzMWZhYjIxYWM5YWI3Zjg4Njk4YjkyIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI5NzhiZWE5ZWRmZmQ1NzVlMzZiOGNmZWViMTJkYzdjNGZhMDRlYjVlNGFiZGY1ZjIyMmI4OTBjZTlkNDAyZmJhIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlMGJiYTE3NzdiYjA5OGQ1MzAxNjlmMTg2MTkwOGI2YjlhYjQxZDgxN2E2MGY3N2M0YjlkMzQ1NjJhMWFjZTczIn0"
+          "resource": "repo://internal/ingress/http.go#L173-L218",
+          "version": "repo-lines-v1:sha256:0c74c337c7f13c2e81ae56d8e9efc7cd34c2dac84b4ed2b5ee32b746bc647da2:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYxZGRmODAwYTZjYWMzODRlNTUwNjQxZjdjYTZkZTE2YThjMzY0MmFkNjJiODlkZjBmMDFkMmY0MGI2MTBjM2QiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc3YTliNWU5MDE5YzhkYjg3ODNlYzljM2ZlYmIwYTJjOTg2MmY2MWEwNWMzMDhmZTg5NWU0YTliZWQwM2VkYjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI5N2QzMzk5Zjk2ZDgxN2E1NDZjMzY4MGM2NTQ3ODNhZTU4NWJiMjQ4YzE0ODFlZTVjM2E4OTk4MTA1OWNkODYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdmYTk3OTE2ZWZjMDUwODVmNTg0NWI4OTQ1ZWNiY2IyMDkyNmM1ZDdiOWM4MGUwZDJiMmY0MTAwOTY5YTU3MzMifQ"
         },
         {
-          "resource": "repo://internal/ingress/http_test.go#L120-L138",
-          "version": "repo-lines-v1:sha256:7d58ee08ba9d9c7c68092a61af50b633a664e0eded397de4264bcf55284eaa65:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhNDM1ZmQ2ZTRiNTI2MzllOTFiNTYyZWQ1MTliZjU2YWExMTBlZDQwZTg4OGZlZjBlZTA5NWNlZDFlZWQyYWIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjgzYjI4MzRiMGMxOGY3MWM3YzRlYjBkNzlkZjE0YWFiMThhYjc4YzM1Y2FjY2NmMTY2MjdlYjRlMTc4ZTcyMWIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI3ZTNkZWViMWM0MjE4MWU3MDhkNjc3YjNiNGVkMWRlNTYzYzdiNTZiMmU5NmQ1YThjZmRiMjhjYmYwNDU4YzUifQ"
+          "resource": "repo://internal/ingress/http.go#L273-L355",
+          "version": "repo-lines-v1:sha256:f876c3b46b4ff2ae8667944d19487bbdaa49cd894d630e12d6fe0f2f13d3f13f:eyJzZWxlY3RlZExpbmVDb3VudCI6ODMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhmOTI2YWU3YjE0MTYyMWY4NjlhNjg0NjY0Y2U4YWFlZTlmMDBlNWQ5MWFkMDkzNzM5NzE3NmQ2OTZjZTRiZjIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImJiZTliNTNiMjdjM2U1YjFhYWZmM2Q0OTQ3YTA5MzI0MWMxMTliNzM5NjdiMTFiZjFjODQ1YmNmYjBkNzE2ZDEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBhZDk2ODFhOTE3NGRjZTQ2OGMwZDI2YTFkYjkxNGVlNGI4NGFmMzE5NzA1ZjgwMTMyNzc3ZTMwMjI5ZGExY2EifQ"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-25T20:45:46.386Z"
+    "at": "2026-12-03T06:34:42.962Z"
   }
 }

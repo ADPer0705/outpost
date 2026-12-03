@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:13843de1f5d5d6ac0739945ff9a8ae8f411b7a817c7925726752c7794d621704",
+  "pageVersion": "sha256:7b0aebe33a91b938dbbb7ce8ee37c82e2425eaa090f32c5c1ef5a8e8713201f0",
   "claims": [
     {
       "id": "claim_c9334ae7943742e1aef9651e2b3bc736",
       "statement": "The gateway dispatches only initialize, ping, tools/list, and tools/call; every other JSON-RPC method returns error code -32601 with the message \"method not supported by gateway: <method>\".",
       "evidence": [
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L121-L150",
-          "version": "repo-lines-v1:sha256:cccde1e9821b8c2a43e06a4d34562c222f6f50435b5cc9163cc696082605ad26:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI4ODBiMTljOWM1NWM1NDhmYmMyZjY3YzM5NjMwZjQ0ZjZhNmUxNmVhZDEwYjBiMjBlODFhNjYwMzgzYmQ3OTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFiMTEyM2Q3YTg5ODgwMTg5ZTQ2Y2YxNjRiYmQ2YzViMjBhYTQ3NjcxMDQxNzRmYzcyYzVkZDFhNTI1M2JlMDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIwNjc5Mjk5OTE1NjkyZmFjYWM0ODZiZDBiYzlkZWJmMjQ3OTFhY2VjZmE4ZWVlYTk4MDJlN2YwYmEwYzExY2EifQ"
+          "resource": "repo://internal/multiplexer/multiplexer.go#L228-L269",
+          "version": "repo-lines-v1:sha256:695676127d710d211a8d68ebc57b89c1419702afc5fc2a3f508ee3a9be0e0697:eyJzZWxlY3RlZExpbmVDb3VudCI6NDIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMwZmY4OTRkMWE2Njg1NjJiZTMxYzU4ZTg1NWRhMjAxMGQ5ZGI1YjFiZjFkNmVmMTNhNjkzZTRkYTE1MzBjZTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjI1YmZjZGY2NWY1NjFmMTE0NjMxYTFkMTk1NWM4ZmYwMGFmODhmNjU4ZWQ4OGU2ZWI5MGI2NDkxZDJhMmNhNGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIwMGMxMDRkYWNkOGUzZGI4YmRmZGFlOTRkY2IyNTc0NjgwYjM5MTIwMmFiMzMyMzk4YzAwZWM1MzY1ZGVmMWQifQ"
         }
       ]
     },
@@ -17,11 +17,11 @@
       "statement": "Tool names exposed to clients are namespaced as upstream + \"__\" + tool using the compile-time constant toolNamespaceSep rather than a configurable separator.",
       "evidence": [
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L24-L28",
+          "resource": "repo://internal/multiplexer/multiplexer.go#L25-L29",
           "version": "repo-lines-v1:sha256:1d3acb288e9a96a113bf279aceed349e9c2cdad23bf08cc1d2d3052626e50f89:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDBkOTg2YjBkZjdlOWM0N2FhNzgyYjA2NjA5NDY5YmM4ZWVjYTQ3NjEyYjgzOGNmODI5ZGRhNGJjZGRkMzMyOSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZmFmYmEwNTI3YzM5NTNjNGI2ZTBlNWI1NzM5YmE4MzYxMmY4MDUzYmNkYzk0NjY3MzAxOTNjZDFkNTkwYjQwOCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTJjZWNhOWY4NGY5OWNkMDkwNTZkM2I3M2JlMzEzOGE0NDRlMzYxOTgyODlmYjg5Y2UyNGY3NjRiMTJmODVkNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjZhMmRkOTliMzhkNTMwODFiOWQwMjRmMzI1NDM3ZDQzMWJjNmFjN2UxNjUyZjliYTE2OGQ4NmUzMDcwNTU2ZiJ9"
         },
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L245-L247",
+          "resource": "repo://internal/multiplexer/multiplexer.go#L372-L374",
           "version": "repo-lines-v1:sha256:b5e0d047cca72d2d6ad26c2e22e1dbbb4b67bdce43940b930f1327c5b9029c2b:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWIyZWQ1NDE5M2IyYTU5YjA5NmFhMzFiMjcxZTdlNzAzNGNlNTdjZTYwNDVhNTI2MDgwNWU1NzkxYWI2YTEyOSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTY4MDZmMTU1YzVhYzFhZTI3MjJjYTA2ZjJhYzljYWRjYjg4MWI5MTIzY2I2MjRhM2MxMDQ3NWI0NDQ5ZGMyZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2I0ZGZmN2QwNGRmMjJmZDU2ZTFlNGE5OWEzZmE5MDAwMDMyNjM4YWE3YWI5MjE1MDVmMTQ0ZWYwYWU3MmFjNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDNhMGVlZDkzMjI3YzUyNmVkYzM1ODNiMGJlMDYxMmY5ZjY5YWE4Mzk0MDlkMzI2ODQ0YzliMzI5MDhmNmI2NyJ9"
         }
       ]
@@ -31,8 +31,8 @@
       "statement": "daemon.New is the composition root: it validates strict static audit rules, opens the vault, initializes signed auditing, TOFU persistence, the detector service, broker/sandbox managers, supervisor, 7-stage interceptor pipeline, multiplexer, ingress handler, and control server before any listener opens.",
       "evidence": [
         {
-          "resource": "repo://internal/daemon/daemon.go#L63-L235",
-          "version": "repo-lines-v1:sha256:7722f775a5e71db54ea58a85043b286a3222b847876ac8434e894145af515a4f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTczLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJkOWJiZTQ3OGY4ZDQ0MjdlYWVhZDk4NjY2ZTMxYjFkYzg0ODgwZjA1OTdmNTg1YTllYmUzYjFlMzU4MzgzMTYwIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI4MGJjYTE0NzkyMzQwMGQyZjQ2ZGMwNTI1MmUxMzg0N2U1ZmY0MDNlMDZlYzg2ZDk0Yzg1YWM3MTNjZjMzOTFhIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJmYjVlMjQzNzQ3ZGFmOWQyMDA0ZWQ0YTMwYmEzNTcwYWM4ZTYwYzljYTkzNGRkZDJkN2Y3NWU5NTc4MWJjNjc0In0"
+          "resource": "repo://internal/daemon/daemon.go#L128-L306",
+          "version": "repo-lines-v1:sha256:a10e7cbca77cb96f487477f04a01021e444f67a5eacd2c3116347f036ab8bada:eyJzZWxlY3RlZExpbmVDb3VudCI6MTc5LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJhNTQ3MDY2M2EyYTUzOWEwN2ZjZWU0ODc1MWRjODlkNWFjZTk3OGU3NTYxYTAxOTJiNjBjZWM0ODM3MWUwNGU1IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJhMTljZjk4YjUyZDFmOTEwMTc0OTI1OTU3NDIwMTA5OWI0MjU2Y2M5MWRmYjNiNzg3Y2FiOWQwNWU4Y2M0OWM2IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI5MjdjMjgwZjY0NDc1ODk1NDEwZjhlMDVhYTAxZjRlN2FhNDkxZTRhNDc1OTZhMWI4NGVmYzZkMmQ3ZWQwMjU5IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI4YjljMzljMWMxNTg5NjIyNDdlMTRlNmUwZjY3ODkyMjYyNDY4MzgxZjI3N2ZlYzE3ZGY3NzE2Y2I0NGZkZWIxIn0"
         }
       ]
     },
@@ -41,12 +41,12 @@
       "statement": "daemon.New constructs the interceptor pipeline with seven ordered stages: ratelimit, policy, argInspector, taintStore, sessionMgr, dlpRedactor, and sanitizer.",
       "evidence": [
         {
-          "resource": "repo://internal/daemon/daemon.go#L206-L219",
-          "version": "repo-lines-v1:sha256:a90f78138783ab6c64007218874862565aa0454b25dd9a996ddfa22601385bbd:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwNzVkMzNkNjg3OGYwMmZlN2M0NDVmODg2ZDMyY2M5MjY3MjVhYzljZWQyZWM1YmE4YjEyYmU3NmNiNTk4ZTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4YjU2ZjIwMjJiZWU3YzM2NWRhNmZjZDBjMzcxYmNhMGExNDFiMzFkYzg5NzNkZTE2ZTg2OWZmY2JjYTJlYWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBmZjg1ODgyM2JhY2I1OGM4ZWRiOWEyYmUzNWZiMjllMDAxM2RlYzJkNGYzOTNiMzMyMDY3MzI4ZTBhMDNjYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI2OTAyMzZhN2EyNzM1NTM5ZTdhYWQwM2Q4OTBlYWY5OTU2OTYzMjViZjRiZTNhYzNjZjY1ZGQzOWU5N2EzN2EifQ"
+          "resource": "repo://internal/daemon/daemon.go#L278-L286",
+          "version": "repo-lines-v1:sha256:718ecc6fd0a827dec214c13e51223ab3374a62a761fa7c29e23f397197730f1b:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNmY4MmE2MjIyYjY4ZmUzNWNlNmE3YzFlZTE0YWMyYjE3ZWUzMDZhZDY4NjAwOGI0YTE3ODQ2ZjE2NWFhMDI5MyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTRiYjllZDIyYWNlNGJlNjA4ZWY3YTBiNDU2ZmQwMzE2MjJiYTliOGFmNjRiNmQxZjUwNjBlMjljZjlkMTFkOCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiN2NmODE1MDFhZWE1OTZlMTliMWQ5MDMxYWM4Zjg4NDEzYjkxNWM4YTgwNzY5NWMyOGU1YzQzODUyN2ZlZWFmOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjI5ZGY1OTk2NTUwMDg1M2QxOGI4NzlmN2NhYjgzNWJmZTgyMjQ3YjViNDQ1ZGQ1YWMwZTBiYzE4ZTVmYTA3ZCJ9"
         },
         {
-          "resource": "repo://internal/interceptor/pipeline.go#L11-L27",
-          "version": "repo-lines-v1:sha256:d9ce36ca42b23de5bb56326fb91ba68d7cca69e5a22425e63850e6633bd5056c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2NDQyZjc2NGIzZWYwZjg3MzdiZDUwY2QwOGVhYzVmYTYxYTdjNWRiNDE4NTM2NWQ2ZjU0YzllOWI1NmVkOWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIxN2ZjMjVhY2IzN2I5MTcwYzU4ODRjMzVmNmI2NTA1Nzg1ZjhjZTU2MTI5NDg1NTVjYzQwYjAyOWZmODJhYWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ5NzQyMGQ5M2ZiOGE5NDBiNGViZDhlMTQxYTk3MTRlZDFmOTEzODBkZTE5YWFiYTU1ZDI2MWVmNDZkMTc3ZWUifQ"
+          "resource": "repo://internal/interceptor/pipeline.go#L54-L69",
+          "version": "repo-lines-v1:sha256:b900d70543404ec088678c28e4f487ec3b296a6d89764756a7f821ccec94b29a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQyMzE5NmNjNjU3ZDIxNTdlMjQ1OWQ4NmQ3ZjUxODljNWY3Y2JlY2M2ZDQ4NDNmMGNjOTkxZmVmZWU4ZjAxY2QiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVkZTk5YjI2OTMzZGFjY2IzZjkwMDRmNjg1MDQ2Yzk1N2E2NGM4YmMwYmI3NzRjOTRjZDM2NzhjYzAyOGI5ZTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdmMzBjMDQxZDdmYThmZWUyNDJlZTJlNzAwN2FjMWY4M2ZkNzI5ZWIzYWZjNTI0OWVkZDU3MmU5ZjRjYjM2NTUifQ"
         }
       ]
     },
@@ -55,8 +55,8 @@
       "statement": "RunRequest short-circuits immediately on ActionDeny, records ActionMutate and continues, and latches ActionSuspend so later deterministic ActionDeny verdicts still override suspension, while RunResponse traverses the stack in reverse onion order.",
       "evidence": [
         {
-          "resource": "repo://internal/interceptor/pipeline.go#L33-L100",
-          "version": "repo-lines-v1:sha256:6e7aba829fd98f819df6ecd4f917986931cb78acf4cd48c3cdd61671b61033b6:eyJzZWxlY3RlZExpbmVDb3VudCI6NjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ1MDgzY2Y2MGFhZjBjZGE3OGFlOTYwMTVhNDAyNWIxMWJiOTJkZjk5NjZkM2RhODNiOGU4YmU0YThhZDdkNzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImJlYjI4NzYyYjhiZTM4ZmViMmY4YzVmODQzNjg2OWYzNmJhYTBkNmM0NDBiMDA1Nzc2Mjk1MDM2ZGE0NWYwNjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU3ZDc4ZjYyOGEzMDc2M2Y0N2Q4M2ZmOTM2OWFhYTlhMjNiYjA3Zjk2NDQ3MWZjMWM2OTE5Y2FlYzNiMWY0YWUifQ"
+          "resource": "repo://internal/interceptor/pipeline.go#L81-L202",
+          "version": "repo-lines-v1:sha256:4392589927e6781110a4a81c23a73899b04614c3fd720d44673b5b29bbad1186:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI0NTA4M2NmNjBhYWYwY2RhNzhhZTk2MDE1YTQwMjViMTFiYjkyZGY5OTY2ZDNkYTgzYjhlOGJlNGE4YWQ3ZDc2IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI5NWIxMzQwYjhmZDc4ZDQ5ZWYxZmJhMmM3YzkzZTc1YjJmMGY2OTE1MjI2NjhjMzU1MWVlZmZjZWRkMjdmM2Y1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJhNDU3YTkxNmQxNjFmZTQzODc4NzE5NjVkZmQzM2NlZWNlZTRhMDY2OTgzZjVmNDg3MGI4MzU5NjcyOTkwMWUyIn0"
         }
       ]
     },
@@ -65,8 +65,8 @@
       "statement": "The internal/core package is dependency-free by design and imports no other internal package.",
       "evidence": [
         {
-          "resource": "repo://internal/core/doc.go#L1-L8",
-          "version": "repo-lines-v1:sha256:d9eae3872a6dca1a11cb2741ab63ba8905e745a2f6c4db0783d015ed803ead3c:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYmVlNWUzYjZjOTEyMWM2YTNlN2Y5Zjk0N2E1YmY3Yjg3ZGJjNmU3ZGI4ZDhhZTQyNmMyYjUyMzhmYzYxNDU3YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjY4YjVjMjVkMTdlNDcyYjgzNWFhZDAyMTJiOTU1ZTRmOTJiM2RkNjI2ZmE5NzZhY2M1NmM4NTE5NjZjMWI1ZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+          "resource": "repo://internal/core/doc.go#L1-L10",
+          "version": "repo-lines-v1:sha256:5eeedb485c646ff9fcc2788744a78a622996c6c71dc371c7ffeff00866e85142:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcwMDY3OWE5MmI4YzQyOGQ5ODEwNTllODkyMDAwMjk2ZmYyYTQxMzczOWNiMzVjZGY2YjJmZDkyNWYxOGI3MWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNkODBkNmFiYWY5MGZjNjYxMGIwYmQzN2Y1OTJjYWJmOWM3Yzk4YmUyZmZhNjU3YTM1N2UzY2YxZmQwZjNjYmIifQ"
         }
       ]
     },
@@ -75,8 +75,8 @@
       "statement": "tools/list fans out concurrently to configured upstreams with a 30-second timeout, runs ToolGuard discovery sanitization/compilation/TOFU checks, omits quarantined or policy-denied tools, and omits failing upstreams without erroring.",
       "evidence": [
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L168-L254",
-          "version": "repo-lines-v1:sha256:402f378700594c551a0a0ea6797300883e383d665dd7a788fcb661658e07b075:eyJzZWxlY3RlZExpbmVDb3VudCI6ODcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBjNzZiODQyZjdkOGI2ZmYyYWM5Y2IyYWIyZWMwNzkyODA1M2ZiMTY4N2JlOGVlOTMxZTQ4YzNkYTJmZjBhOGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY2ZWRjNmMzNzc1N2IzMGU5MTVjZTQ1MWUyYmRiODE4NjZjY2Q3ZjhiMTFjZmVmMDJhOGRiN2YyNzZhOTQyOGUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQyMTBkNjY2MGJiNjY0ZTI5MGY0NWJlM2Y2N2NlNTMzNWNjZDQ2ODU3ZWI0N2NjMjEzOTFjMGY1MWJkY2NlZjcifQ"
+          "resource": "repo://internal/multiplexer/multiplexer.go#L287-L383",
+          "version": "repo-lines-v1:sha256:1bcc1020547f17bf3e9a896b52dff8b1df182bedde150722577b0c9a312ef146:eyJzZWxlY3RlZExpbmVDb3VudCI6OTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY2ODM3NjBiMWQyODIxZGI0ODcwMmVmY2RhMTRmNTg5OGRkYjI4ZGI1ODZkYWQwNDQyNTA3MzNmNmNlYjE4YWUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhmOTg4NjNkMzE2ZjcyMDgzNDM3MDRhM2IzOTBkNzY3NWRmZTdiMTYxY2RiZWUwMDE3NTcwZmM2YzExMWVjYjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjUyMjU5N2NjOTgxZDZlN2RkMjYyZjU5M2VlYTczMTA3NjI1Y2I3MGRhNGZkODM3N2Y2N2M0ZTJhZWU4MDYxNDEifQ"
         }
       ]
     },
@@ -85,8 +85,8 @@
       "statement": "HTTPHandler.Register binds three routes: GET /healthz, GET /mcp (returning 405 Method Not Allowed with Allow: POST after Host/Origin validation), and POST /mcp.",
       "evidence": [
         {
-          "resource": "repo://internal/ingress/http.go#L50-L67",
-          "version": "repo-lines-v1:sha256:835124756f4e51d543ded2e54957e1b43e340cc9c89ac9c5c9297cbc38d4c962:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRhYmM3YWQwOGQ1ZjdiMTJlMDA3NmRkZmMzMjVmYTBiZjFmNDcxYjM3MDBmYWUwMTMyMzgxYjVlZjcwYzEyYWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU0MmEwM2YyNTVkN2Q3YzY5MWViODFmZDQ1NTdhZjc3YTg4YTE4NzcyZGI4MzU4MDg5ODBiNDg3YmMyMThhYWMifQ"
+          "resource": "repo://internal/ingress/http.go#L84-L108",
+          "version": "repo-lines-v1:sha256:1f9fab6cb94b8f57247c7c94a05da5d1062f033c6d385463579145448db5e0e1:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRhYmM3YWQwOGQ1ZjdiMTJlMDA3NmRkZmMzMjVmYTBiZjFmNDcxYjM3MDBmYWUwMTMyMzgxYjVlZjcwYzEyYWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBiNzk0NTc2Yzg1MzcyNmJkMWIzZWY0MjdlMTczMjE4ZTgxNjNlOGM1YTZhMzRkYjUzOTBmMTlmMTY1NDM0NWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIwMWI2ZTExZGMxMmVhZWIwNzQwNDc3NzM4ZTQ4ZmJlMjVhODA0ZDU2NDY0YTQ4NDRkZGRjMDQ1ZmQ1MmQ0NjUifQ"
         }
       ]
     },
@@ -95,8 +95,8 @@
       "statement": "transport.Build supports exactly two transport names, \"stdio\" and \"streamable_http\", and returns an error for any other value.",
       "evidence": [
         {
-          "resource": "repo://internal/transport/factory.go#L8-L19",
-          "version": "repo-lines-v1:sha256:ac65e1cd072a8802fc6cdc4d4414659b2835f39a0ce0a1b4f3923e39d6d8e594:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFjNzA5MjJhMDhhYmUxNGQzMzljOWZmMTIyZDBkM2YyMDY0M2UyMTllYjBmMWRhMmM0ZTRiMzJkNzdhZjMyNzUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "resource": "repo://internal/transport/factory.go#L16-L25",
+          "version": "repo-lines-v1:sha256:98338ea9c1ff37c319b830a0a4de81219d308cfea2bf5dfcbb6cb725306a8c9f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ2M2NmMWJiMmNlNzMwMzRlOTQzNzk1OTFhY2Q0ZDgwMTQ3OGYxNjJmMDM2YmQ5MGFiZTQyZGEzMTFlYzBiN2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJiNzFmOWRjZTQ1NzFiYWQ1ZDU0MjIzNzdkZWMxYTg1N2IwZDIyNDdlZGIwNjg3MGI1ZjFmOTVjZDhiMDA3MDgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
     },
@@ -105,14 +105,14 @@
       "statement": "dispatchUpstreamRequest rejects unsolicited server-initiated JSON-RPC requests from upstreams with -32015 and logs a DENY audit event.",
       "evidence": [
         {
-          "resource": "repo://internal/multiplexer/multiplexer.go#L479-L508",
-          "version": "repo-lines-v1:sha256:4e0b3e8f67bfe947425a4ed609ee391f093f8be6fdce274c786390dc5d2e97c9:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk3YzczZDg3NGI2NTFhZGQ4MzM2OWM2MWI5MjZmOGFlYzRiOWRiYTMyMzMzN2EwZDZmZjYxNmFkYjQ4Yzg3ZTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFkMDc4M2IyMDYxYTA1ZWZkZGZkMGViYWY3MmE5MmU3NDMzNTZmZjU2YzdhMmY2YmY0ZGE1YjI5MWY3MDY3MGEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImI5MGQ4YzMyOGQ2ZTMyYmI5NTJkYTViOWM3MWRhNzZmNzgwNTE0MDRlNWRlNzU2Yjc5MmI0ZWI1Zjc2MWM1MmEifQ"
+          "resource": "repo://internal/multiplexer/multiplexer.go#L646-L665",
+          "version": "repo-lines-v1:sha256:aa9f80895baf4c74d547ba906c1dca4cac66f3cca71fce3265fa4765451c99f1:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE0YmEzYTM4MzU0MmZlMjcxNGIwNWJlNTAzYjQxZGZkNzM5NWE5NmU0ODM0YTQ5ZjFiMzY5MGE3Y2M1MjEyZTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFkMDc4M2IyMDYxYTA1ZWZkZGZkMGViYWY3MmE5MmU3NDMzNTZmZjU2YzdhMmY2YmY0ZGE1YjI5MWY3MDY3MGEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImI5MGQ4YzMyOGQ2ZTMyYmI5NTJkYTViOWM3MWRhNzZmNzgwNTE0MDRlNWRlNzU2Yjc5MmI0ZWI1Zjc2MWM1MmEifQ"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-11-25T20:45:46.386Z"
+    "at": "2026-12-03T06:34:42.962Z"
   }
 }
