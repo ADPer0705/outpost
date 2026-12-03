@@ -2,12 +2,15 @@ package config
 
 import (
 	"bytes"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -36,7 +39,7 @@ type Config struct {
 // ServerConfig configures Outpost's Streamable HTTP MCP ingress listener and
 // local Unix admin control socket.
 //
-// Used by internal/ingress ([HTTPHandler] host/origin validation, request size
+// Used by internal/ingress (`HTTPHandler` host/origin validation, request size
 // ceiling, and session enforcement), internal/daemon (binding the HTTP server
 // and control socket), and internal/preflight.
 //
@@ -79,7 +82,7 @@ type AuthConfig struct {
 //
 // Used by internal/ingress (constant-time SHA-256 bearer matching against
 // `TokenHash`, formatted as `"sha256:<hex>"`), internal/interceptor
-// ([EvaluatePolicyWithTier] looking up `PolicyProfile`), and `outpost client`
+// (`EvaluatePolicyWithTier` looking up `PolicyProfile`), and `outpost client`
 // CLI commands (`TokenHash` carries `json:"-"` so JSON output omits hashes).
 type ClientConfig struct {
 	ID            string `yaml:"id" json:"id"`
@@ -137,7 +140,7 @@ type TLSConfig struct {
 // `streamable_http` upstream, supporting `client_credentials` and RFC 8693
 // `token_exchange` grants with RFC 8707 `resource` binding.
 //
-// Used by internal/broker ([Manager]) to mint, cache, and inject bearer tokens
+// Used by internal/broker (`Manager`) to mint, cache, and inject bearer tokens
 // into outbound upstream requests.
 //
 // Reader notes: `ClientSecret` and `SubjectToken` support `secret://<name>`
@@ -196,7 +199,7 @@ type LifecycleConfig struct {
 // [ClientConfig.PolicyProfile], evaluated first-match-wins across `Rules`
 // before falling back to `Default` (`"allow"` | `"deny"` | `"ask"`).
 //
-// Used by internal/interceptor ([EvaluatePolicyWithTier]), internal/cli
+// Used by internal/interceptor (`EvaluatePolicyWithTier`), internal/cli
 // (`policy check`), and internal/preflight (flags `"allow"` defaults as
 // `HIGH` `DEFAULT_ALLOW_POLICY`).
 type PolicyProfile struct {
@@ -207,7 +210,7 @@ type PolicyProfile struct {
 // PolicyRule matches an upstream and tool glob list to an authorization
 // action (`"allow"`, `"deny"`, or `"ask"`) with an optional blast-radius cap.
 //
-// Used by internal/interceptor ([EvaluatePolicyWithTier]).
+// Used by internal/interceptor (`EvaluatePolicyWithTier`).
 //
 // Reader note: when `MaxTier` is set, an unrecognized tier string fails closed
 // (denies the call), and any tool whose compiled `BlastRadius` exceeds
@@ -264,7 +267,7 @@ type TOFUConfig struct {
 // DLPConfig configures outbound response size caps and Data Loss Prevention
 // redaction of vault secrets, credential regexes, and high-entropy tokens.
 //
-// Used by internal/dlp ([Redactor]).
+// Used by internal/dlp (`Redactor`).
 //
 // Defaults when omitted or <= 0: `Enabled` defaults to `true`,
 // `MaxResponseBytes` to 512 KiB (524,288 bytes), and `EntropyThreshold` to 4.5
@@ -397,7 +400,8 @@ func ExpandPath(p string) string {
 // Used by internal/daemon (at boot and `Reload`) and internal/cli commands
 // (`client`, `policy`, `secret`, `tofu`, `doctor`, `audit`, `preflight`).
 //
-// Unknown YAML fields are caught during decoding ([yaml.Decode]).
+// Unknown YAML fields are caught during decoding (`(*yaml.Decoder).Decode`
+// with `KnownFields(true)`).
 // Path values inside the returned struct remain unexpanded.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(ExpandPath(path))
@@ -453,12 +457,23 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("duplicate client id %q", cl.ID)
 		}
 		seenClients[cl.ID] = struct{}{}
-		if !strings.HasPrefix(cl.TokenHash, "sha256:") || len(cl.TokenHash) <= len("sha256:") {
+		if !strings.HasPrefix(cl.TokenHash, "sha256:") {
 			return fmt.Errorf("client %q token_hash must have \"sha256:\" prefix", cl.ID)
+		}
+		rawHex := strings.TrimPrefix(cl.TokenHash, "sha256:")
+		if len(rawHex) != 64 {
+			return fmt.Errorf("client %q token_hash must be sha256:<64-hex-chars>", cl.ID)
+		}
+		if _, err := hex.DecodeString(rawHex); err != nil {
+			return fmt.Errorf("client %q token_hash has invalid hex digest: %w", cl.ID, err)
 		}
 		if _, ok := c.Policies[cl.PolicyProfile]; !ok {
 			return fmt.Errorf("client %q references unknown policy_profile %q", cl.ID, cl.PolicyProfile)
 		}
+	}
+
+	if c.Server.MaxBodyBytes < 0 {
+		return fmt.Errorf("server.max_body_bytes must be >= 0")
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(c.Policies)) {
@@ -470,7 +485,41 @@ func (c *Config) Validate() error {
 			if err := validateEnum(fmt.Sprintf("policies.%s.rules[%d].action", name, i), rule.Action, false, "allow", "deny", "ask"); err != nil {
 				return err
 			}
+			if strings.TrimSpace(rule.MaxTier) != "" {
+				if err := validateEnum(fmt.Sprintf("policies.%s.rules[%d].max_tier", name, i), strings.ToUpper(strings.TrimSpace(rule.MaxTier)), false, "TIER_0_READ", "TIER_1_WRITE", "TIER_2_EXEC", "TIER_3_DESTRUCTIVE"); err != nil {
+					return err
+				}
+			}
 		}
+	}
+
+	if c.Security.DLP.MaxResponseBytes < 0 {
+		return fmt.Errorf("security.dlp.max_response_bytes must be >= 0")
+	}
+	if c.Security.DLP.EntropyThreshold < 0 {
+		return fmt.Errorf("security.dlp.entropy_threshold must be >= 0")
+	}
+	if c.Security.RateLimit.RequestsPerSec < 0 {
+		return fmt.Errorf("security.rate_limit.requests_per_sec must be >= 0")
+	}
+	if c.Security.RateLimit.Burst < 0 {
+		return fmt.Errorf("security.rate_limit.burst must be >= 0")
+	}
+	if c.Security.RateLimit.LoopThreshold < 0 {
+		return fmt.Errorf("security.rate_limit.loop_threshold must be >= 0")
+	}
+	if c.Security.Taint.PostUntrustedSinkCallBudget < 0 {
+		return fmt.Errorf("security.taint.post_untrusted_sink_call_budget must be >= 0")
+	}
+	if c.Security.Taint.SemanticSuspendThreshold < 0 || c.Security.Taint.SemanticSuspendThreshold > 1 {
+		return fmt.Errorf("security.taint.semantic_suspend_threshold must be between 0 and 1")
+	}
+	if c.Security.Taint.SemanticBlockThreshold < 0 || c.Security.Taint.SemanticBlockThreshold > 1 {
+		return fmt.Errorf("security.taint.semantic_block_threshold must be between 0 and 1")
+	}
+	if c.Security.Taint.SemanticSuspendThreshold > 0 && c.Security.Taint.SemanticBlockThreshold > 0 &&
+		c.Security.Taint.SemanticSuspendThreshold > c.Security.Taint.SemanticBlockThreshold {
+		return fmt.Errorf("security.taint.semantic_suspend_threshold must be <= semantic_block_threshold")
 	}
 
 	if err := validateEnum("security.detector.fail_mode", c.Security.Detector.FailMode, true, "escalate", "closed", "open"); err != nil {
@@ -507,6 +556,21 @@ func validateUpstream(name string, u UpstreamConfig) error {
 		if err := validateEnum(e.field, e.val, e.allowEmpty, e.allowed...); err != nil {
 			return err
 		}
+	}
+	if u.Transport == "stdio" && strings.TrimSpace(u.Command) == "" {
+		return fmt.Errorf("%s.command must not be empty for stdio transport", prefix)
+	}
+	if u.Transport == "streamable_http" && strings.TrimSpace(u.URL) == "" {
+		return fmt.Errorf("%s.url must not be empty for streamable_http transport", prefix)
+	}
+	if u.Lifecycle.MaxRestarts < 0 {
+		return fmt.Errorf("%s.lifecycle.max_restarts must be >= 0", prefix)
+	}
+	if u.Sandbox.MemoryMaxMB < 0 {
+		return fmt.Errorf("%s.sandbox.memory_max_mb must be >= 0", prefix)
+	}
+	if u.Sandbox.MaxOpenFiles < 0 {
+		return fmt.Errorf("%s.sandbox.max_open_files must be >= 0", prefix)
 	}
 	if u.OAuth != nil {
 		if err := validateEnum(prefix+".oauth.grant_type", u.OAuth.GrantType, true, "client_credentials", "token_exchange"); err != nil {
@@ -545,12 +609,12 @@ func validatePositiveDuration(field, raw string) error {
 
 // DefaultSocketPath returns the default Unix domain socket path for Outpost's
 // control plane (`$XDG_RUNTIME_DIR/outpost/admin.sock`, falling back to
-// `os.TempDir()/outpost-<uid>.sock`).
+// `os.TempDir()/outpost-<uid>/admin.sock`).
 func DefaultSocketPath() string {
 	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(runtimeDir) {
 		return filepath.Join(runtimeDir, "outpost", "admin.sock")
 	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("outpost-%d.sock", os.Getuid()))
+	return filepath.Join(os.TempDir(), fmt.Sprintf("outpost-%d", os.Getuid()), "admin.sock")
 }
 
 // Save marshals cfg to YAML and writes it atomically to path (after
@@ -558,8 +622,8 @@ func DefaultSocketPath() string {
 // creating parent directories with `0700` permissions if needed.
 //
 // Used by internal/cli (`outpost init`, `outpost client add`, `outpost client
-// rm`) and test fixtures. Callers are assumed not to run concurrent writes
-// against the same `outpost.yaml`.
+// rm`) and test fixtures. Callers performing concurrent read-modify-write
+// edits against the same `outpost.yaml` should serialize them via [WithLock].
 func Save(path string, cfg *Config) error {
 	target := ExpandPath(path)
 	dir := filepath.Dir(target)
@@ -600,6 +664,34 @@ func Save(path string, cfg *Config) error {
 	return nil
 }
 
+// WithLock acquires an exclusive advisory flock on `<path>.lock` (after
+// [ExpandPath]) while running fn, serializing read-modify-write config edits.
+func WithLock(path string, fn func() error) error {
+	target := ExpandPath(path)
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create config lock dir: %w", err)
+	}
+	lockFile, err := os.OpenFile(target+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open config lock: %w", err)
+	}
+	defer lockFile.Close()
+	for {
+		if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
+			if errors.Is(err, syscall.EINTR) {
+				continue
+			}
+			return fmt.Errorf("lock config: %w", err)
+		}
+		break
+	}
+	defer func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+	}()
+	return fn()
+}
+
 // DefaultConfig constructs a hardened starter [Config] using configDir (for
 // `master.key`, `secrets.enc`, and `audit.key`/`audit.pub`), dataDir (for
 // `audit.jsonl` and `tofu.json`), and socketPath (for `server.admin_socket`).
@@ -626,7 +718,7 @@ func DefaultConfig(configDir, dataDir, socketPath string) *Config {
 			"example-fs": {
 				Transport:   "stdio",
 				Command:     "npx",
-				Args:        []string{"-y", "@modelcontextprotocol/server-filesystem", "/tmp"},
+				Args:        []string{"-y", "@modelcontextprotocol/server-filesystem", "/tmp/outpost-workspace"},
 				Trust:       "trusted",
 				Sensitivity: "internal",
 				Sandbox: SandboxConfig{
@@ -637,7 +729,7 @@ func DefaultConfig(configDir, dataDir, socketPath string) *Config {
 						"/etc/crypto-policies",
 						"/etc/nsswitch.conf", "/etc/hosts", "/etc/host.conf",
 					},
-					RWBinds:        []string{},
+					RWBinds:        []string{"/tmp/outpost-workspace"},
 					Network:        true,
 					AllowedDomains: []string{"registry.npmjs.org"},
 					Seccomp:        new(true),

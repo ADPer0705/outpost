@@ -287,7 +287,19 @@ func (m *Manager) GetToken(ctx context.Context, upstream string, uCfg config.Ups
 				}
 			}
 			if len(m.cache) >= maxCacheEntries {
-				clear(m.cache)
+				var (
+					victimKey string
+					victimExp time.Time
+				)
+				for k, ct := range m.cache {
+					if victimKey == "" || ct.expiresAt.Before(victimExp) {
+						victimKey = k
+						victimExp = ct.expiresAt
+					}
+				}
+				if victimKey != "" {
+					delete(m.cache, victimKey)
+				}
 			}
 			m.cache[cacheKey] = cachedToken{
 				accessToken: tokenResp.AccessToken,
@@ -314,9 +326,10 @@ func resolveOAuthSecret(vault *secrets.Vault, raw string) (string, error) {
 }
 
 func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
+	low := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if low == "localhost" || strings.HasSuffix(low, ".localhost") {
 		return true
 	}
-	ip := net.ParseIP(host)
+	ip := net.ParseIP(low)
 	return ip != nil && ip.IsLoopback()
 }

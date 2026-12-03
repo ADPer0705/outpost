@@ -17,7 +17,8 @@
 //
 // Secrets are stored on disk as an [encryptedEnvelope] JSON file encrypted with
 // AES-256-GCM using a 32-byte hex-encoded master key (0600 file permissions,
-// 0700 parent directory). Writes are atomic via `<vaultPath>.tmp` + rename.
+// 0700 parent directory). Writes are atomic via `os.CreateTemp`
+// (`.secrets.enc-*.tmp`), `fsync`, and `os.Rename`.
 // Domain-specific subkeys are derived via HKDF-SHA256 ([Vault.DeriveSubkey]).
 // Upstream `secret://` resolution ([Vault.ResolveMap], [Vault.ResolveValue])
 // refuses keys starting with [ReservedPrefix] (`__outpost_`) so internal secrets
@@ -28,9 +29,9 @@
 // [Vault] intentionally does not maintain an in-memory plaintext cache of the
 // secrets map:
 //   - Hot-path isolation: normal MCP request/response traffic does not touch
-//     [Vault]. [internal/dlp] compiles an in-memory Aho-Corasick matcher from
-//     [Vault.Snapshot] on startup/reload, [internal/supervisor] resolves
-//     upstream Env/Headers at process launch, and [internal/broker] caches
+//     [Vault]. `internal/dlp` compiles an in-memory Aho-Corasick matcher from
+//     [Vault.Snapshot] on startup/reload, `internal/supervisor` resolves
+//     upstream Env/Headers at process launch, and `internal/broker` caches
 //     minted OAuth access tokens.
 //   - Multi-process freshness without IPC: CLI commands (`outpost secret
 //     set/rm`, `outpost totp init`) mutate `secrets.enc` in separate processes;

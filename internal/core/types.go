@@ -279,10 +279,10 @@ func (m *JSONRPCMessage) hasID() bool {
 	return len(id) > 0 && !bytes.Equal(id, []byte("null"))
 }
 
-// IsNotification reports whether m is a JSON-RPC notification (no non-null id
-// and not an error response).
+// IsNotification reports whether m is a JSON-RPC notification (non-empty method,
+// no non-null id, and not a response).
 func (m *JSONRPCMessage) IsNotification() bool {
-	return !m.hasID() && !m.IsResponse()
+	return m.Method != "" && !m.hasID() && !m.IsResponse()
 }
 
 // IsRequest reports whether m is a JSON-RPC request frame expecting a response.
@@ -299,10 +299,13 @@ func (m *JSONRPCMessage) IsResponse() bool {
 	if m.Method != "" {
 		return false
 	}
+	if m.Error != nil {
+		return len(bytes.TrimSpace(m.ID)) > 0
+	}
 	if len(m.Result) > 0 {
 		return m.hasID()
 	}
-	return m.Error != nil && len(bytes.TrimSpace(m.ID)) > 0
+	return false
 }
 
 // RequestMeta carries per-request ingress metadata through [context.Context].

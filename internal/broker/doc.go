@@ -47,7 +47,8 @@
 // requests enforce:
 //   - `https://` on [config.OAuthConfig.TokenURL] with a non-empty host
 //     (`http://` is permitted only when [config.UpstreamConfig.AllowLoopback] is
-//     true AND the host is loopback: `localhost`, `127.0.0.0/8`, or `::1`).
+//     true AND the host is loopback: `localhost`, `*.localhost`, `127.0.0.0/8`,
+//     or `::1`).
 //   - Redirect rejection via `http.Client.CheckRedirect` so 3xx responses cannot
 //     downgrade schemes or leak `client_secret` / `subject_token` cross-origin.
 //   - Explicit `http.Transport` backed by [transport.NewSafeDialer] (without

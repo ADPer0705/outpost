@@ -30,7 +30,7 @@ const (
 	SecretPrefix = "secret://"
 
 	// ReservedPrefix marks internal Outpost vault keys (such as
-	// [hitl.VaultTOTPKey] `"__outpost_totp_secret"`) that cannot be resolved
+	// `hitl.VaultTOTPKey` `"__outpost_totp_secret"`) that cannot be resolved
 	// via `secret://` references or modified via `outpost secret`.
 	ReservedPrefix = "__outpost_"
 )
@@ -139,7 +139,15 @@ func GenerateMasterKey(path string) error {
 		}
 	}()
 
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
 	if _, err := tmp.Write(encoded); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -173,13 +181,17 @@ func OpenVault(masterKeyPath, vaultPath string) (*Vault, error) {
 
 // loadMap reads the encrypted envelope from v.vaultPath, authenticates and
 // decrypts it with AES-256-GCM using v.key, and unmarshals the JSON payload
-// into a string map. If v.vaultPath does not exist yet, it returns an empty map.
+// into a string map. When allowMissing is true and v.vaultPath does not exist
+// yet, it returns an empty map; otherwise missing vault files fail explicitly.
 //
-// Used internally by Get, Set, Delete, List, and ResolveMap.
-func (v *Vault) loadMap() (map[string]string, error) {
+// Used internally by Get, Set, Delete, List, Snapshot, and ResolveMap.
+func (v *Vault) loadMap(allowMissing bool) (map[string]string, error) {
 	data, err := os.ReadFile(v.vaultPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return make(map[string]string), nil
+		if allowMissing {
+			return make(map[string]string), nil
+		}
+		return nil, fmt.Errorf("vault file %s does not exist (run 'outpost init'): %w", v.vaultPath, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read vault: %w", err)
@@ -225,7 +237,8 @@ func (v *Vault) loadMap() (map[string]string, error) {
 
 // saveMap marshals secretsMap to JSON, encrypts it with AES-256-GCM using a
 // fresh random nonce, and atomically writes the resulting encryptedEnvelope to
-// v.vaultPath via a temporary file (<vaultPath>.tmp) with 0600 permissions.
+// v.vaultPath via a temporary file (.secrets.enc-*.tmp via os.CreateTemp) with
+// 0600 permissions.
 //
 // Used internally by InitEmpty, Set, and Delete.
 func (v *Vault) saveMap(secretsMap map[string]string) error {
@@ -259,18 +272,40 @@ func (v *Vault) saveMap(secretsMap map[string]string) error {
 		return err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(v.vaultPath), 0o700); err != nil {
+	dir := filepath.Dir(v.vaultPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp := v.vaultPath + ".tmp"
-	if err := os.WriteFile(tmp, out, 0o600); err != nil {
-		_ = os.Remove(tmp)
+	tmp, err := os.CreateTemp(dir, ".secrets.enc-*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, v.vaultPath); err != nil {
-		_ = os.Remove(tmp)
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
 		return err
 	}
+	if _, err := tmp.Write(out); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, v.vaultPath); err != nil {
+		return err
+	}
+	cleanup = false
 	return nil
 }
 
@@ -295,7 +330,7 @@ func (v *Vault) Set(name, value string) error {
 		return err
 	}
 	return v.withWriteLock(func() error {
-		m, err := v.loadMap()
+		m, err := v.loadMap(true)
 		if err != nil {
 			return err
 		}
@@ -310,7 +345,7 @@ func (v *Vault) Set(name, value string) error {
 // Provides single-secret lookup on Vault (exercised in unit tests; runtime
 // upstream resolution uses ResolveMap to batch-resolve maps in one decrypt).
 func (v *Vault) Get(name string) (string, error) {
-	m, err := v.loadMap()
+	m, err := v.loadMap(false)
 	if err != nil {
 		return "", err
 	}
@@ -328,7 +363,7 @@ func (v *Vault) Get(name string) (string, error) {
 // Used by `outpost secret` deletion commands to remove stored credentials.
 func (v *Vault) Delete(name string) error {
 	return v.withWriteLock(func() error {
-		m, err := v.loadMap()
+		m, err := v.loadMap(false)
 		if err != nil {
 			return err
 		}
@@ -346,7 +381,7 @@ func (v *Vault) Delete(name string) error {
 // Used by `outpost secret` listing commands to display available secret keys
 // and by `outpost doctor` to verify vault decryption health and secret count.
 func (v *Vault) List() ([]string, error) {
-	m, err := v.loadMap()
+	m, err := v.loadMap(false)
 	if err != nil {
 		return nil, err
 	}
@@ -368,7 +403,17 @@ func (v *Vault) ResolveMap(in map[string]string) (map[string]string, error) {
 	if len(in) == 0 {
 		return nil, nil
 	}
-	m, err := v.loadMap()
+	needsVault := false
+	for _, rawVal := range in {
+		if strings.Contains(rawVal, SecretPrefix) {
+			needsVault = true
+			break
+		}
+	}
+	if !needsVault {
+		return maps.Clone(in), nil
+	}
+	m, err := v.loadMap(false)
 	if err != nil {
 		return nil, err
 	}
@@ -392,22 +437,15 @@ func (v *Vault) ResolveValue(rawVal string) (string, error) {
 	if !strings.Contains(rawVal, SecretPrefix) {
 		return rawVal, nil
 	}
-	m, err := v.loadMap()
+	m, err := v.loadMap(false)
 	if err != nil {
 		return "", err
 	}
 	return resolveStringWithMap("value", rawVal, m)
 }
 
-// resolveStringWithMap expands secret:// references in rawVal using the
-// already-decrypted map m, naming fieldName in any unresolved-reference error.
-//
-// Important details:
-//   - If rawVal contains no [SecretPrefix], it is returned unchanged.
-//   - If rawVal is a single standalone reference with no whitespace (e.g.,
-//     "secret://github_pat"), the full secret value is returned directly.
-//   - Otherwise, inline occurrences matching [inlineSecretRefRe] are replaced
-//     in place (e.g., "Bearer secret://token").
+// lookupResolvableSecret resolves secretName from the decrypted vault map m,
+// rejecting reserved internal keys and missing entries.
 func lookupResolvableSecret(ref, fieldName, secretName string, m map[string]string) (string, error) {
 	if IsReservedName(secretName) {
 		return "", fmt.Errorf("secret reference %q for key %q targets reserved internal key", ref, fieldName)
@@ -419,6 +457,15 @@ func lookupResolvableSecret(ref, fieldName, secretName string, m map[string]stri
 	return val, nil
 }
 
+// resolveStringWithMap expands secret:// references in rawVal using the
+// already-decrypted map m, naming fieldName in any unresolved-reference error.
+//
+// Important details:
+//   - If rawVal contains no [SecretPrefix], it is returned unchanged.
+//   - If rawVal is a single standalone reference with no whitespace (e.g.,
+//     "secret://github_pat"), the full secret value is returned directly.
+//   - Otherwise, inline occurrences matching [inlineSecretRefRe] are replaced
+//     in place (e.g., "Bearer secret://token").
 func resolveStringWithMap(fieldName, rawVal string, m map[string]string) (string, error) {
 	if !strings.Contains(rawVal, SecretPrefix) {
 		return rawVal, nil
@@ -457,7 +504,7 @@ func resolveStringWithMap(fieldName, rawVal string, m map[string]string) (string
 // Used by internal/dlp to build an in-memory redaction matcher against live
 // vault secrets.
 func (v *Vault) Snapshot() (map[string]string, error) {
-	return v.loadMap()
+	return v.loadMap(false)
 }
 
 // DeriveSubkey derives a domain-separated key of length bytes from the vault's
