@@ -5,7 +5,7 @@ description: Linux Bubblewrap containerization, classic seccomp-bpf syscall filt
 tags: [sandbox, bwrap, seccomp, landlock, egress-proxy, rlimit, linux]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:24:39.763Z
 sources:
   - id: openwiki-source-ab272a1491562d4040ec6a11
     resource: repo://internal/cli/sandbox.go

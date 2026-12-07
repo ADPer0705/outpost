@@ -5,7 +5,7 @@ description: JSON-RPC gateway router, upstream__tool namespacing, discovery/TOFU
 tags: [multiplexer, jsonrpc, routing, namespacing, sessions, security-hooks]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:24:39.763Z
 sources:
   - id: openwiki-source-66a646f8ebad359251bd701d
     resource: repo://internal/multiplexer/multiplexer_test.go

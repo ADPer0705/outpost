@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:3fb721f05ebf7bd9cd9ee5fa1f3a023cf436750b7cdce91d6e4b7a31c7d34dfc",
+  "pageVersion": "sha256:29d7ad610790234b1e3200ecdbe888483e248c975c177f9652ed8afc819e27b2",
   "claims": [
     {
       "id": "claim_556d4d4d3bc74f4e8e15889a2db38a0f",
-      "statement": "make build compiles ./cmd/outpost with -trimpath and -ldflags injecting internal/version.Version (2.0.0) and internal/version.Commit to produce ./outpost, and make build-detector compiles the Rust release binary detector/target/release/outpost-detector.",
+      "statement": "make build compiles ./cmd/outpost with -trimpath and -ldflags injecting internal/version.Version (2.1.0) and internal/version.Commit to produce ./outpost, and make build-detector compiles the Rust release binary detector/target/release/outpost-detector.",
       "evidence": [
         {
-          "resource": "repo://Makefile#L1-L19",
-          "version": "repo-lines-v1:sha256:a94a24a0b714afe228e4205064a7524334c2363f6de43aa12d7eca991b9b2704:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc3MTE3ZjhmOGM2YjE3NDI5NWM0YTZlN2E1NzI1NDhmYjVkMDgzMjljODM5YzMxZTk4NTYzZTQzODE2MjIyMDkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMwNGMzYTE3MjQ0YzhjNmNlNDg1NmU2ZjZlOWE1ZmVjYzJlNDhmY2IyNDBlMWVjZjcyNzQ3ZTk0OWVlNGI2ZWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZiYjI2ZmZlMjc4NTA4YjY3MDljMjdhMzIzYzQ4NTY2ZTRmYmYzYmU3YTM2ODFjNzZhNjE2NzIxY2M2ZTZkODQifQ"
+          "resource": "repo://Makefile#L1-L24",
+          "version": "repo-lines-v1:sha256:5d5027bcddaa0f21f69b38c9ca97f9565e107e869aeb6d8b9ee476f0f3b40302:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc3MTE3ZjhmOGM2YjE3NDI5NWM0YTZlN2E1NzI1NDhmYjVkMDgzMjljODM5YzMxZTk4NTYzZTQzODE2MjIyMDkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM0Mjg3OGIxYTFmYTE4ZWNmYjYzZDg1NTE1MjllZjA5MmU5Mzk2MWZiNTA0NmUxMjY0YjM3ZTg3MWZjMDFkYjEifQ"
         }
       ]
     },
@@ -17,7 +17,7 @@
       "statement": "make test runs go test -race -v ./..., make test-detector runs cargo test --manifest-path detector/Cargo.toml, and make vet runs go vet ./... .",
       "evidence": [
         {
-          "resource": "repo://Makefile#L25-L33",
+          "resource": "repo://Makefile#L37-L45",
           "version": "repo-lines-v1:sha256:41c7a1fbc832165e0919fe7309c935b2f401f49bb484f4a824957d86430ac2f6:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDAwN2I1MTE4ODQ1MWRiMzc5M2FlMjRlYTE3OTQ4NTgzNjcyZWM1NTE0MmFmYWI5NWYzMTQxM2RmMTFkNWI5ZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2QxMzU4Y2IyNjBkNTdhNTY1ZDQzODc0NmE2YmVjYmQxNjBhNDNjMTNjMTAxOTA5MWU0NGQ4NTA0YzgzNDE1ZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTk0NzA2OTcxMTJlM2U4ZDQxY2E4YjljY2E1OWQ4YmE0ZWI4ZTU4MjJlYTRmYjJjNDVjNzE1NzMzNjhhYWExZSJ9"
         }
       ]
@@ -28,7 +28,7 @@
       "evidence": [
         {
           "resource": "repo://detector/Cargo.toml#L1-L22",
-          "version": "repo-lines-v1:sha256:bf3d326eaff4825b99566c3cc4e9d892855b2be561a427a458eaac7913de0a2e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhhM2NkNWE4MWIzZjlhNjIxYWE0OTNkOTBjNDVmNDJhYjU3MWQ0ZTQyYjhhZTVhZmYzNTFjYjBhMDJkMDZkODIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI5ZDVjMTY3MzQ1ZjZjMDA5ZjUyNDVhY2M3N2RhY2NiZDc0YTIyYzc3YzFkYjViZjQwN2FjZmM5NDMxMzMzOGIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "version": "repo-lines-v1:sha256:173bc6227dc5ad849478a12f316b98793d3493a0d5c5d497b107bb8062890cb3:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhhM2NkNWE4MWIzZjlhNjIxYWE0OTNkOTBjNDVmNDJhYjU3MWQ0ZTQyYjhhZTVhZmYzNTFjYjBhMDJkMDZkODIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI5ZDVjMTY3MzQ1ZjZjMDA5ZjUyNDVhY2M3N2RhY2NiZDc0YTIyYzc3YzFkYjViZjQwN2FjZmM5NDMxMzMzOGIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         },
         {
           "resource": "repo://go.mod#L1-L15",
@@ -46,7 +46,7 @@
         },
         {
           "resource": "repo://internal/daemon/security_bench_test.go",
-          "version": "repo-file-v1:sha256:c98563160b8a9d99e549d6b2f6c7c00ca580ccaf1b04b1ad257ab8723771f73b"
+          "version": "repo-file-v1:sha256:0d7ac6ab75a9823b07af16cb31c99d2d893ed1ecdb7f9fcd745dc41551b5beb5"
         },
         {
           "resource": "repo://internal/interceptor/policy_test.go",
@@ -54,7 +54,7 @@
         },
         {
           "resource": "repo://internal/sandbox/sandbox_linux_test.go",
-          "version": "repo-file-v1:sha256:e242973acd9a92af369ef090f162b824fc297e57c3f110183710a1526a24727e"
+          "version": "repo-file-v1:sha256:b6eb95a1a92d71b0ac218df111b668df7498fa97e3328905c4bc20e70924a7bb"
         },
         {
           "resource": "repo://internal/secrets/vault_test.go",
@@ -86,7 +86,7 @@
         },
         {
           "resource": "repo://internal/version/version.go#L1-L34",
-          "version": "repo-lines-v1:sha256:b6164302f69dc0c4fbb1bb7869bbe59e9ea79c1e05a2a5764a5aed633d395888:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFhYWNlOTQyY2U1N2E4NGVmZTFhMjk4MTBkNmQzNWE0OTlhMDBlNGViODg4M2FmNmQ1MDlhMDEyMGUxNGFkYWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+          "version": "repo-lines-v1:sha256:5fc026f275f83408288e00ce9fa2a2e2073fc5e82301aeecb6fb9757a9daf267:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFhYWNlOTQyY2U1N2E4NGVmZTFhMjk4MTBkNmQzNWE0OTlhMDBlNGViODg4M2FmNmQ1MDlhMDEyMGUxNGFkYWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
         }
       ]
     },
@@ -117,10 +117,34 @@
           "version": "repo-lines-v1:sha256:d49d0879f2a5e300f5c384e32e7f7cc3719cab7e401c90e3d09036854b1eb843:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDQ5ZDA4NzlmMmE1ZTMwMGY1YzM4NGUzMmU3ZjdjYzM3MTljYWI3ZTQwMWM5MGUzZDA5MDM2ODU0YjFlYjg0MyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDQ5ZDA4NzlmMmE1ZTMwMGY1YzM4NGUzMmU3ZjdjYzM3MTljYWI3ZTQwMWM5MGUzZDA5MDM2ODU0YjFlYjg0MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZjM1ZTg4NTlkNWU4ZTcwMGEwMTg2YTI1NWEzYmFkNGY3MzhmOTBjNjExODZlZTk5M2FiOTU2NTZmYzk4NTFlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmZlMmQ3NTNiNGVjYzdiZTI1MzQ3OGY4ZDVhYzFmYjc1ZjJkMmQ4ZmExODM5MTA3NTBhMzU3YjU0MWQwYzI2NCJ9"
         }
       ]
+    },
+    {
+      "id": "claim_ee380b24056141b1b3180722be3fa61e",
+      "statement": "make release-tarball and .github/workflows/release.yml package outpost, outpost-detector, deploy/systemd/outpost.service, README.md, and LICENSE into a linux/amd64 tarball with SHA256SUMS after running go vet, race-enabled Go unit tests, and cargo test.",
+      "evidence": [
+        {
+          "resource": "repo://.github/workflows/release.yml#L1-L45",
+          "version": "repo-lines-v1:sha256:52933ce835a1c62ad3876ac952ea989de6604a18f2fe174275004838d7429337:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEyZWVmOTAzMGQwYzcwMjkwMTBjNDYzNTY4OWY1ODMyOGQxMDllNmE4NWVkMWE5MjQ1YjIwZjM5NTViN2RiMzkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0NWJkMzljMTdjODg1ZmE2ZjNmYjkxNDc3ZjMyMzRlY2Y5ZDRlYTI2ZTVhMzM0NmIzMTdlZWE0YWUwOGQ1ZmEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://Makefile#L25-L35",
+          "version": "repo-lines-v1:sha256:6792190b81f17ec71a90a304bfb55d8813d649c5f180406eb3a2e0e7707e8d98:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImIyYzJhMDE4YzcxNjA1MzMwMDZiMTNmZWI5ZDE5YTVlYThiYmZkMTcxOTFlZTRiNDQ2ODZiNTFmMWVhMzVlMTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVlZDNiOTA2OGFiMDc5YjAzNGE1M2IxODdlODc0ZmNhMzA5M2Y0ODNiOGZhNWIyYzQ3NjA5NzYzOTJmYWZmYTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNkMTM1OGNiMjYwZDU3YTU2NWQ0Mzg3NDZhNmJlY2JkMTYwYTQzYzEzYzEwMTkwOTFlNDRkODUwNGM4MzQxNWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImI2NWJmMjI4NWJmZTQ4YTQwYmNlZTk2YTFhNWQ2ZGVhMjQ0ZjE1ZGJjM2U4YjFkZGQ5NjAwNTdiYjlkYzM0MWEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_7a0aec0bcb1a4938bcb87a6bde547d67",
+      "statement": "The test/e2e suite uses multi-persona TestMain shims for outpost-detector, __mock-mcp-stdio, and __sandbox-exec to exercise Tier-1 and Tier-2 gateway and CLI flows end-to-end.",
+      "evidence": [
+        {
+          "resource": "repo://test/e2e/helpers_test.go#L59-L80",
+          "version": "repo-lines-v1:sha256:91dbd4bb808f35c6ded011ca356c228befe909ad5ef87bd800af88c4618b58b4:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZjNmRkNTc0MDQ0M2JlOWMyMDRmZDE4MTRjYjZhZTJkMDMxNzQ3MzYzOWJhM2NiNmFhMDM4YWFjYmMwNDYzMjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZlM2Q4MzMwMzFiZTE4Yjk3YzQ3MzIzMzc4ZWRjMTNmZThiYmEzMDNkOTc2YjZlMjc5MzZlM2UzNDY5ZTZkNGYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVlZmVkNjNhYzM3M2NlZjUzNTY5OWUzOTRiZjcxMTc4ZDExYmU5NmMwYmU1ODBlZTA5MjZhZmE5YWJkYzRkYmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImI2NDA1YjE2MmFjMGE4MjlhNTI1MjU5MTBlNGE0NzVhNmQ4OWJiNzhmODBmN2I0N2UxOThiYWUxNDM2N2RkYjYifQ"
+        }
+      ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-12-03T06:34:42.962Z"
+    "at": "2026-12-07T06:24:39.763Z"
   }
 }

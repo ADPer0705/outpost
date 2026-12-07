@@ -1,11 +1,11 @@
 ---
 type: architecture
 title: Runtime model, concurrency and shutdown
-description: Goroutines, lock hierarchy, channel backpressure, child process groups (upstream stdio, egress proxy, ONNX detector), hot-reload semantics, and safe shutdown ordering in Outpost v2.0.0.
+description: Goroutines, lock hierarchy, channel backpressure, child process groups (upstream stdio, egress proxy, ONNX detector), hot-reload semantics, and safe shutdown ordering in Outpost v2.1.0.
 tags: [concurrency, goroutines, shutdown, signals, mutex, backpressure]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:27:03.711Z
 sources:
   - id: openwiki-source-f42f58941c9d73aeae96953f
     resource: repo://internal/audit/audit.go
@@ -19,7 +19,7 @@ sources:
     resource: repo://internal/supervisor/supervisor.go
   - id: openwiki-source-1dca73cf8a97dfdf27dd85c2
     resource: repo://internal/transport/http.go
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+generated: { by: "antigravity", at: "2026-12-07T06:27:03.711Z" }
 ---
 
 # Runtime model, concurrency and shutdown
@@ -76,6 +76,16 @@ Key concurrency invariants:
 - **Bounded memory & backpressure:** `audit.Logger` drops events quietly when the 256-slot channel is full (`209-221`) and skips slow tail subscribers beyond 64 queued items (`253-273`); `taint.Store` & `session.Manager` evict sessions idle >30m; `ratelimit.Limiter` sweeps expired keys and evicts the oldest loop entry when map size reaches `8192`.
 
 ## Shutdown ordering
+
+```mermaid
+flowchart TD
+  Sig["SIGINT / SIGTERM"] --> Cancel["1. cancelRun & stop SIGHUP watcher"]
+  Cancel --> HTTP["2. mcpServer.Shutdown(5s)\nDrain HTTP & HITL waiters"]
+  HTTP --> Sup["3. supervisor.StopAll()\nClose upstreams & egress proxies"]
+  Sup --> Det["4. detectorSvc.Close()\nGraceful shutdown RPC / SIGKILL pgid"]
+  Det --> Ctrl["5. ctrlServer.Shutdown(5s)\nUnlink admin.sock"]
+  Ctrl --> Audit["6. auditLog.Close()\nsendMu lock -> drain signer & OTLP -> close file"]
+```
 
 ```
 SIGINT / SIGTERM

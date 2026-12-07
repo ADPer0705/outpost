@@ -14,3 +14,8 @@ This repository has a generated `openwiki/` evidence index. It is optional just-
 Use the repository's documented maintenance process to refresh generated pages after source changes. Check its configuration and completed runs before relying on automatic updates. Do not hand-edit generated OpenWiki pages unless explicitly asked; prefer updating source code/docs and letting OpenWiki regenerate.
 
 <!-- OPENWIKI:END -->
+
+## Frontend & Wiki Design Contract
+
+All wiki UI, stylesheets, and frontend components in `site/` follow [DESIGN.md](DESIGN.md) (Hallmark Cobalt design system, `Familjen Grotesk` / `IBM Plex Sans` / `JetBrains Mono`, light/dark Cobalt tokens, and zero-slop Floor rules).
+

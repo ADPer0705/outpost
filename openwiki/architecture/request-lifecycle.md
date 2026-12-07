@@ -1,11 +1,11 @@
 ---
 type: architecture
 title: Request lifecycle
-description: Step-by-step path of a POST /mcp call in Outpost v2.0.0 through Host/Origin validation, bearer auth, strict JSON-RPC parsing, session binding, lazy TOFU discovery, forward pipeline, HITL suspend/resume, upstream execution, reverse onion sanitization/DLP/taint, and Ed25519 audit recording.
+description: Step-by-step path of a POST /mcp call in Outpost v2.1.0 through Host/Origin validation, bearer auth, strict JSON-RPC parsing, session binding, lazy TOFU discovery, forward pipeline, HITL suspend/resume, upstream execution, reverse onion sanitization/DLP/taint, and Ed25519 audit recording.
 tags: [request-flow, jsonrpc, middleware, mcp, sequence, hitl, tofu, dlp]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:27:03.711Z
 sources:
   - id: openwiki-source-4a8f7707a363504d88814b7a
     resource: repo://internal/cli/client.go
@@ -19,14 +19,48 @@ sources:
     resource: repo://internal/supervisor/supervisor.go
   - id: openwiki-source-1dca73cf8a97dfdf27dd85c2
     resource: repo://internal/transport/http.go
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+generated: { by: "antigravity", at: "2026-12-07T06:27:03.711Z" }
 ---
 
 # Request lifecycle
 
-Every MCP request enters via `POST /mcp` (`GET /mcp` returns `405 Method Not Allowed` with `Allow: POST` after Host/Origin validation; `GET /healthz` returns `{"ok":true}`). This page traces a call end-to-end across Outpost v2.0.0 and catalogs every early-return and block branch.
+Every MCP request enters via `POST /mcp` (`GET /mcp` returns `405 Method Not Allowed` with `Allow: POST` after Host/Origin validation; `GET /healthz` returns `{"ok":true}`). This page traces a call end-to-end across Outpost v2.1.0 and catalogs every early-return and block branch.
 
 ## Sequence
+
+<!-- openwiki: mermaid parse failed and this diagram was converted to a text fence so it does not break rendering. Fix the diagram source and restore the mermaid fence. Parser error: Heuristic: an unescaped angle bracket inside a label breaks rendering; rephrase the label. -->
+```text
+sequenceDiagram
+  autonumber
+  participant Agent
+  participant Ingress as internal/ingress
+  participant Mux as internal/multiplexer
+  participant Guard as discovery + pipeline
+  participant HITL as hitl.Gate
+  participant Sup as supervisor / transport
+
+  Agent->>Ingress: POST /mcp (Bearer + Mcp-Session-Id)
+  Ingress->>Ingress: ValidateHostAndOrigin, Bearer SHA-256, MaxBytesReader
+  Ingress->>Ingress: ParseStrictJSONRPC, bind session, Traceparent
+  Ingress->>Mux: HandleMessage(clientID, raw)
+  Mux->>Guard: LookupTool / lazy syncUpstreamTools (Sanitize + Compile + TOFU)
+  Mux->>Guard: RunRequest (ratelimit -> policy -> arg -> taint -> session)
+  Guard-->>Mux: Decision (Allow | Mutate | Suspend | Deny)
+  alt ActionSuspend
+    Mux->>HITL: WaitApproval (admin.sock / TOTP)
+    HITL-->>Mux: Approve / Deny (-32013)
+  end
+  alt Idempotency cache hit
+    Mux->>Guard: RunResponse (cached payload)
+  else Forward to upstream
+    Mux->>Sup: acquireSession -> ensureInitialized -> roundTripWithRetry
+    Sup-->>Mux: upstream JSON-RPC response
+    Mux->>Guard: RunResponse (sanitizer -> dlp -> session -> taint -> ratelimit)
+  end
+  Mux->>Mux: recordAudit (Ed25519 hash-chained event)
+  Mux-->>Ingress: JSON-RPC 2.0 response
+  Ingress-->>Agent: HTTP 200 (or 202 for allowed notifications)
+```
 
 ```
 Agent             ingress              multiplexer       discovery/pipeline      hitl.Gate     supervisor/transport
@@ -139,6 +173,7 @@ Otherwise it dispatches by method:
 ## See also
 
 - [Architecture overview](overview.md) — package layering and pipeline assembly.
+- [Security Model & Threat Architecture](security-model.md) — trust boundaries, IFC lattice, and cryptographic invariants.
 - [HTTP ingress](../components/ingress.md) — strict validation and session binding.
 - [Argument inspection, rate limits and DLP](../components/inspection-and-dlp.md) — pre/post filter internals.
 - [Error codes](../reference/errors.md) — consolidated error code reference.

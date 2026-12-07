@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://outpost.dearanayji.rocks/sitemap-index.xml

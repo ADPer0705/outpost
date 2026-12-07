@@ -1,7 +1,7 @@
 ---
 type: quickstart
 title: Quickstart
-description: End-to-end setup for Outpost from building binaries to initializing vault/signing keys, running strict preflight checks, issuing MCP requests, handling HITL approvals, and verifying signed audit chains, with a task-routing index including the OpenCode tutorial.
+description: End-to-end setup for Outpost v2.1.0 from GitHub Release installer or source build to initializing vault/signing keys, running strict preflight checks, issuing MCP requests, handling HITL approvals, and verifying signed audit chains, with a task-routing index.
 tags:
   - quickstart
   - tutorial
@@ -12,7 +12,7 @@ tags:
   - opencode
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:27:03.711Z
 sources:
   - id: openwiki-source-c668ab2b8ba91e0384027acd
     resource: repo://internal/cli/audit.go
@@ -30,27 +30,43 @@ sources:
     resource: repo://internal/multiplexer/multiplexer.go
   - id: openwiki-source-7156667619b20e53a03289b1
     resource: repo://internal/supervisor/supervisor.go
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+  - id: openwiki-source-23775c3de52f3ab95a13cb8b
+    resource: repo://README.md
+  - id: openwiki-source-f67ccd6238b9d912c309c7c5
+    resource: repo://scripts/install.sh
+generated: { by: "antigravity", at: "2026-12-07T06:27:03.711Z" }
 ---
 
 # Quickstart
 
 Get Outpost running in under five minutes—sandboxing MCP servers, isolating credentials, pinning tool schemas with TOFU, and signing tamper-evident audit trails.
 
-## 1. Build binaries (`outpost` & optional `outpost-detector`)
+## 1. Install binaries (`outpost` & optional `outpost-detector`)
+
+### Option A: GitHub Release installer (recommended on Linux `x86_64`)
+
+Installs SHA-256-verified `outpost` and `outpost-detector` into `~/.local/bin` (pass `--with-systemd` to also install `outpost.service`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/scripts/install.sh | sh
+```
+
+### Option B: Build from source (Go 1.26+ / Rust 1.85+)
 
 ```bash
 make build
 make install   # installs ./outpost into ~/.local/bin
 ```
 
-To enable Tier-2 ONNX semantic taint and prompt-injection detection:
+To enable Tier-2 ONNX semantic taint and prompt-injection detection from source or after release installation:
 
 ```bash
 make build-detector
 make install
 outpost models pull --variant int8
 ```
+
+See [Installation and Releases](guides/installation-and-releases.md) for `OUTPOST_VERSION`, `INSTALL_DIR`, and manual tarball verification.
 
 ## 2. Initialize configuration, vault, and audit signing keys
 
@@ -115,8 +131,10 @@ A suspended `tools/call` emits a `SUSPEND` event before blocking on HITL, follow
 
 | Task | Guide / Component |
 | --- | --- |
+| Install release binaries, systemd service, or build from source | [Installation and Releases](guides/installation-and-releases.md) |
 | Connect OpenCode to Outpost (`opencode.json`, approvals, TOFU, session resets) | [Using Outpost with OpenCode](guides/opencode-tutorial.md) |
 | Overall daemon architecture & request lifecycle | [Overview](architecture/overview.md), [Request lifecycle](architecture/request-lifecycle.md), [Runtime model](architecture/runtime-model.md) |
+| Threat model, trust boundaries & cryptographic guarantees | [Security Model & Threat Architecture](architecture/security-model.md) |
 | HTTP ingress, Host/Origin checks & sessions | [HTTP ingress](components/ingress.md), [HTTP API reference](reference/http-api.md) |
 | Policy rules, `max_tier` & pipeline order | [Authorization and policy](components/authorization.md) |
 | Unicode sanitization, schema compiler & TOFU | [Discovery sanitization, risk compiler and TOFU](components/discovery-and-tofu.md) |
@@ -126,4 +144,4 @@ A suspended `tools/call` emits a `SUSPEND` event before blocking on HITL, follow
 | Bubblewrap, seccomp, Landlock & egress proxy | [Kernel sandbox and egress proxy](components/sandbox-and-egress.md) |
 | Vault encryption, OAuth 2.1 broker & dialer | [Secrets vault](components/secrets-vault.md), [Upstream transports and OAuth broker](components/transport.md) |
 | Control socket, audit logs & OTLP traces | [Control plane](components/control-plane.md), [Audit and telemetry](components/audit-and-telemetry.md), [Supervisor](components/supervisor.md) |
-| Config schema, operations, CLI & errors | [Configuration reference](guides/configuration.md), [Operations](guides/operations.md), [CLI reference](reference/cli.md), [Error codes](reference/errors.md) |
+| Config schema, operations, CLI, errors & glossary | [Configuration reference](guides/configuration.md), [Operations](guides/operations.md), [CLI reference](reference/cli.md), [Error codes](reference/errors.md), [Glossary](reference/glossary.md) |

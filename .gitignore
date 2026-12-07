@@ -14,3 +14,10 @@ audit.jsonl
 
 # misc
 /docs/misc/
+
+# Wiki static site build artifacts
+/site/node_modules/
+/site/dist/
+/site/.astro/
+/.hallmark/
+

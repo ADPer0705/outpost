@@ -5,7 +5,7 @@ description: Non-blocking hash-chained Ed25519 JSONL audit logger, in-memory 100
 tags: [audit, telemetry, otlp, ed25519, logging, tracing]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:27:03.711Z
 sources:
   - id: openwiki-source-f42f58941c9d73aeae96953f
     resource: repo://internal/audit/audit.go
@@ -23,7 +23,7 @@ sources:
     resource: repo://internal/multiplexer/multiplexer.go
   - id: openwiki-source-6ae57f54e129dbd55b7d47f7
     resource: repo://internal/sandbox/egress_proxy.go
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+generated: { by: "antigravity", at: "2026-12-07T06:27:03.711Z" }
 ---
 
 # Audit and telemetry
@@ -32,7 +32,7 @@ generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
 
 ## Which operations are audited
 
-In Outpost v2.0.0, audit events are emitted across all five enforcement boundaries:
+In Outpost v2.1.0, audit events are emitted across all five enforcement boundaries:
 
 | Origin | Method / Action | Verdicts emitted | Trigger | Source |
 | --- | --- | --- | --- | --- |

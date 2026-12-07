@@ -1,0 +1,135 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import AsciiField from "../components/AsciiField.astro";
+import HairlineGate from "../components/HairlineGate.astro";
+import { getAllWikiPages, getNavGroups } from "../lib/wiki";
+
+const pages = await getAllWikiPages();
+const navGroups = getNavGroups(pages);
+
+const pipelineStages = [
+  { idx: "01", name: "ratelimit", desc: "Per-(client, tool) token buckets, loop breaker & TIER_1+ idempotency", code: "-32014", href: "/components/inspection-and-dlp/" },
+  { idx: "02", name: "policy", desc: "Deny-by-default glob rules and fail-closed max_tier enforcement", code: "-32001", href: "/components/authorization/" },
+  { idx: "03", name: "arg_inspector", desc: "Multi-encoding unwrap against traversal, SSRF, SQL DDL & shell", code: "-32011", href: "/components/inspection-and-dlp/" },
+  { idx: "04", name: "taint", desc: "Entity, Salami, Winnowing shingle & ONNX MaxSim exfil detection", code: "-32012", href: "/components/taint-and-session-risk/" },
+  { idx: "05", name: "session_fsm", desc: "Lethal Trifecta gate and monotonic session risk state machine", code: "SUSPEND", href: "/components/taint-and-session-risk/" },
+  { idx: "06", name: "dlp", desc: "Vault Aho-Corasick, regex & entropy scrubbing with byte caps", code: "-32004", href: "/components/inspection-and-dlp/" },
+  { idx: "07", name: "sanitizer", desc: "Unicode tag, bidi, zero-width & ANSI escape stripping", code: "MUTATE", href: "/components/discovery-and-tofu/" },
+];
+
+const installCmd = "curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/scripts/install.sh | sh";
+---
+
+<BaseLayout
+  title="Outpost"
+  description="Zero-trust MCP security gateway and kernel sandbox documentation for Outpost v2.1.0."
+  canonicalPath="/"
+  navGroups={navGroups}
+>
+  <section class="hero">
+    <AsciiField />
+    <div class="container hero-grid">
+      <div class="hero-copy">
+        <h1>Zero-trust firewall for every MCP call.</h1>
+        <p class="lead">
+          Sandbox stdio servers, pin schemas with TOFU, inspect arguments, and sign audits.
+        </p>
+        <div class="hero-actions">
+          <a href="/quickstart/" class="key key--primary">Read Quickstart</a>
+          <a href="/architecture/security-model/" class="key">Security Model</a>
+        </div>
+        <div class="install-chip cut-sm">
+          <code>{installCmd}</code>
+          <button type="button" class="key key--sm" data-copy-text={installCmd} aria-label="Copy install command">Copy</button>
+        </div>
+      </div>
+
+      <div class="hero-panel cut" aria-label="Outpost enforcement decisions">
+        <div class="hero-panel-head">
+          <span>POST /mcp · Streamable HTTP</span>
+          <span>v2.1.0</span>
+        </div>
+        <div class="trace-list">
+          <div class="trace-row">
+            <span>tools/list</span>
+            <span>github__search_code · TOFU sha256 verified</span>
+            <span class="verdict verdict--allow">ALLOW</span>
+          </div>
+          <div class="trace-row">
+            <span>tools/call</span>
+            <span>fs__read_file · bwrap + seccomp + Landlock</span>
+            <span class="verdict verdict--allow">ALLOW</span>
+          </div>
+          <div class="trace-row">
+            <span>tools/call</span>
+            <span>db__drop_table · TIER_3_DESTRUCTIVE + TOTP</span>
+            <span class="verdict verdict--suspend">SUSPEND</span>
+          </div>
+          <div class="trace-row">
+            <span>tools/call</span>
+            <span>docs__fetch · arg_inspector SSRF 169.254.169.254</span>
+            <span class="verdict verdict--deny">-32011</span>
+          </div>
+          <div class="trace-row">
+            <span>tools/list</span>
+            <span>slack__post_message · RFC 8785 JCS pin mutated</span>
+            <span class="verdict verdict--deny">-32010</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section-band section-band--tinted">
+    <div class="container">
+      <div class="section-head">
+        <h2>Seven-stage onion pipeline</h2>
+        <p>Forward request checks fail closed on deny; reverse response checks sanitize and scrub before returning to agents.</p>
+      </div>
+
+      <div class="pipeline-showcase">
+        <div class="pipeline-list">
+          {pipelineStages.map((s) => (
+            <a href={s.href} class="pipeline-item">
+              <span class="pipeline-idx">{s.idx}</span>
+              <div>
+                <span class="pipeline-name">{s.name}</span>
+                <span class="pipeline-desc">{s.desc}</span>
+              </div>
+              <span class="pipeline-code">{s.code}</span>
+            </a>
+          ))}
+        </div>
+
+        <HairlineGate />
+      </div>
+    </div>
+  </section>
+
+  <section class="section-band">
+    <div class="container">
+      <div class="section-head">
+        <h2>Documentation index</h2>
+        <p>Every guide, architecture diagram, subsystem contract, and CLI reference verified against Outpost v2.1.0 source.</p>
+      </div>
+
+      <div class="ledger-groups">
+        {navGroups.map((group) => (
+          <div class="ledger-group">
+            <h3>{group.label}</h3>
+            <ul class="ledger-list">
+              {group.items.map((item) => (
+                <li>
+                  <a href={item.url} class="ledger-link ledger-link--compact">
+                    <span class="ledger-title">{item.title}</span>
+                    <span class="ledger-route">{item.url}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+</BaseLayout>

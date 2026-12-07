@@ -1,0 +1,19 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout title="Page not found" canonicalPath="/404/">
+  <section class="section-band">
+    <div class="container" style="max-width:44rem;padding-block:var(--space-2xl);">
+      <h1>404 · Page not found</h1>
+      <p class="lead" style="margin-top:var(--space-md);color:var(--color-ink-2);">
+        The documentation page you requested does not exist or moved during the v2.1.0 wiki refresh.
+      </p>
+      <div class="hero-actions" style="margin-top:var(--space-lg);">
+        <a href="/" class="key key--primary">Return to Wiki Home</a>
+        <a href="/quickstart/" class="key">Open Quickstart</a>
+        <button type="button" class="key" data-open-search>Search Docs</button>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

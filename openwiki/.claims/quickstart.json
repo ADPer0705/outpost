@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:1e8a766fb2293850ffa1c5fd9b3289dce429cd65a1b89fc314a9f8a66cafb007",
+  "pageVersion": "sha256:dcbca8e2f2807e8431b7d4e4a23d03ad959bd59545530e3bcdea7df2f6892c79",
   "claims": [
     {
       "id": "claim_b5cff853d58d4583b574703f776e4201",
@@ -77,10 +77,24 @@
           "version": "repo-lines-v1:sha256:dd85e4d206061a13275ccd3a9bf378975cd2fb81f69a9f373cb8df361960e3a1:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUwLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI5MGQ5ZmU5NzY2NjA1NWQzZTFiYjM3YWY0MDc1ZjM1NTM5YTlhZjJlODNiYmUwOWZjOTA5OGI1MDViM2FjMmMzIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI1M2NhZWI1YWJkNTUxMWYyY2ExYTBmOThmMjM3NjNmZTViYjAyYTgwMWY5YzhlZmZhYjQ5YzE1NTFiOWI4MWY1IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI0NDkzMzVmMzlmMWM2ODE0MmVhOTcyMzQ4MjI3ODE2NjVlZTViZjgzZDg1NGRiY2NlYzg4YTBmOTBjMDc4Y2MzIn0"
         }
       ]
+    },
+    {
+      "id": "claim_4a8454150e784ec0aea0306cb62631f2",
+      "statement": "Outpost v2.1.0 provides scripts/install.sh as the recommended GitHub Release installer for Linux x86_64/amd64, verifying SHA256SUMS and installing outpost, outpost-detector, and optional outpost.service.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L77-L92",
+          "version": "repo-lines-v1:sha256:63dd28660cda4312ebd4ee3bffa3fedf84954730efc18616eea0a480c2ab43f3:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVjNmRlOTA4MmI3ODI4NDAyOGVmNTBkZjZmNTk0Yzk1YTkxNjc2ODdmMDc4MmZiNjhhOWYyNTAyNWIyMDdiZTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjNlNjllNWIwODRmYmQxZDQ2NDM4M2MxMTAyNDE0NmY2MTg1ZDNlZGFlOGUxODFkMjBjNDJiOTQ5ZWIwZDMyN2EiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJlMzc2NzA4MzZmOWEzYjQ4NzJlY2Q2MGM4ZGY2MTg5YmExMmRjZWUwYzg3ODJjNmRmNTZlMzcyMzNmMjdjNDQifQ"
+        },
+        {
+          "resource": "repo://scripts/install.sh#L1-L119",
+          "version": "repo-lines-v1:sha256:69a5410140afc0f6a00f3f9514aa17c22b31f22eab0a59195243de5cf232c5e0:eyJzZWxlY3RlZExpbmVDb3VudCI6MTE5LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJhODA3NmQzZDI4ZDIxZTAyMDEyYjIwZWFmN2RiZjc1NDA5YTYyNzcxMzQ0MzkwMjVmMjgyZTM2OGUzMzA1YWJmIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0ZmYyM2MyN2UyNmJiYTAzMTc5NDJjM2M5ZjZjYjcxOTRjNWZkY2NiMGRjOWJmNGU1YjQwYzk3MjE2ZDg0YWMwIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        }
+      ]
     }
   ],
   "verification": {
     "by": "openwiki/0.9.0",
-    "at": "2026-12-03T06:34:42.962Z"
+    "at": "2026-12-07T06:27:03.711Z"
   }
 }

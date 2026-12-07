@@ -1,12 +1,14 @@
 ---
 type: guide
 title: Development Guide
-description: Repository layout, minimal Go 1.26 and Rust Cargo dependencies, build and test targets, cross-OS vet checks, kernel sandbox TestMain shims, and interceptor extension seams.
+description: Repository layout, minimal Go 1.26 and Rust Cargo dependencies, build, release, and test targets, cross-OS vet checks, kernel sandbox TestMain shims, Tier-1/Tier-2 E2E suites, and interceptor extension seams.
 tags: [development, build, testing, go, rust, makefile, architecture]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:24:39.763Z
 sources:
+  - id: openwiki-source-4d1d392666be6dfdd7a91a2e
+    resource: repo://.github/workflows/release.yml
   - id: openwiki-source-d400b1fe446549f592471058
     resource: repo://detector/Cargo.toml
   - id: openwiki-source-34e1df5edf39d6a04c25e64d
@@ -37,37 +39,41 @@ sources:
     resource: repo://internal/version/version.go
   - id: openwiki-source-012f2c78e3b1446dfc35803f
     resource: repo://Makefile
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+  - id: openwiki-source-d70b928d9310e709d28e84f1
+    resource: repo://test/e2e/helpers_test.go
+generated: { by: "antigravity", at: "2026-12-07T06:27:03.711Z" }
 ---
 
 # Development Guide
 
-Outpost v2.0.0 comprises a lean Go daemon (`./outpost`, zero CGO) and an optional Rust ONNX inference worker (`detector/target/release/outpost-detector`).
+Outpost v2.1.0 comprises a lean Go daemon (`./outpost`, zero CGO) and an optional Rust ONNX inference worker (`detector/target/release/outpost-detector`).
 
 ## Toolchains and minimal dependency footprint
 
 - **Go module ([`go.mod`](../../go.mod#L1-L15)):** Targets `go 1.26.8` with four direct dependencies: `github.com/spf13/cobra`, `golang.org/x/sys` (seccomp/Landlock/rlimit syscalls), `golang.org/x/time` (token-bucket rate limiter), and `gopkg.in/yaml.v3`, plus two indirect Cobra dependencies (`mousetrap`, `pflag`).
 - **Rust detector crate ([`detector/Cargo.toml`](../../detector/Cargo.toml#L1-L22)):** Rust `2024` edition depending on `ort` (`=2.0.0-rc.15`), `tokenizers`, `serde`, and `serde_json`, compiled with release stripping and thin LTO (`profile.release`).
 
-## Build, install, and verification workflow
+## Build, install, release, and verification workflow
 
-[`Makefile`](../../Makefile#L1-L44) defines the standard build and test entrypoints:
+[`Makefile`](../../Makefile#L1-L56) and [`.github/workflows/release.yml`](../../.github/workflows/release.yml#L1-L45) define the standard build, packaging, and test entrypoints:
 
 | Target | Command | Output / Purpose | Source |
 | --- | --- | --- | --- |
-| `make build` | `go build -trimpath -ldflags ... -o outpost ./cmd/outpost` | Builds `./outpost` injecting `internal/version.Version` (`2.0.0`) and git `Commit` | [Makefile#L1-L16](../../Makefile#L1-L16) |
+| `make build` | `go build -trimpath -ldflags ... -o outpost ./cmd/outpost` | Builds `./outpost` injecting `internal/version.Version` (`2.1.0`) and git `Commit` | [Makefile#L1-L16](../../Makefile#L1-L16) |
 | `make build-detector` | `cargo build --release --manifest-path detector/Cargo.toml` | Produces `detector/target/release/outpost-detector` | [Makefile#L18-L19](../../Makefile#L18-L19) |
 | `make install` | `install -Dm755 ...` | Installs `outpost` (and `outpost-detector` if built) to `~/.local/bin` | [Makefile#L21-L23](../../Makefile#L21-L23) |
-| `make test` | `go test -race -v ./...` | Runs all Go race-enabled suites | [Makefile#L25-L26](../../Makefile#L25-L26) |
-| `make test-detector` | `cargo test --manifest-path detector/Cargo.toml` | Runs Rust unit tests in `detector/src/main.rs` | [Makefile#L28-L29](../../Makefile#L28-L29) |
-| `make vet` | `go vet ./...` | Static analysis (verify cross-platform stubs with `GOOS=darwin GOARCH=arm64 go vet ./...`) | [Makefile#L31-L32](../../Makefile#L31-L32) |
+| `make release-tarball` | `tar -C dist/stage -czf dist/outpost-v...` | Packages `outpost`, `outpost-detector`, `outpost.service`, `README.md`, `LICENSE`, and `dist/SHA256SUMS` | [Makefile#L25-L35](../../Makefile#L25-L35) |
+| `make test` | `go test -race -v ./...` | Runs all Go race-enabled suites | [Makefile#L37-L38](../../Makefile#L37-L38) |
+| `make test-detector` | `cargo test --manifest-path detector/Cargo.toml` | Runs Rust unit tests in `detector/src/main.rs` | [Makefile#L40-L41](../../Makefile#L40-L41) |
+| `make vet` | `go vet ./...` | Static analysis (verify cross-platform stubs with `GOOS=darwin GOARCH=arm64 go vet ./...`) | [Makefile#L43-L44](../../Makefile#L43-L44) |
 
 When verifying changes to Rust inference code, also run `cargo clippy --manifest-path detector/Cargo.toml --no-deps -- -D warnings`. When testing configuration changes, validate with `./outpost preflight --strict -c internal/config/outpost.example.yaml`.
 
 ## Testing kernel containment and full-daemon security
 
 - **In-sandbox `TestMain` shims:** Both [`internal/sandbox/sandbox_linux_test.go`](../../internal/sandbox/sandbox_linux_test.go) and [`internal/daemon/security_bench_test.go`](../../internal/daemon/security_bench_test.go) intercept `os.Args[1] == "__sandbox-exec"` so the `go test` binary itself mounts cleanly at `/.outpost-exec` inside `bwrap` without requiring a prebuilt `./outpost` binary. Kernel sandbox tests skip gracefully if `bwrap` user namespaces or `python3` are unavailable on the runner.
-- **Subsystem coverage:** Unit tests exercise canonicalization, policy `max_tier`/glob ordering ([`policy_test.go`](../../internal/interceptor/policy_test.go)), Vault round-trips and HKDF domain separation ([`vault_test.go`](../../internal/secrets/vault_test.go)), TOFU pins, rate-limit pruning, TOTP replay rejection, SafeDialer/stdio/OAuth transports, and detector timeouts, while `security_bench_test.go` and `test/e2e` verify the full daemon against exploit and benign developer corpora and Rust unit tests verify ONNX windowing, pooling, and softmax edge cases ([`detector/src/main.rs#L972-L1311`](../../detector/src/main.rs#L972-L1311)).
+- **Subsystem & E2E coverage:** Unit tests exercise canonicalization, policy `max_tier`/glob ordering ([`policy_test.go`](../../internal/interceptor/policy_test.go)), Vault round-trips and HKDF domain separation ([`vault_test.go`](../../internal/secrets/vault_test.go)), TOFU pins, rate-limit pruning, TOTP replay rejection, SafeDialer/stdio/OAuth transports, and detector timeouts, while `security_bench_test.go` and the Tier-1/Tier-2 end-to-end suite in [`test/e2e/`](../../test/e2e/helpers_test.go#L1-L80) (using multi-persona `TestMain` shims for `outpost-detector`, `__mock-mcp-stdio`, and `__sandbox-exec`) verify the full daemon against exploit and benign corpora. Rust unit tests verify ONNX windowing, pooling, and softmax edge cases ([`detector/src/main.rs#L972-L1311`](../../detector/src/main.rs#L972-L1311)).
+- **Tag-triggered release pipeline ([`release.yml`](../../.github/workflows/release.yml#L1-L45)):** Pushing a `v*` tag vets Go code, runs `go test -race` across unit packages (excluding `/test/e2e`), runs `cargo test`, builds the `linux/amd64` release tarball with `make release-tarball`, verifies `SHA256SUMS`, and publishes the GitHub Release assets consumed by [`scripts/install.sh`](../../scripts/install.sh).
 
 ## Architecture extension seams
 
@@ -76,5 +82,6 @@ When verifying changes to Rust inference code, also run `cargo clippy --manifest
 
 ## See also
 
+- [Installation & Releases](installation-and-releases.md) — GitHub Release installer, tarballs, and systemd distribution.
 - [Architecture overview](../architecture/overview.md) — package layering and control boundaries.
 - [Configuration reference](configuration.md) — `outpost.yaml` schema for local testing.

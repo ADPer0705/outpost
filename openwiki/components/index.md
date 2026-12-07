@@ -2,7 +2,7 @@
 
 - [Audit and telemetry](audit-and-telemetry.md) - Non-blocking hash-chained Ed25519 JSONL audit logger, in-memory 100-event ring buffer, live NDJSON subscriber fan-out, DLP reason scrubbing, and OTLP/HTTP trace exporter.
 - [Authorization and policy](authorization.md) - Per-client access policy profiles, first-match glob rules, fail-closed BlastRadius max_tier caps, interactive ask prompts, and the multi-interceptor pipeline precedence model.
-- [Config Loader and Preflight](config-loader.md) - YAML configuration loading with KnownFields and Validate, atomic Save/WithLock, path expansion, v2.0.0 security defaults, and pre-boot static security auditing via internal/preflight.
+- [Config Loader and Preflight](config-loader.md) - YAML configuration loading with KnownFields and Validate, atomic Save/WithLock, path expansion, v2.1.0 security defaults, and pre-boot static security auditing via internal/preflight.
 - [Control Plane](control-plane.md) - Unix domain socket HTTP management server with SO_PEERCRED peer verification, 15-method Controller daemon seam, typed control.Client with path escaping, 64 KiB body caps, and NDJSON audit tailing.
 - [Discovery Sanitization, Risk Compiler and TOFU](discovery-and-tofu.md) - Discovery firewall combining invisible Unicode/ANSI stripping, tool-name collision quarantine, adversarial BlastRadius/ExfilSink schema compilation, RFC 8785 canonicalization, and HKDF-HMAC TOFU rug-pull quarantine.
 - [HITL approvals and TOTP](hitl-approvals.md) - Yield-and-resume Human-in-the-Loop approval gate, fail-closed timeout/disconnect defaults, desktop notifications, CLI/socket workflow, and replay-protected RFC 6238 TOTP.

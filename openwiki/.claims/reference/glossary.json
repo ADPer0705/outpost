@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:574e17a584d741f8e28883adfdc6b700f728db2fc8c0ec627ee4f6ca2cd58644",
+  "claims": [
+    {
+      "id": "claim_a1667f5067954753a8b79444abc3a433",
+      "statement": "internal/core defines BlastRadius, DecisionAction, Sensitivity, TrustLevel, and monotonic SessionRiskState (CLEAN, ELEVATED, QUARANTINE) primitives used across the security pipeline.",
+      "evidence": [
+        {
+          "resource": "repo://internal/core/types.go#L26-L202",
+          "version": "repo-lines-v1:sha256:0a676c1a25e2bea6c7fbea02461ef12e661c98d9bdc7b9eff2954084146fcf5c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTc3LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI2OWRkMWRmNTA0ZDM3MTA5ZjY1MTYzZWZlNzBlOWQwN2JmNmFjODc2M2JjMjViODUwY2RkYTkzZWFmMWY5YTNiIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJmYWZiYTA1MjdjMzk1M2M0YjZlMGU1YjU3MzliYTgzNjEyZjgwNTNiY2RjOTQ2NjczMDE5M2NkMWQ1OTBiNDA4IiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI2MTJmZTA4ZDNiYWM0ZWIxZDEwOTZmYTVhNzY1MDJiODBkMzQxMDlmM2Q4NGNjZDQzNjQ3YTA5YTAzNDRlZDI5IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJjMmYwYWQ0Njk5OGE4NzU5NmRmYWY2MTBkMDM0MDZiNDhiZTBhODcxZDJiYTg5NTE4OTY3NzNkZDg1ZjkwNzliIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_851755b0930545969b0c2e7322fed47b",
+      "statement": "internal/taint implements CompactStream normalization for separator-split Salami attacks and AsymmetricMaxSim over 4..36-word clauses for Tier-2 semantic exfiltration checks.",
+      "evidence": [
+        {
+          "resource": "repo://internal/taint/semantic.go#L14-L60",
+          "version": "repo-lines-v1:sha256:eaf3496e598fcc27b97e6748cb884a4bd653c9e304a5205cd8b82222695e59e2:eyJzZWxlY3RlZExpbmVDb3VudCI6NDcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjViNzJkMGNlMjNmOGIxODcxYTJhZGQ5ZGIyMzM5ODMwNzQxMzhjMzE5MzgwN2RiM2MzMTE0ZTgxZjFlMTI1NWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlhYTY4YjEyNjFlNjM5ZTExNmYyZDQ1MTRhMjRiMzI5NWE2YWI1NzhlZTliZmJlYjdmNTIyNTZmOTRiN2Y4ZjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg1NDdkMGY2YzEzMzBlNGIwNDY5OWU0MzUwOWQ1YmU1YzMyNmVhN2NlZjQ4YTU3MGVmNTdhYjBhYmU2NGQ0ODciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY3NDg2ODgwN2MwZDkxZDZiYmFmN2M3MGU1OTYyZTdlZjllZTJhOTg3MDkxZjM1Y2M4NDIzYzBmMGZiNTAwOWEifQ"
+        },
+        {
+          "resource": "repo://internal/taint/shingle.go#L22-L60",
+          "version": "repo-lines-v1:sha256:5d6e4327ed3309c8c166f475abd3a95fb9a9ffc515506ed22eb4c6ed9554eaaf:eyJzZWxlY3RlZExpbmVDb3VudCI6MzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3ZmNjMzFkNWY1ZmVhN2ExZDgwOWI0MTA2YzE4OGFlZDI5YTc1ZGYzOTgxN2NhMTZhNWJmMzQ5ZTVlYTBiMDUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjUyMTRmZWYxZDE5ZmQxNDcxZDlhNTU2MTMyYjdlZmY4ODVlY2NjMWUyYjhkODg4NjRkMjdmMGQ4MjhjMmFiMzEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjgzNDkxMDRkYWM5MzhjMTRkN2ZiZWMzMWJkNjY0NWY3MjVkNjNjYjllNTZhMjU4NGRkZTU0ZDgxNDRkYzdlOTMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_9495b752af3f446b85b0c75521cef38d",
+      "statement": "Outpost pairs CompileTool BlastRadius/ExfilSink/LyingHint classification with TOFU rug-pull quarantine, Lethal Trifecta gating, and replay-protected RFC 6238 TOTP approvals.",
+      "evidence": [
+        {
+          "resource": "repo://internal/compiler/manifest.go#L31-L112",
+          "version": "repo-lines-v1:sha256:754915a8ddbd2ee24cae18ae7266c7587cbc16dc869d13203a5a2e7323229706:eyJzZWxlY3RlZExpbmVDb3VudCI6ODIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk2NDhmZDk5YjQ3NzI5OWJlZGQ5OWE1YTAxMzBkZDEyMGY4NGNiODU1ZTk0NWJmOWY3ZjA5NTg2ZTMwNGE1YzkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjUyMDU5YzE3OGU0Y2NhNzEyNWYzZDk5ODMwMzMzOWZmYTFmZTEzYjk4MDBhMzU1MDhlOTgwYjFlNGZlOTQxNjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFlNjQ2ZGJkOGY0ZTZiNTZkOTAyYzM5YTE5MjBlNjk1MGVmZDIxNGIxODE3NTEyZTI2YmUxYmI1MWUyM2FlZmUifQ"
+        },
+        {
+          "resource": "repo://internal/hitl/totp.go#L18-L120",
+          "version": "repo-lines-v1:sha256:fe33d715cfe6dcd7b4ac71a98065a243ae0fb32f2d0260322eff5a90054f5123:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAzLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJkMGQ5ODZiMGRmN2U5YzQ3YWE3ODJiMDY2MDk0NjliYzhlZWNhNDc2MTJiODM4Y2Y4MjlkZGE0YmNkZGQzMzI5IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI3OWVkZDcyYmE2YjQwMDgzY2U5NTI2OWZhNTZmY2YzYWMxYmQ5ODIyMWFhNjYyMWE2ODNmN2Q1NjMyYmIyMWQ1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJiZjkyNmNjYjc2MTQxMjY4NDFmMDg0ZGM1MmFjYzgzMTEzOTcwNGRiZTM1MTJlMjhmNjZhZWQ4MDQ5YzY0NzcyIn0"
+        },
+        {
+          "resource": "repo://internal/session/state.go#L66-L180",
+          "version": "repo-lines-v1:sha256:c1bef71dc61a4abf165e36f50b048f6bc68e2cb1f635070a753630a1f16b323a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTE1LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIzNmFkNTQ4MTUzNGVhZGJlN2VjOGQ1YTM3ODYyMmRiYmNmZTA4MjMzYzM4YzJjNjA0NGNmNmQ2ZWFlZDFkNDJlIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiJiNjZlYWQ1MzAxZjg4ODFlNTM5MDgwOTc1NmZmMjk2ZTgyMDFjNGI4OTViZDI3NDFkOWFmYWFjZjA3ODRlNjQzIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI0NTM4ODg0M2IyOTM2Yzc0ZWQxMTBjZDlhMjdiZWQ0ZjAzMzg2N2RjNzg1Y2VkNzI0YzJiZTVmOGVhOTNhNGM3IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIwODFiYTQ0N2FiNDliZjdlNmI0ZDA4MzY1NmUwMTEyZjczODllYWY2YTcxNzk3ODBjM2U4YzJkOGI1NGY4ZjA3In0"
+        },
+        {
+          "resource": "repo://internal/tofu/store.go#L23-L120",
+          "version": "repo-lines-v1:sha256:b59d4d489eee7eceb53293a717402fc09b9cd05373c22f9812f8152838a76a6c:eyJzZWxlY3RlZExpbmVDb3VudCI6OTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUxNDU2ZDM5ZjZmYWExMjhmZGQ5NzU3NWY0ZDEwMjk2MWExZDYyNTY2NjczZGE0ZTNiZTk4MGMwM2E3ZTlkMzEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIxN2ZjMjVhY2IzN2I5MTcwYzU4ODRjMzVmNmI2NTA1Nzg1ZjhjZTU2MTI5NDg1NTVjYzQwYjAyOWZmODJhYWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZhMjhmNzFkNzQyZWI1YTk3NzEwYTgwZjE5NzZmYzgzOTcwYWY0YmU2MDgxMTcwYmU3NTc2OTRlMmU0NTIwNDkifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-12-07T06:27:03.711Z"
+  }
+}

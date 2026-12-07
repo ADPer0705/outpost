@@ -1,0 +1,63 @@
+---
+---
+
+<div class="hairline-box cut">
+  <div id="outpost-gate-stage" class="hairline-stage" role="img" aria-label="Seven firewall stages in a perimeter bay; the active gate lifts upright while neighbors part."></div>
+  <div class="hairline-meta">
+    <span>7-stage inspection gate</span>
+    <span class="hairline-read" id="outpost-gate-read">rest</span>
+    <button id="outpost-gate-tour" type="button" class="key key--sm" aria-pressed="false">Play tour</button>
+  </div>
+</div>
+
+<script is:inline src="/vendor/hairline-kernel.js"></script>
+<script is:inline>
+(() => {
+  const stage = document.getElementById("outpost-gate-stage");
+  const readEl = document.getElementById("outpost-gate-read");
+  const tourBtn = document.getElementById("outpost-gate-tour");
+  if (!stage || !readEl || typeof HL === "undefined") return;
+
+  let activeTour = null;
+  window.hairline = (figure) => {
+    stage.setAttribute("data-hairline", figure.name);
+    const svg = HL.mk("svg", { viewBox: "0 0 400 320", "aria-hidden": "true" }, stage);
+    let current = "rest";
+    const read = {
+      get textContent() { return current; },
+      set textContent(v) {
+        current = v == null ? "" : String(v);
+        const stageNames = {
+          "01": "01 · ratelimit",
+          "02": "02 · policy",
+          "03": "03 · arg_inspector",
+          "04": "04 · taint",
+          "05": "05 · session_fsm",
+          "06": "06 · dlp",
+          "07": "07 · sanitizer",
+        };
+        readEl.textContent = stageNames[current] || current;
+      }
+    };
+
+    figure.mount({ stage, svg, read }, 40);
+
+    if (tourBtn) {
+      tourBtn.addEventListener("click", () => {
+        const playing = tourBtn.getAttribute("aria-pressed") === "true";
+        if (playing && activeTour) {
+          activeTour.stop();
+          activeTour = null;
+          tourBtn.setAttribute("aria-pressed", "false");
+          tourBtn.textContent = "Play tour";
+        } else {
+          activeTour = HL.tour(stage, figure.tour || HL.LAP);
+          tourBtn.setAttribute("aria-pressed", "true");
+          tourBtn.textContent = "Stop tour";
+        }
+      });
+    }
+  };
+})();
+</script>
+<script type="module" src="/vendor/outpost-gate.js"></script>

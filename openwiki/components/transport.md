@@ -5,7 +5,7 @@ description: UpstreamTransport contract, stdio+bwrap spawning via cmd.Env and Sa
 tags: [transport, stdio, bwrap, http, sse, ssrf, mtls, oauth]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:27:03.711Z
 sources:
   - id: openwiki-source-38bd236588c2f1109d628493
     resource: repo://internal/broker/oauth.go
@@ -21,12 +21,12 @@ sources:
     resource: repo://internal/transport/stdio.go
   - id: openwiki-source-df69800cf56b071a474dd33b
     resource: repo://internal/transport/transport.go
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+generated: { by: "antigravity", at: "2026-12-07T06:27:03.711Z" }
 ---
 
 # Upstream Transports and OAuth Broker
 
-`internal/transport` manages low-level upstream wire connections behind the six-method [`UpstreamTransport`](../../internal/transport/transport.go#L14-L28) interface (`Start`, `Send`, `Receive`, `Done`, `PID`, `Close`), constructed explicitly via [`transport.Build`](../../internal/transport/factory.go#L16-L25) for `"stdio"` or `"streamable_http"`. In v2.0.0, transports also integrate `SandboxHook` kernel confinement, DNS-pinned anti-SSRF outbound dialing, mTLS, and `internal/broker` OAuth 2.1 credential exchange.
+`internal/transport` manages low-level upstream wire connections behind the six-method [`UpstreamTransport`](../../internal/transport/transport.go#L14-L28) interface (`Start`, `Send`, `Receive`, `Done`, `PID`, `Close`), constructed explicitly via [`transport.Build`](../../internal/transport/factory.go#L16-L25) for `"stdio"` or `"streamable_http"`. In v2.1.0, transports also integrate `SandboxHook` kernel confinement, DNS-pinned anti-SSRF outbound dialing, mTLS, and `internal/broker` OAuth 2.1 credential exchange.
 
 ## Stdio & Bubblewrap transport (`stdio.go`)
 

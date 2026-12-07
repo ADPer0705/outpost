@@ -1,11 +1,11 @@
 ---
 type: component
 title: Config Loader and Preflight
-description: YAML configuration loading with KnownFields and Validate, atomic Save/WithLock, path expansion, v2.0.0 security defaults, and pre-boot static security auditing via internal/preflight.
+description: YAML configuration loading with KnownFields and Validate, atomic Save/WithLock, path expansion, v2.1.0 security defaults, and pre-boot static security auditing via internal/preflight.
 tags: [config, yaml, defaults, preflight, schema]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:27:03.711Z
 sources:
   - id: openwiki-source-0e5641373e8224986d3948bc
     resource: repo://internal/cli/init.go

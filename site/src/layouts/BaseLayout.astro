@@ -1,0 +1,320 @@
+---
+import "../styles/wiki.css";
+import SearchModal from "../components/SearchModal.astro";
+import type { NavGroup } from "../lib/wiki";
+
+interface Props {
+  title: string;
+  description?: string;
+  canonicalPath?: string;
+  currentSlug?: string;
+  navGroups?: NavGroup[];
+}
+
+const {
+  title,
+  description = "Zero-trust MCP security gateway and firewall documentation.",
+  canonicalPath = "/",
+  currentSlug = "",
+  navGroups = [],
+} = Astro.props;
+
+const fullTitle = title === "Outpost" ? "Outpost: Zero-Trust MCP Security Gateway" : `${title} · Outpost Wiki`;
+const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={description} />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+
+    <script is:inline>
+      (() => {
+        try {
+          const saved = localStorage.getItem("outpost-theme");
+          if (saved === "dark" || saved === "light") {
+            document.documentElement.dataset.theme = saved;
+          }
+        } catch {}
+      })();
+    </script>
+  </head>
+  <body>
+    <header class="site-nav">
+      <div class="container nav-inner">
+        <div style="display:flex;align-items:center;gap:var(--space-sm);">
+          {navGroups.length > 0 && (
+            <button
+              id="mobile-menu-open"
+              type="button"
+              class="key key--sm nav-menu-btn"
+              aria-label="Open documentation navigation"
+              aria-expanded="false"
+            >
+              Menu
+            </button>
+          )}
+          <a href="/" class="nav-brand">
+            <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect width="32" height="32" rx="6" fill="currentColor" fill-opacity="0.08" />
+              <path d="M8 9.5L13 6.5H24V22.5L19 25.5H8V9.5Z" stroke="var(--color-accent)" stroke-width="1.8" stroke-linejoin="round" />
+              <path d="M12.5 12H19.5V20H12.5V12Z" stroke="currentColor" stroke-width="1.6" />
+            </svg>
+            <span>Outpost</span>
+            <span class="nav-version">v2.1.0</span>
+          </a>
+        </div>
+
+        <nav aria-label="Primary">
+          <ul class="nav-links">
+            <li><a href="/quickstart/" aria-current={currentSlug === "quickstart" ? "page" : undefined}>Quickstart</a></li>
+            <li><a href="/architecture/overview/" aria-current={currentSlug.startsWith("architecture/") ? "page" : undefined}>Architecture</a></li>
+            <li><a href="/guides/configuration/" aria-current={currentSlug.startsWith("guides/") ? "page" : undefined}>Guides</a></li>
+            <li><a href="/components/ingress/" aria-current={currentSlug.startsWith("components/") ? "page" : undefined}>Components</a></li>
+            <li><a href="/reference/cli/" aria-current={currentSlug.startsWith("reference/") ? "page" : undefined}>Reference</a></li>
+          </ul>
+        </nav>
+
+        <div class="nav-actions">
+          <button type="button" class="key key--sm search-trigger" data-open-search aria-label="Search documentation">
+            <span style="display:inline-flex;align-items:center;gap:var(--space-xs);">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.6" />
+                <path d="M10.75 10.75L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+              <span class="search-label">Search docs</span>
+            </span>
+            <span class="kbd">Ctrl K</span>
+          </button>
+
+          <button id="theme-toggle" type="button" class="key key--sm" aria-label="Toggle color theme">
+            <span id="theme-label">Dark</span>
+          </button>
+
+          <a
+            href="https://github.com/ADPer0705/outpost"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="key key--sm nav-github-btn"
+            aria-label="Outpost on GitHub"
+          >
+            GitHub
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <slot />
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-mast">
+        <div>
+          <a href="/" class="nav-brand">
+            <span>Outpost</span>
+            <span class="nav-version">v2.1.0</span>
+          </a>
+          <p style="margin-top:var(--space-xs);font-size:var(--text-sm);color:var(--color-muted);max-width:38ch;">
+            Zero-trust MCP security gateway and kernel sandbox. Apache License 2.0.
+          </p>
+        </div>
+
+        <div class="footer-cols">
+          <div class="footer-col">
+            <h3>Documentation</h3>
+            <ul>
+              <li><a href="/quickstart/">Quickstart</a></li>
+              <li><a href="/guides/installation-and-releases/">Installation & Releases</a></li>
+              <li><a href="/architecture/security-model/">Security Model</a></li>
+              <li><a href="/reference/glossary/">Glossary</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h3>Agent & Machine Indexes</h3>
+            <ul>
+              <li><a href="/llms.txt">llms.txt</a></li>
+              <li><a href="/llms-full.txt">llms-full.txt</a></li>
+              <li><a href="/sitemap-index.xml">sitemap-index.xml</a></li>
+            </ul>
+          </div>
+          <div class="footer-col">
+            <h3>Project</h3>
+            <ul>
+              <li><a href="https://github.com/ADPer0705/outpost" target="_blank" rel="noopener noreferrer">Source repository</a></li>
+              <li><a href="https://github.com/ADPer0705/outpost/releases" target="_blank" rel="noopener noreferrer">Releases (v2.1.0)</a></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    {navGroups.length > 0 && (
+      <div id="mobile-drawer" class="mobile-drawer" hidden role="dialog" aria-modal="true" aria-label="Documentation navigation">
+        <div class="mobile-drawer-panel">
+          <div class="mobile-drawer-head">
+            <span class="nav-brand">Outpost Wiki</span>
+            <button id="mobile-menu-close" type="button" class="key key--sm">Close</button>
+          </div>
+          {navGroups.map((group) => (
+            <div class="sidebar-group">
+              <div class="sidebar-heading">{group.label}</div>
+              <ul class="sidebar-nav">
+                {group.items.map((item) => (
+                  <li>
+                    <a href={item.url} aria-current={item.slug === currentSlug ? "page" : undefined}>
+                      {item.title}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+
+    <SearchModal />
+
+    <script is:inline>
+      (() => {
+        const toggle = document.getElementById("theme-toggle");
+        const label = document.getElementById("theme-label");
+        const updateLabel = () => {
+          const isDark = document.documentElement.dataset.theme === "dark";
+          if (label) label.textContent = isDark ? "Light" : "Dark";
+        };
+        updateLabel();
+
+        if (toggle) {
+          toggle.addEventListener("click", () => {
+            const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+            document.documentElement.dataset.theme = next;
+            try { localStorage.setItem("outpost-theme", next); } catch {}
+            updateLabel();
+          });
+        }
+
+        // Mobile drawer
+        const openBtn = document.getElementById("mobile-menu-open");
+        const closeBtn = document.getElementById("mobile-menu-close");
+        const drawer = document.getElementById("mobile-drawer");
+        if (openBtn && drawer) {
+          const closeDrawer = () => {
+            drawer.hidden = true;
+            openBtn.setAttribute("aria-expanded", "false");
+          };
+          openBtn.addEventListener("click", () => {
+            drawer.hidden = false;
+            openBtn.setAttribute("aria-expanded", "true");
+          });
+          if (closeBtn) closeBtn.addEventListener("click", closeDrawer);
+          drawer.addEventListener("click", (e) => {
+            if (e.target === drawer) closeDrawer();
+          });
+        }
+
+        // Copy code triggers
+        document.querySelectorAll("[data-copy-code]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const frame = btn.closest(".code-frame");
+            const code = frame?.querySelector("pre code");
+            if (!code) return;
+            try {
+              await navigator.clipboard.writeText(code.innerText);
+              const prev = btn.textContent;
+              btn.textContent = "Copied";
+              setTimeout(() => { btn.textContent = prev || "Copy"; }, 1400);
+            } catch {}
+          });
+        });
+
+        // Copy inline text chips
+        document.querySelectorAll("[data-copy-text]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const txt = btn.getAttribute("data-copy-text") || "";
+            try {
+              await navigator.clipboard.writeText(txt);
+              const prev = btn.textContent;
+              btn.textContent = "Copied";
+              setTimeout(() => { btn.textContent = prev || "Copy"; }, 1400);
+            } catch {}
+          });
+        });
+      })();
+    </script>
+
+    <script>
+      const mermaidEls = document.querySelectorAll("pre.mermaid");
+      if (mermaidEls.length > 0) {
+        const sources = Array.from(mermaidEls).map((el) => el.textContent || "");
+        import("mermaid").then(async ({ default: mermaid }) => {
+          const renderAll = async () => {
+            const isDark = document.documentElement.dataset.theme === "dark";
+            mermaid.initialize({
+              startOnLoad: false,
+              theme: "base",
+              themeVariables: isDark
+                ? {
+                    darkMode: true,
+                    background: "#1c2233",
+                    primaryColor: "#232b3f",
+                    primaryTextColor: "#eaf0fa",
+                    primaryBorderColor: "#4a628d",
+                    lineColor: "#7ea8f8",
+                    secondaryColor: "#171d2c",
+                    tertiaryColor: "#283148",
+                    noteBkgColor: "#252f46",
+                    noteTextColor: "#eaf0fa",
+                    noteBorderColor: "#5b82cc",
+                    fontFamily: "IBM Plex Sans, system-ui, sans-serif",
+                  }
+                : {
+                    darkMode: false,
+                    background: "#f3f6fb",
+                    primaryColor: "#ffffff",
+                    primaryTextColor: "#1d2538",
+                    primaryBorderColor: "#b8c4d9",
+                    lineColor: "#2e64d8",
+                    secondaryColor: "#edf2fa",
+                    tertiaryColor: "#e6ecf7",
+                    noteBkgColor: "#edf2fc",
+                    noteTextColor: "#1d2538",
+                    noteBorderColor: "#2e64d8",
+                    fontFamily: "IBM Plex Sans, system-ui, sans-serif",
+                  },
+            });
+            mermaidEls.forEach((el, idx) => {
+              el.removeAttribute("data-processed");
+              el.textContent = sources[idx];
+            });
+            await mermaid.run({ nodes: Array.from(mermaidEls) });
+          };
+          await renderAll();
+          const mo = new MutationObserver(() => { renderAll(); });
+          mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+        });
+      }
+    </script>
+  </body>
+</html>

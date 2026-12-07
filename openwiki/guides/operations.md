@@ -12,7 +12,7 @@ tags:
   - audit-verify
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:27:03.711Z
 sources:
   - id: openwiki-source-8d0ba39c37b2b73f1236a919
     resource: repo://deploy/systemd/outpost.service
@@ -40,7 +40,7 @@ sources:
     resource: repo://internal/interceptor/policy.go
   - id: openwiki-source-7156667619b20e53a03289b1
     resource: repo://internal/supervisor/supervisor.go
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+generated: { by: "antigravity", at: "2026-12-07T06:27:03.711Z" }
 ---
 
 # Operations guide
@@ -55,7 +55,7 @@ This runbook covers day-to-day administration of Outpost across initialization, 
 
 ## 2. Systemd hosting and hot reloads
 
-Install both Go/Rust binaries and the systemd user unit via `make service-install`, which deploys [`deploy/systemd/outpost.service`](../../deploy/systemd/outpost.service#L1-L14) (`ExecStart=%h/.local/bin/outpost serve`, `ExecReload=/bin/kill -HUP $MAINPID`, `Restart=on-failure`, and `NoNewPrivileges=no` so Bubblewrap user namespaces remain usable inside the service).
+Install both Go/Rust binaries and the systemd user unit either via `curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/scripts/install.sh | sh -s -- --with-systemd` ([`scripts/install.sh#L101-L110`](../../scripts/install.sh#L101-L110)) or from source via `make service-install`, which deploys [`deploy/systemd/outpost.service`](../../deploy/systemd/outpost.service#L1-L14) (`ExecStart=%h/.local/bin/outpost serve`, `ExecReload=/bin/kill -HUP $MAINPID`, `Restart=on-failure`, and `NoNewPrivileges=no` so Bubblewrap user namespaces remain usable inside the service).
 
 At startup, the daemon emits `Outpost <version> listening on http://<addr> (control: <socket>)` and on shutdown emits `Shutting down Outpost...` ([`daemon.go`](../../internal/daemon/daemon.go#L380-L392)).
 
@@ -90,6 +90,7 @@ Inspect pinned revisions (`prompt-injection-guard-small`, `prompt-injection-guar
 
 ## See also
 
+- [Installation and Releases](installation-and-releases.md) — GitHub Release installer, tarballs, and upgrades.
 - [Using Outpost with OpenCode](opencode-tutorial.md) — end-to-end OpenCode setup and daily workflow tutorial.
 - [CLI reference](../reference/cli.md) — full command syntax, flags, and JSON schemas.
 - [Troubleshooting](troubleshooting.md) — symptom-driven diagnosis for sandboxes, TOFU, and sockets.

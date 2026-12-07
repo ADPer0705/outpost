@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:fd644d50b57fd763aecb70f07119eef8dc8439d5092805729a9d1ff83896e025",
+  "claims": [
+    {
+      "id": "claim_084cba0be40741edbb9b9089ec04045b",
+      "statement": "scripts/install.sh enforces Linux x86_64/amd64, verifies SHA256SUMS against GitHub Release archives, installs outpost and outpost-detector to INSTALL_DIR, and optionally installs outpost.service via --with-systemd.",
+      "evidence": [
+        {
+          "resource": "repo://scripts/install.sh#L1-L119",
+          "version": "repo-lines-v1:sha256:69a5410140afc0f6a00f3f9514aa17c22b31f22eab0a59195243de5cf232c5e0:eyJzZWxlY3RlZExpbmVDb3VudCI6MTE5LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJhODA3NmQzZDI4ZDIxZTAyMDEyYjIwZWFmN2RiZjc1NDA5YTYyNzcxMzQ0MzkwMjVmMjgyZTM2OGUzMzA1YWJmIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0ZmYyM2MyN2UyNmJiYTAzMTc5NDJjM2M5ZjZjYjcxOTRjNWZkY2NiMGRjOWJmNGU1YjQwYzk3MjE2ZDg0YWMwIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MCwiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1In0"
+        }
+      ]
+    },
+    {
+      "id": "claim_1e7c3d46519b4094be6adfbfc717617b",
+      "statement": "make release-tarball and .github/workflows/release.yml build and publish linux/amd64 tarballs containing outpost, outpost-detector, outpost.service, README.md, and LICENSE with SHA256SUMS on v* tags.",
+      "evidence": [
+        {
+          "resource": "repo://.github/workflows/release.yml#L11-L45",
+          "version": "repo-lines-v1:sha256:80b0f10f630f1d070d93aa92c1ab4a4a8abb811ebdd71905ea357a3f84666a29:eyJzZWxlY3RlZExpbmVDb3VudCI6MzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU5ZDgwMTU0ZWQ0MmZjNWM3NzliMTMzMTU3OGI1OGI4OWM4MDFlYWNlNzRmMjRjZDQ4ZWI0YTIzNTc5NDBhOTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0NWJkMzljMTdjODg1ZmE2ZjNmYjkxNDc3ZjMyMzRlY2Y5ZDRlYTI2ZTVhMzM0NmIzMTdlZWE0YWUwOGQ1ZmEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFhODQ5NWE2MDRhMzhlNmJmMGY1NmQxMTQyMjhjMjUyZWEyODFhMTY3ZmRhNjUwMjExZjUwZTRmZWY3MWRjZGUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://Makefile#L15-L36",
+          "version": "repo-lines-v1:sha256:7e987813e30bc5f255606619d36fa3de20fadfb24794109adbca96a14e0f568b:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlkZmZhMDlhMTQ0YTcyNzk5YTZiZDQ5NzVjNzA1YWIwOTI2OGU2OWE5NzFhY2Q2MzBlZjI1MTNhMzQ0YzQwYTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE3YWEzZGFlNjQyYmM3NmNiMzE0NTQwOWMxM2IyMTgwMGUxYWMzYWUxZThlY2JhZDBlMDIzMTkzOTg5ZTE4NDciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ2MWNiZjk2ZjRhMWViZGFiZTMwNmFiM2JhNTBjMTIwYWE0NzU3MDZmYzU3MjIyMDE3OGFlNDkzMDE5MWQ1ZmMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d1c22312dc9d4b429db16477491d6366",
+      "statement": "deploy/systemd/outpost.service runs outpost serve as a user service, triggers SIGHUP reloads via ExecReload, and sets NoNewPrivileges=no so Bubblewrap user namespaces remain usable.",
+      "evidence": [
+        {
+          "resource": "repo://deploy/systemd/outpost.service#L1-L14",
+          "version": "repo-lines-v1:sha256:bf6f8ea365eb746e366c0d0caa689c25be4a0740612586563dbef621714f943e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFlNmM2M2NmZjMzYmNmYTNiNmEyZDZkMGM5ZGQxOTUyMWRlZGFhMzUxMTQ2YjFhNjQyZDJiZmM5Y2Y1YTFlMWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFjZDA3MzdjOTE4ZjRhYzIyMTdmZWQzNGQzOTRlZWY4M2ZiN2FlZDVhYTRkZTg0YTg2ZGYxNWU5OTdhMjUxYjUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_c4e43e0a931446059e34a35fa4202dae",
+      "statement": "outpost models ls and pull manage pinned ONNX detector model variants, while internal/version defaults to 2.1.0 unless overridden via Makefile -ldflags.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/models.go#L38-L100",
+          "version": "repo-lines-v1:sha256:6e4834b525491f7f8976cd1018f561c095019f170c95205d0b79bec9b79f8dd9:eyJzZWxlY3RlZExpbmVDb3VudCI6NjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3M2Y2OWM5NTRlNmRiZjY5OGRkNjZiZmQyOWRjZDk0MDk1MGIwMDQzZjJlNTVhOTc5ZjkxZWMwZTZmNTc5ZTIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFlOThmZTk5ZjM0MjcyMTgyY2RjMTdlMzU0MjQxNzhjMGQzN2M2ZGJkNzY2M2MwMDZlNjY0NjI3OTNjOTAxNDMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhmM2E0MmU0OGFjYmFmN2Q2YzhhM2M0MjlkYmM3Nzg1NDMzYjRlZDI1ZWE2NTI5ZWZlYmU0ODAwMWEwZDEzZDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM1NDJhMTM4NTZiMTU4YTJkNDYzYWJiZTRiNzNjMDgyMDVjMDIzM2U1NzNkMzJmMGE0ZmM4NTZlZWYyNzhlOWMifQ"
+        },
+        {
+          "resource": "repo://internal/version/version.go#L13-L34",
+          "version": "repo-lines-v1:sha256:15a574d1e8299379b73de6a2a2de96dd5484069968bca20305daa71822172125:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJkNWYxNjI4ODg3NWMyNGI5ZGNmODQ5YTM1MzZiYTY4MDI1NGZhODEwYmFmYjA2OTRkNDIyOGRiMzA3YjQxNjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFlMDFmYmEyMDcxYTcxNGQyMzZkODQxYjAyYzBkNmMwOWU3OTA0NDc0ZTE2ODY2NWUwNmJmODVkMDM3YzE3OTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.9.0",
+    "at": "2026-12-07T06:27:03.711Z"
+  }
+}

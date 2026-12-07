@@ -1,11 +1,11 @@
 ---
 type: architecture
 title: Architecture overview
-description: How Outpost v2.0.0 is assembled into a zero-trust MCP security gateway across core, firewall pipeline, sandbox/transport, ONNX detector sidecar, and daemon composition root.
+description: How Outpost v2.1.0 is assembled into a zero-trust MCP security gateway across core, firewall pipeline, sandbox/transport, ONNX detector sidecar, and daemon composition root.
 tags: [architecture, packages, layering, daemon, mcp-proxy, security]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:27:03.711Z
 sources:
   - id: openwiki-source-26b8d16bf1495252d8124854
     resource: repo://internal/core/doc.go
@@ -19,7 +19,7 @@ sources:
     resource: repo://internal/multiplexer/multiplexer.go
   - id: openwiki-source-d188bfa473f4942a6435c205
     resource: repo://internal/transport/factory.go
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+generated: { by: "antigravity", at: "2026-12-07T06:27:03.711Z" }
 ---
 
 # Architecture overview
@@ -28,7 +28,7 @@ Outpost is a single Go binary (`outpost`) paired with an optional Rust ONNX side
 
 It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiplexer/multiplexer.go#L271-L285) advertises only `capabilities.tools` (`listChanged: false`), [`HandleMessage`](../../internal/multiplexer/multiplexer.go#L228-L269) dispatches only `initialize`, `ping`, `tools/list`, and `tools/call` (returning `-32601` for any other method), and unsolicited server-initiated RPC requests are isolated and rejected with `-32015`.
 
-## Scope of Outpost v2.0.0
+## Scope of Outpost v2.1.0
 
 | Capability | State in this tree |
 | --- | --- |
@@ -48,6 +48,27 @@ It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiple
 | Prompts, resources, completions, downstream OAuth, WASM, Prometheus `/metrics` | not implemented |
 
 ## Process topology
+
+```mermaid
+flowchart LR
+  Agent["MCP Agent\n(Bearer + Mcp-Session-Id)"] -->|"POST /mcp"| Ingress["internal/ingress\nHost/Origin + Strict RPC"]
+  Ingress --> Mux["internal/multiplexer\n(+ discovery & TOFU)"]
+  Mux -->|"OnRequest (forward)"| Fwd["ratelimit → policy → inspector\n→ taint → session_fsm"]
+  Fwd -->|"ActionSuspend"| HITL["internal/hitl\nHITL Gate + TOTP"]
+  HITL -->|"Approved"| Sup["internal/supervisor"]
+  Fwd -->|"ActionAllow"| Sup
+  Sup --> Stdio["bwrap + seccomp + Landlock\n+ UDS egress proxy"]
+  Sup --> HTTP["SafeDialer + mTLS\n+ RFC 8707 OAuth 2.1"]
+  Stdio -->|"JSON-RPC"| UpStdio["stdio MCP server"]
+  HTTP -->|"HTTPS"| UpHTTP["remote HTTP MCP"]
+  UpStdio --> Rev["OnResponse (reverse)\nsanitizer → dlp → session → taint → ratelimit"]
+  UpHTTP --> Rev
+  Rev --> Mux
+  Mux -.-> Audit["internal/audit (Ed25519 JSONL + OTLP)"]
+  Fwd -.-> Det["outpost-detector (ONNX)"]
+  Ctrl["internal/control (0600 admin.sock)"] -.-> Sup
+  Ctrl -.-> HITL
+```
 
 ```
                           TCP 127.0.0.1:8080 (Host/Origin checked)
@@ -148,7 +169,8 @@ It remains a **tool-only** gateway: [`handleInitialize`](../../internal/multiple
 
 ## See also
 
+- [Security Model & Threat Architecture](security-model.md) — trust boundaries, Lethal Trifecta IFC, and cryptographic guarantees.
 - [Request lifecycle](request-lifecycle.md) — end-to-end `POST /mcp` sequence and failure matrix.
 - [Runtime model](runtime-model.md) — goroutines, lock domains, worker recovery, and shutdown ordering.
 - [Discovery sanitization, risk compiler and TOFU](../components/discovery-and-tofu.md) — `tools/list` firewall details.
-- [Quickstart](../quickstart.md) — running Outpost v2.0.0 from a fresh checkout.
+- [Quickstart](../quickstart.md) — running Outpost v2.1.0 from a release install or source checkout.

@@ -1,0 +1,151 @@
+---
+---
+
+<div id="search-modal" class="search-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="search-dialog-label">
+  <div class="search-dialog cut">
+    <div class="search-head">
+      <label id="search-dialog-label" for="search-input" class="visually-hidden">Search Outpost wiki</label>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.5" />
+        <path d="M10.75 10.75L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+      </svg>
+      <input id="search-input" class="search-input" type="search" placeholder="Search commands, error codes, config keys, components..." autocomplete="off" />
+      <button id="search-close" type="button" class="key key--sm">Esc</button>
+    </div>
+    <div id="search-results" class="search-results" role="listbox" aria-label="Search results">
+      <div class="search-empty">Type to search across all Outpost v2.1.0 documentation pages.</div>
+    </div>
+  </div>
+</div>
+
+<script is:inline>
+(() => {
+  const modal = document.getElementById("search-modal");
+  const input = document.getElementById("search-input");
+  const resultsEl = document.getElementById("search-results");
+  const closeBtn = document.getElementById("search-close");
+  if (!modal || !input || !resultsEl) return;
+
+  let pagefind = null;
+  let activeIdx = -1;
+  let lastTrigger = null;
+
+  async function ensurePagefind() {
+    if (pagefind) return pagefind;
+    try {
+      const mod = await import("/pagefind/pagefind.js");
+      await mod.init();
+      pagefind = mod;
+      return pagefind;
+    } catch {
+      return null;
+    }
+  }
+
+  function openSearch(trigger) {
+    lastTrigger = trigger || document.activeElement;
+    modal.hidden = false;
+    input.focus();
+    ensurePagefind();
+  }
+
+  function closeSearch() {
+    modal.hidden = true;
+    activeIdx = -1;
+    if (lastTrigger && typeof lastTrigger.focus === "function") {
+      lastTrigger.focus();
+    }
+  }
+
+  document.querySelectorAll("[data-open-search]").forEach((btn) => {
+    btn.addEventListener("click", () => openSearch(btn));
+  });
+
+  if (closeBtn) closeBtn.addEventListener("click", closeSearch);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeSearch();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (modal.hidden) openSearch(document.activeElement);
+      else closeSearch();
+      return;
+    }
+    if (e.key === "/" && modal.hidden && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      openSearch(document.activeElement);
+      return;
+    }
+    if (!modal.hidden && e.key === "Escape") {
+      e.preventDefault();
+      closeSearch();
+    }
+  });
+
+  function updateSelected(items) {
+    items.forEach((el, i) => {
+      el.setAttribute("aria-selected", String(i === activeIdx));
+      if (i === activeIdx) el.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  input.addEventListener("keydown", (e) => {
+    const items = Array.from(resultsEl.querySelectorAll("a.search-hit"));
+    if (!items.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      activeIdx = (activeIdx + 1) % items.length;
+      updateSelected(items);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      activeIdx = (activeIdx - 1 + items.length) % items.length;
+      updateSelected(items);
+    } else if (e.key === "Enter" && activeIdx >= 0 && items[activeIdx]) {
+      e.preventDefault();
+      window.location.href = items[activeIdx].getAttribute("href");
+    }
+  });
+
+  let timer = 0;
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (!q) {
+      resultsEl.innerHTML = '<div class="search-empty">Type to search across all Outpost v2.1.0 documentation pages.</div>';
+      activeIdx = -1;
+      return;
+    }
+    timer = setTimeout(async () => {
+      const pf = await ensurePagefind();
+      if (!pf) {
+        resultsEl.innerHTML = '<div class="search-empty">Search index is built during production build (`npm run build`).</div>';
+        return;
+      }
+      const search = await pf.search(q);
+      const top = search.results.slice(0, 10);
+      if (!top.length) {
+        resultsEl.innerHTML = '<div class="search-empty">No matching documentation pages found.</div>';
+        activeIdx = -1;
+        return;
+      }
+      const data = await Promise.all(top.map((r) => r.data()));
+      resultsEl.innerHTML = data
+        .map(
+          (d, i) =>
+            `<a class="search-hit" role="option" aria-selected="${i === 0}" href="${d.url}">` +
+            `<div class="search-hit-title">${escapeHtml(d.meta?.title || d.url)}</div>` +
+            `<div class="search-hit-excerpt">${d.excerpt || ""}</div>` +
+            `</a>`
+        )
+        .join("");
+      activeIdx = 0;
+    }, 110);
+  });
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  }
+})();
+</script>

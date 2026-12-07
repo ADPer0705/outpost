@@ -5,7 +5,7 @@ description: AES-256-GCM encrypted key-value store with flock-serialized writes,
 tags: [secrets, vault, aes-gcm, hkdf, security, credentials]
 verified:
   - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+    at: 2026-12-07T06:27:03.711Z
 sources:
   - id: openwiki-source-a72c94796bf1dc5b5c9dba20
     resource: repo://internal/daemon/daemon.go
@@ -19,12 +19,12 @@ sources:
     resource: repo://internal/supervisor/supervisor.go
   - id: openwiki-source-350759265f86b0737c9660b8
     resource: repo://internal/transport/stdio.go
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+generated: { by: "antigravity", at: "2026-12-07T06:27:03.711Z" }
 ---
 
 # Secrets Vault
 
-`internal/secrets` stores sensitive credentials encrypted on disk (`secrets.enc`) using AES-256-GCM with a local 256-bit `master.key`. Beyond injecting upstream environment variables and headers without exposing secrets in `outpost.yaml` or `/proc/<pid>/cmdline`, v2.0.0 uses the vault to feed the DLP Aho-Corasick matcher, store the HITL TOTP seed (`__outpost_totp_secret`), resolve OAuth 2.1 client credentials, and derive domain-separated cryptographic subkeys.
+`internal/secrets` stores sensitive credentials encrypted on disk (`secrets.enc`) using AES-256-GCM with a local 256-bit `master.key`. Beyond injecting upstream environment variables and headers without exposing secrets in `outpost.yaml` or `/proc/<pid>/cmdline`, v2.1.0 uses the vault to feed the DLP Aho-Corasick matcher, store the HITL TOTP seed (`__outpost_totp_secret`), resolve OAuth 2.1 client credentials, and derive domain-separated cryptographic subkeys.
 
 ## Master key & on-disk AES-256-GCM format
 
