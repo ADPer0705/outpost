@@ -151,7 +151,7 @@ export function remarkMermaidBlocks() {
           .replace(/>/g, "&gt;");
         parent.children[index] = {
           type: "html",
-          value: `<div class="mermaid-shell cut"><div class="mermaid-bar"><span class="mermaid-label">Architecture diagram</span></div><pre class="mermaid">${escaped}</pre></div>`,
+          value: `<div class="mermaid-shell"><div class="mermaid-bar"><span class="mermaid-label">Architecture diagram</span></div><pre class="mermaid">${escaped}</pre></div>`,
         };
       }
     });
@@ -203,12 +203,12 @@ export function rehypeOutpostPolish({ headings }) {
         return;
       }
 
-      // Wrap Shiki <pre class="shiki ..."> in a clean code frame with copy trigger
+      // Wrap code <pre> blocks (excluding Mermaid) in a clean code frame with copy trigger
       const rawCls = node.properties?.className ?? node.properties?.class ?? [];
       const clsList = Array.isArray(rawCls) ? rawCls : String(rawCls).split(/\s+/);
       if (
         node.tagName === "pre" &&
-        clsList.includes("shiki") &&
+        !clsList.includes("mermaid") &&
         !parent.properties?.className?.includes?.("code-frame")
       ) {
         const lang = node.properties["data-language"] || "text";

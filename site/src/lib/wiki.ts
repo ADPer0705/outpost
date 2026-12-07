@@ -9,6 +9,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSlug from "rehype-slug";
 import rehypeStringify from "rehype-stringify";
 import rehypeShiki from "@shikijs/rehype";
+import { createCssVariablesTheme } from "shiki";
 import {
   remarkOutpostLinks,
   remarkCallouts,
@@ -367,6 +368,13 @@ async function loadAndRenderAll(): Promise<WikiPage[]> {
       })
       .filter((s) => s.resource.length > 0);
 
+    const cssVarsTheme = createCssVariablesTheme({
+      name: "outpost-three-tone",
+      variablePrefix: "--shiki-",
+      variableDefaults: {},
+      fontStyle: true,
+    });
+
     const headings: WikiHeading[] = [];
     const processor = unified()
       .use(remarkParse)
@@ -378,7 +386,7 @@ async function loadAndRenderAll(): Promise<WikiPage[]> {
       .use(rehypeRaw)
       .use(rehypeSlug)
       .use(rehypeShiki, {
-        theme: "github-dark-default",
+        theme: cssVarsTheme,
         addLanguageClass: true,
         transformers: [
           {
