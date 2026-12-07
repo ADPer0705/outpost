@@ -19,7 +19,7 @@ const {
   navGroups = [],
 } = Astro.props;
 
-const fullTitle = title === "Outpost" ? "Outpost: Zero-Trust MCP Security Gateway" : `${title} · Outpost Wiki`;
+const fullTitle = title === "Outpost" ? "Outpost — Zero-Trust MCP Security Gateway" : `${title} · Outpost Wiki`;
 const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
 ---
 
@@ -44,7 +44,7 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
 
@@ -54,6 +54,8 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
           const saved = localStorage.getItem("outpost-theme");
           if (saved === "dark" || saved === "light") {
             document.documentElement.dataset.theme = saved;
+          } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+            document.documentElement.dataset.theme = "dark";
           }
         } catch {}
       })();
@@ -62,12 +64,12 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
   <body>
     <header class="site-nav">
       <div class="container nav-inner">
-        <div style="display:flex;align-items:center;gap:var(--space-sm);">
+        <div class="nav-left">
           {navGroups.length > 0 && (
             <button
               id="mobile-menu-open"
               type="button"
-              class="key key--sm nav-menu-btn"
+              class="btn btn--sm nav-menu-btn"
               aria-label="Open documentation navigation"
               aria-expanded="false"
             >
@@ -76,9 +78,9 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
           )}
           <a href="/" class="nav-brand">
             <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-              <rect width="32" height="32" rx="6" fill="currentColor" fill-opacity="0.08" />
-              <path d="M8 9.5L13 6.5H24V22.5L19 25.5H8V9.5Z" stroke="var(--color-accent)" stroke-width="1.8" stroke-linejoin="round" />
-              <path d="M12.5 12H19.5V20H12.5V12Z" stroke="currentColor" stroke-width="1.6" />
+              <rect x="2" y="2" width="28" height="28" rx="7" stroke="currentColor" stroke-width="1.75" />
+              <rect x="9" y="9" width="14" height="14" rx="3" stroke="currentColor" stroke-width="1.5" />
+              <rect x="13" y="13" width="6" height="6" rx="1" fill="var(--accent)" />
             </svg>
             <span>Outpost</span>
             <span class="nav-version">v2.1.0</span>
@@ -97,8 +99,8 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
         </nav>
 
         <div class="nav-actions">
-          <button type="button" class="key key--sm search-trigger" data-open-search aria-label="Search documentation">
-            <span style="display:inline-flex;align-items:center;gap:var(--space-xs);">
+          <button type="button" class="btn btn--sm search-trigger" data-open-search aria-label="Search documentation">
+            <span style="display:inline-flex;align-items:center;gap:8px;">
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.6" />
                 <path d="M10.75 10.75L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
@@ -108,7 +110,7 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
             <span class="kbd">Ctrl K</span>
           </button>
 
-          <button id="theme-toggle" type="button" class="key key--sm" aria-label="Toggle color theme">
+          <button id="theme-toggle" type="button" class="btn btn--sm" aria-label="Toggle color theme">
             <span id="theme-label">Dark</span>
           </button>
 
@@ -116,7 +118,7 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
             href="https://github.com/ADPer0705/outpost"
             target="_blank"
             rel="noopener noreferrer"
-            class="key key--sm nav-github-btn"
+            class="btn btn--sm btn--ghost nav-github-btn"
             aria-label="Outpost on GitHub"
           >
             GitHub
@@ -130,14 +132,14 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
     </main>
 
     <footer class="site-footer">
-      <div class="container footer-mast">
-        <div>
+      <div class="container footer-grid">
+        <div class="footer-brand">
           <a href="/" class="nav-brand">
             <span>Outpost</span>
             <span class="nav-version">v2.1.0</span>
           </a>
-          <p style="margin-top:var(--space-xs);font-size:var(--text-sm);color:var(--color-muted);max-width:38ch;">
-            Zero-trust MCP security gateway and kernel sandbox. Apache License 2.0.
+          <p>
+            Zero-trust MCP security gateway and Linux kernel sandbox. Released under Apache License 2.0.
           </p>
         </div>
 
@@ -153,7 +155,7 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
             </ul>
           </div>
           <div class="footer-col">
-            <h3>Agent & Machine Indexes</h3>
+            <h3>Indexes</h3>
             <ul>
               <li><a href="/llms.txt">llms.txt</a></li>
               <li><a href="/llms-full.txt">llms-full.txt</a></li>
@@ -176,7 +178,7 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
         <div class="mobile-drawer-panel">
           <div class="mobile-drawer-head">
             <span class="nav-brand">Outpost Wiki</span>
-            <button id="mobile-menu-close" type="button" class="key key--sm">Close</button>
+            <button id="mobile-menu-close" type="button" class="btn btn--sm">Close</button>
           </div>
           {navGroups.map((group) => (
             <div class="sidebar-group">
@@ -279,31 +281,31 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
               themeVariables: isDark
                 ? {
                     darkMode: true,
-                    background: "#1c2233",
-                    primaryColor: "#232b3f",
-                    primaryTextColor: "#eaf0fa",
-                    primaryBorderColor: "#4a628d",
-                    lineColor: "#7ea8f8",
-                    secondaryColor: "#171d2c",
-                    tertiaryColor: "#283148",
-                    noteBkgColor: "#252f46",
-                    noteTextColor: "#eaf0fa",
-                    noteBorderColor: "#5b82cc",
-                    fontFamily: "IBM Plex Sans, system-ui, sans-serif",
+                    background: "#0d0f12",
+                    primaryColor: "#16191f",
+                    primaryTextColor: "#f2f4f7",
+                    primaryBorderColor: "#5b8def",
+                    lineColor: "#5b8def",
+                    secondaryColor: "#13161b",
+                    tertiaryColor: "#1a1e25",
+                    noteBkgColor: "#16191f",
+                    noteTextColor: "#f2f4f7",
+                    noteBorderColor: "#5b8def",
+                    fontFamily: "Inter, system-ui, sans-serif",
                   }
                 : {
                     darkMode: false,
-                    background: "#f3f6fb",
-                    primaryColor: "#ffffff",
-                    primaryTextColor: "#1d2538",
-                    primaryBorderColor: "#b8c4d9",
-                    lineColor: "#2e64d8",
-                    secondaryColor: "#edf2fa",
-                    tertiaryColor: "#e6ecf7",
-                    noteBkgColor: "#edf2fc",
-                    noteTextColor: "#1d2538",
-                    noteBorderColor: "#2e64d8",
-                    fontFamily: "IBM Plex Sans, system-ui, sans-serif",
+                    background: "#fafafa",
+                    primaryColor: "#f3f4f6",
+                    primaryTextColor: "#121417",
+                    primaryBorderColor: "#2563eb",
+                    lineColor: "#2563eb",
+                    secondaryColor: "#fafafa",
+                    tertiaryColor: "#f3f4f6",
+                    noteBkgColor: "#eef4ff",
+                    noteTextColor: "#121417",
+                    noteBorderColor: "#2563eb",
+                    fontFamily: "Inter, system-ui, sans-serif",
                   },
             });
             mermaidEls.forEach((el, idx) => {

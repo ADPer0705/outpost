@@ -11,7 +11,7 @@ const topTags = allTags.slice(0, 14);
 
 <BaseLayout
   title="All Pages & Topics"
-  description="Alphabetical directory and topic tag index of all 29 Outpost v2.1.0 documentation pages."
+  description={`Alphabetical directory and topic tag index of all ${sortedAlpha.length} Outpost v2.1.0 documentation pages.`}
   canonicalPath="/all-pages/"
   currentSlug="all-pages"
   navGroups={navGroups}
@@ -42,7 +42,7 @@ const topTags = allTags.slice(0, 14);
       </nav>
 
       <header class="article-header">
-        <h1>All Pages & Topics</h1>
+        <h1>All Pages &amp; Topics</h1>
         <p class="article-lead">
           Complete A-Z directory of all {sortedAlpha.length} Outpost wiki pages. Filter by keyword or topic tag.
         </p>
@@ -52,7 +52,7 @@ const topTags = allTags.slice(0, 14);
           <input
             id="dir-filter"
             type="search"
-            class="dir-input cut-sm"
+            class="dir-input"
             placeholder="Filter pages by title, summary, or tag..."
             autocomplete="off"
           />
@@ -85,8 +85,8 @@ const topTags = allTags.slice(0, 14);
               <p class="category-row-desc">{item.description}</p>
             </div>
             <div class="category-row-meta">
-              <span class="tag-chip">{item.section}</span>
-              <span class="tag-chip">{item.readingMinutes} min read</span>
+              <span class="chip chip--accent">{item.section}</span>
+              <span class="chip">{item.readingMinutes} min read</span>
             </div>
           </a>
         ))}

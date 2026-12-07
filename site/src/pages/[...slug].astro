@@ -77,17 +77,17 @@ const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
 
         <div class="article-meta">
           <div class="tag-row">
-            <span class="tag-chip">{page.readingMinutes} min read</span>
-            <span class="tag-chip">Verified {verifiedDate}</span>
+            <span class="chip">{page.readingMinutes} min read</span>
+            <span class="chip chip--accent">Verified {verifiedDate}</span>
             {page.tags.slice(0, 4).map((t) => (
-              <span class="tag-chip">{t}</span>
+              <span class="chip">{t}</span>
             ))}
           </div>
 
           <div class="article-actions" data-pagefind-ignore>
             <button
               type="button"
-              class="key key--sm"
+              class="btn btn--sm"
               id="copy-markdown-btn"
               data-raw-md={page.rawBody}
             >
@@ -97,7 +97,7 @@ const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
               href={page.githubEditUrl}
               target="_blank"
               rel="noopener noreferrer"
-              class="key key--sm"
+              class="btn btn--sm"
             >
               View source
             </a>
@@ -105,7 +105,7 @@ const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
         </div>
 
         {page.sources.length > 0 && (
-          <details class="provenance-details cut-sm" data-pagefind-ignore>
+          <details class="provenance-details" data-pagefind-ignore>
             <summary>
               OpenWiki verified source files ({page.sources.length}) · {page.verifiedBy}
             </summary>
@@ -128,7 +128,7 @@ const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
       <nav class="pager-grid" aria-label="Page pagination" data-pagefind-ignore>
         <div>
           {prevPage && (
-            <a href={prevPage.url} class="pager-link cut-sm">
+            <a href={prevPage.url} class="pager-link">
               <span class="pager-dir">Previous</span>
               <span class="pager-title">{prevPage.title}</span>
             </a>
@@ -136,7 +136,7 @@ const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
         </div>
         <div>
           {nextPage && (
-            <a href={nextPage.url} class="pager-link pager-link--next cut-sm">
+            <a href={nextPage.url} class="pager-link pager-link--next">
               <span class="pager-dir">Next</span>
               <span class="pager-title">{nextPage.title}</span>
             </a>
@@ -158,7 +158,7 @@ const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
           ))}
         </ul>
       ) : (
-        <p style="font-size:var(--text-xs);color:var(--color-muted);">Top-level overview</p>
+        <p style="font-size:0.8125rem;color:var(--fg-muted);">Top-level overview</p>
       )}
     </aside>
   </div>

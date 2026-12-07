@@ -62,10 +62,10 @@ const { meta, items, navGroups } = Astro.props;
         <p class="article-lead">{meta.description}</p>
         <div class="article-meta">
           <div class="tag-row">
-            <span class="tag-chip">{items.length} articles</span>
+            <span class="chip chip--accent">{items.length} articles</span>
           </div>
           <div class="article-actions">
-            <a href="/all-pages/" class="key key--sm">Browse All 29 Pages</a>
+            <a href="/all-pages/" class="btn btn--sm">Browse All Pages</a>
           </div>
         </div>
       </header>
@@ -78,9 +78,9 @@ const { meta, items, navGroups } = Astro.props;
               <p class="category-row-desc">{item.description}</p>
             </div>
             <div class="category-row-meta">
-              <span class="tag-chip">{item.readingMinutes} min read</span>
+              <span class="chip">{item.readingMinutes} min read</span>
               {item.tags.slice(0, 3).map((tag) => (
-                <span class="tag-chip">{tag}</span>
+                <span class="chip">{tag}</span>
               ))}
             </div>
           </a>

@@ -1,7 +1,5 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import AsciiField from "../components/AsciiField.astro";
-import HairlineGate from "../components/HairlineGate.astro";
 import { getAllWikiPages, getNavGroups, getPortalCategories } from "../lib/wiki";
 
 const pages = await getAllWikiPages();
@@ -37,15 +35,15 @@ const installCmd = "curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpo
   navGroups={navGroups}
 >
   <section class="hero">
-    <AsciiField />
     <div class="container hero-grid">
-      <div class="hero-copy">
+      <div>
+        <div class="hero-kicker">Zero-Trust MCP Security Gateway · v2.1.0</div>
         <h1>Security gateway for AI agent tools.</h1>
-        <p class="lead">
-          Outpost is a Linux security proxy between AI agents (OpenCode, Claude, custom MCP clients) and MCP tool servers. Keep API keys out of agent config, sandbox local tools, approve risky actions, and sign every audit log.
+        <p class="hero-lead">
+          Outpost sits between AI agents (OpenCode, Claude, custom MCP clients) and MCP tool servers—keeping API secrets out of agent config, sandboxing local tools, and signing every audit entry.
         </p>
 
-        <button type="button" class="hero-search cut-sm" data-open-search aria-label="Search the Outpost wiki">
+        <button type="button" class="hero-search" data-open-search aria-label="Search the Outpost wiki">
           <span class="hero-search-main">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.6" />
@@ -57,19 +55,19 @@ const installCmd = "curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpo
         </button>
 
         <div class="hero-actions">
-          <a href="/quickstart/" class="key key--primary">5-Minute Quickstart</a>
-          <a href="/guides/installation-and-releases/" class="key">Install v2.1.0</a>
-          <a href="/all-pages/" class="key">All {pages.length} Pages</a>
+          <a href="/quickstart/" class="btn btn--primary">5-Minute Quickstart</a>
+          <a href="/guides/installation-and-releases/" class="btn">Install v2.1.0</a>
+          <a href="/all-pages/" class="btn">All {pages.length} Pages</a>
         </div>
 
-        <div class="install-chip cut-sm">
+        <div class="install-bar">
           <code>{installCmd}</code>
-          <button type="button" class="key key--sm" data-copy-text={installCmd} aria-label="Copy install command">Copy</button>
+          <button type="button" class="btn btn--sm" data-copy-text={installCmd} aria-label="Copy install command">Copy</button>
         </div>
       </div>
 
-      <div class="hero-panel cut" aria-label="How Outpost fits into your stack">
-        <div class="hero-panel-head">
+      <div class="stack-card" aria-label="How Outpost fits into your stack">
+        <div class="stack-card-head">
           <span>How Outpost sits in your stack</span>
           <span>v2.1.0</span>
         </div>
@@ -108,30 +106,32 @@ const installCmd = "curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpo
     </div>
   </section>
 
-  <section class="section-band">
+  <section class="band">
     <div class="container">
       <div class="section-head">
-        <h2>Who it is for & what it solves</h2>
-        <p>Built for anyone running local or remote MCP tools who wants least-privilege containment without rewriting upstream servers.</p>
+        <div>
+          <h2>Who it is for &amp; what it solves</h2>
+          <p>Built for anyone running local or remote MCP tools who wants least-privilege containment without rewriting upstream servers.</p>
+        </div>
       </div>
 
       <div class="orient-grid">
         <div class="audience-list">
           <div class="audience-row">
-            <h3>AI agent developers (OpenCode & Claude)</h3>
+            <h3>AI agent developers (OpenCode &amp; Claude)</h3>
             <p>Expose multiple MCP servers behind one authenticated endpoint without putting raw GitHub, database, or API tokens into client config files.</p>
           </div>
           <div class="audience-row">
-            <h3>Security & platform engineers</h3>
+            <h3>Security &amp; platform engineers</h3>
             <p>Cap tool blast radius (<code>max_tier</code>), quarantine silent rug-pull schema edits via TOFU, pause destructive calls for TOTP approval, and redact leaked secrets.</p>
           </div>
           <div class="audience-row">
-            <h3>Linux operators & auditors</h3>
+            <h3>Linux operators &amp; auditors</h3>
             <p>Confine <code>stdio</code> child processes with Bubblewrap, seccomp-bpf, Landlock VFS, and allowlisted egress proxies while verifying tamper-evident audit trails offline.</p>
           </div>
         </div>
 
-        <div class="compare-panel cut">
+        <div class="compare-card">
           <div class="compare-head">Without Outpost vs. With Outpost</div>
           <div class="table-wrap">
             <table class="compare-table">
@@ -171,25 +171,25 @@ const installCmd = "curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpo
     </div>
   </section>
 
-  <section class="section-band section-band--tinted">
+  <section class="band band--subtle">
     <div class="container">
       <div class="section-head">
-        <h2>Documentation portal</h2>
-        <p>Organized by workflow and subsystem. Every article links directly to verified source files in the repository.</p>
+        <div>
+          <h2>Documentation portal</h2>
+          <p>Organized by workflow and subsystem. Every article links directly to verified source files in the repository.</p>
+        </div>
       </div>
 
-      <div class="tasks-strip cut-sm" aria-label="Common tasks">
-        <span class="tasks-label">Common tasks:</span>
-        <div class="tasks-links">
-          {commonTasks.map((t) => (
-            <a href={t.href} class="task-link">{t.label}</a>
-          ))}
-        </div>
+      <div class="tasks-strip" aria-label="Common tasks">
+        <span class="tasks-label">Common tasks</span>
+        {commonTasks.map((t) => (
+          <a href={t.href} class="task-link">{t.label}</a>
+        ))}
       </div>
 
       <div class="portal-grid">
         {portalCategories.map((cat) => (
-          <section class="portal-card cut" aria-labelledby={`portal-${cat.id}`}>
+          <section class="portal-card" aria-labelledby={`portal-${cat.id}`}>
             <div class="portal-card-head">
               <div>
                 <h3 id={`portal-${cat.id}`}>{cat.title}</h3>
@@ -212,34 +212,33 @@ const installCmd = "curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpo
       </div>
 
       <div class="portal-footer-bar">
-        <a href="/all-pages/" class="key">Browse all {pages.length} articles (A-Z) & topic tags</a>
-        <a href="/llms.txt" class="key">Machine-readable index (llms.txt)</a>
+        <a href="/all-pages/" class="btn">Browse all {pages.length} articles (A-Z) &amp; topic tags</a>
+        <a href="/llms.txt" class="btn">Machine-readable index (llms.txt)</a>
       </div>
     </div>
   </section>
 
-  <section class="section-band">
+  <section class="band">
     <div class="container">
       <div class="section-head">
-        <h2>Under the hood: seven-stage inspection pipeline</h2>
-        <p>Every tool call passes through deterministic forward validators before execution, then reverses through sanitization and DLP before returning.</p>
+        <div>
+          <h2>Seven-stage inspection pipeline</h2>
+          <p>Every tool call passes through deterministic forward validators before execution, then reverses through sanitization and DLP before returning.</p>
+        </div>
+        <a href="/architecture/request-lifecycle/" class="btn btn--sm">Read request lifecycle</a>
       </div>
 
-      <div class="pipeline-showcase">
-        <div class="pipeline-list">
-          {pipelineStages.map((s) => (
-            <a href={s.href} class="pipeline-item">
-              <span class="pipeline-idx">{s.idx}</span>
-              <div>
-                <span class="pipeline-name">{s.name}</span>
-                <span class="pipeline-desc">{s.desc}</span>
-              </div>
-              <span class="pipeline-code">{s.code}</span>
-            </a>
-          ))}
-        </div>
-
-        <HairlineGate />
+      <div class="pipeline-list">
+        {pipelineStages.map((s) => (
+          <a href={s.href} class="pipeline-item">
+            <span class="pipeline-idx">{s.idx}</span>
+            <div class="pipeline-main">
+              <span class="pipeline-name">{s.name}</span>
+              <span class="pipeline-desc">{s.desc}</span>
+            </div>
+            <span class="pipeline-code">{s.code}</span>
+          </a>
+        ))}
       </div>
     </div>
   </section>
