@@ -17,5 +17,5 @@ Use the repository's documented maintenance process to refresh generated pages a
 
 ## Frontend & Wiki Design Contract
 
-All wiki UI, stylesheets, and frontend components in `site/` follow [DESIGN.md](DESIGN.md) (Hallmark Cobalt design system, `Familjen Grotesk` / `IBM Plex Sans` / `JetBrains Mono`, light/dark Cobalt tokens, and zero-slop Floor rules).
+All wiki UI, stylesheets, and frontend components in `site/` follow [DESIGN.md](DESIGN.md) (strict three-tone modern documentation system: two base colors + one accent color in both light and dark modes, `Inter` / `JetBrains Mono`).
 
