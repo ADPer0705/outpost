@@ -1,4 +1,5 @@
-package e2e_test
+// Package main_test contains black-box end-to-end tests for the outpost CLI and daemon.
+package main_test
 
 import (
 	"bufio"
@@ -19,6 +20,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"math/big"
@@ -47,7 +49,7 @@ import (
 )
 
 const (
-	e2eVersion = "2.0.0-e2e"
+	e2eVersion = "2.1.0-e2e"
 	e2eCommit  = "e2e1234"
 )
 
@@ -75,6 +77,11 @@ func TestMain(m *testing.M) {
 		case "__mock-detector":
 			os.Exit(runMockDetector(os.Args[2:]))
 		}
+	}
+
+	flag.Parse()
+	if testing.Short() {
+		os.Exit(m.Run())
 	}
 
 	exe, err := os.Executable()
@@ -888,11 +895,19 @@ func writeJSONLine(v any) {
 	_, _ = os.Stdout.Write(append(b, '\n'))
 }
 
+func requireFullE2E(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping e2e test in -short mode")
+	}
+}
+
 // SetupMockDetector provisions a temp directory with an `outpost-detector` symlink to
 // the test binary, placeholder `model.onnx` + `tokenizer.json` (plus optional embed files),
 // and writes `mock_detector_mode.json`. Returns (binaryPath, modelDir, embedDir).
 func SetupMockDetector(t *testing.T, mode MockDetectorMode, withEmbed bool) (string, string, string) {
 	t.Helper()
+	requireFullE2E(t)
 	base := t.TempDir()
 	binDir := filepath.Join(base, "bin")
 	modelDir := filepath.Join(base, "cls-model")
@@ -1025,6 +1040,7 @@ func MintClientToken(id, profile string) (ClientCreds, config.ClientConfig) {
 
 func NewE2EEnv(t *testing.T, opts ...EnvOption) *E2EEnv {
 	t.Helper()
+	requireFullE2E(t)
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatalf("chmod env dir: %v", err)
@@ -1301,6 +1317,7 @@ func RunOutpostCLI(t *testing.T, extraEnv map[string]string, args ...string) CLI
 
 func RunOutpostCLIWithStdin(t *testing.T, stdin string, extraEnv map[string]string, args ...string) CLIResult {
 	t.Helper()
+	requireFullE2E(t)
 	isoHome := t.TempDir()
 	isoSock := filepath.Join(isoHome, "rt")
 	_ = os.MkdirAll(isoSock, 0o700)
