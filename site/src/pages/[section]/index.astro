@@ -1,0 +1,91 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { getAllWikiPages, getNavGroups, SECTION_META, type SectionMeta, type WikiPage } from "../../lib/wiki";
+
+export async function getStaticPaths() {
+  const pages = await getAllWikiPages();
+  const navGroups = getNavGroups(pages);
+
+  return Object.values(SECTION_META).map((meta) => {
+    const group = navGroups.find((g) => g.id === meta.id);
+    const items = group?.items ?? pages.filter((p) => p.section === meta.id);
+    return {
+      params: { section: meta.id },
+      props: { meta, items, navGroups },
+    };
+  });
+}
+
+interface Props {
+  meta: SectionMeta;
+  items: WikiPage[];
+  navGroups: ReturnType<typeof getNavGroups>;
+}
+
+const { meta, items, navGroups } = Astro.props;
+---
+
+<BaseLayout
+  title={meta.label}
+  description={meta.description}
+  canonicalPath={meta.href}
+  currentSlug={`${meta.id}/`}
+  navGroups={navGroups}
+>
+  <div class="container docs-shell docs-shell--index">
+    <aside class="docs-sidebar" aria-label="Wiki navigation">
+      {navGroups.map((group) => (
+        <div class="sidebar-group">
+          <div class="sidebar-heading">
+            <a href={group.sectionHref}>{group.label}</a>
+          </div>
+          <ul class="sidebar-nav">
+            {group.items.map((item) => (
+              <li>
+                <a href={item.url}>{item.title}</a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </aside>
+
+    <section class="docs-article">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Home</a>
+        <span>/</span>
+        <span aria-current="page">{meta.label}</span>
+      </nav>
+
+      <header class="article-header">
+        <h1>{meta.label}</h1>
+        <p class="article-lead">{meta.description}</p>
+        <div class="article-meta">
+          <div class="tag-row">
+            <span class="tag-chip">{items.length} articles</span>
+          </div>
+          <div class="article-actions">
+            <a href="/all-pages/" class="key key--sm">Browse All 29 Pages</a>
+          </div>
+        </div>
+      </header>
+
+      <div class="category-list">
+        {items.map((item) => (
+          <a href={item.url} class="category-row">
+            <div class="category-row-main">
+              <h2 class="category-row-title">{item.title}</h2>
+              <p class="category-row-desc">{item.description}</p>
+            </div>
+            <div class="category-row-meta">
+              <span class="tag-chip">{item.readingMinutes} min read</span>
+              {item.tags.slice(0, 3).map((tag) => (
+                <span class="tag-chip">{tag}</span>
+              ))}
+            </div>
+          </a>
+        ))}
+      </div>
+    </section>
+  </div>
+</BaseLayout>

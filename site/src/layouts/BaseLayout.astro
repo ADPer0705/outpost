@@ -88,10 +88,11 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
         <nav aria-label="Primary">
           <ul class="nav-links">
             <li><a href="/quickstart/" aria-current={currentSlug === "quickstart" ? "page" : undefined}>Quickstart</a></li>
-            <li><a href="/architecture/overview/" aria-current={currentSlug.startsWith("architecture/") ? "page" : undefined}>Architecture</a></li>
-            <li><a href="/guides/configuration/" aria-current={currentSlug.startsWith("guides/") ? "page" : undefined}>Guides</a></li>
-            <li><a href="/components/ingress/" aria-current={currentSlug.startsWith("components/") ? "page" : undefined}>Components</a></li>
-            <li><a href="/reference/cli/" aria-current={currentSlug.startsWith("reference/") ? "page" : undefined}>Reference</a></li>
+            <li><a href="/architecture/" aria-current={currentSlug.startsWith("architecture") ? "page" : undefined}>Architecture</a></li>
+            <li><a href="/guides/" aria-current={currentSlug.startsWith("guides") ? "page" : undefined}>Guides</a></li>
+            <li><a href="/components/" aria-current={currentSlug.startsWith("components") ? "page" : undefined}>Components</a></li>
+            <li><a href="/reference/" aria-current={currentSlug.startsWith("reference") ? "page" : undefined}>Reference</a></li>
+            <li><a href="/all-pages/" aria-current={currentSlug === "all-pages" ? "page" : undefined}>All Pages</a></li>
           </ul>
         </nav>
 
@@ -147,6 +148,7 @@ const canonicalUrl = `https://outpost.dearanayji.rocks${canonicalPath}`;
               <li><a href="/quickstart/">Quickstart</a></li>
               <li><a href="/guides/installation-and-releases/">Installation & Releases</a></li>
               <li><a href="/architecture/security-model/">Security Model</a></li>
+              <li><a href="/all-pages/">All Pages (A-Z)</a></li>
               <li><a href="/reference/glossary/">Glossary</a></li>
             </ul>
           </div>

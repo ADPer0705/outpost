@@ -11,10 +11,12 @@ export async function getStaticPaths() {
     const idx = ordered.findIndex((p) => p.slug === page.slug);
     const prevPage = idx > 0 ? ordered[idx - 1] : null;
     const nextPage = idx >= 0 && idx < ordered.length - 1 ? ordered[idx + 1] : null;
-    const sectionLabel = navGroups.find((g) => g.items.some((i) => i.slug === page.slug))?.label ?? "Documentation";
+    const group = navGroups.find((g) => g.items.some((i) => i.slug === page.slug));
+    const sectionLabel = group?.label ?? "Documentation";
+    const sectionHref = group?.sectionHref ?? "/all-pages/";
     return {
       params: { slug: page.slug },
-      props: { page, navGroups, prevPage, nextPage, sectionLabel },
+      props: { page, navGroups, prevPage, nextPage, sectionLabel, sectionHref },
     };
   });
 }
@@ -25,9 +27,10 @@ interface Props {
   prevPage: WikiPage | null;
   nextPage: WikiPage | null;
   sectionLabel: string;
+  sectionHref: string;
 }
 
-const { page, navGroups, prevPage, nextPage, sectionLabel } = Astro.props;
+const { page, navGroups, prevPage, nextPage, sectionLabel, sectionHref } = Astro.props;
 const verifiedDate = page.verifiedAt ? page.verifiedAt.slice(0, 10) : "2026-12-07";
 const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
 ---
@@ -43,7 +46,9 @@ const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
     <aside class="docs-sidebar" aria-label="Wiki navigation">
       {navGroups.map((group) => (
         <div class="sidebar-group">
-          <div class="sidebar-heading">{group.label}</div>
+          <div class="sidebar-heading">
+            <a href={group.sectionHref}>{group.label}</a>
+          </div>
           <ul class="sidebar-nav">
             {group.items.map((item) => (
               <li>
@@ -61,7 +66,7 @@ const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
       <nav class="breadcrumbs" aria-label="Breadcrumb">
         <a href="/">Home</a>
         <span>/</span>
-        <span>{sectionLabel}</span>
+        <a href={sectionHref}>{sectionLabel}</a>
         <span>/</span>
         <span aria-current="page">{page.title}</span>
       </nav>
