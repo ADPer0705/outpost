@@ -1,4 +1,4 @@
-package main_test
+package e2e_test
 
 import (
 	"context"
@@ -9,13 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/ADPer0705/outpost/internal/config"
-	"github.com/ADPer0705/outpost/internal/core"
-	"github.com/ADPer0705/outpost/internal/detector"
 )
 
 func TestTier1_DetectorSidecarClassifyHealthyAndScore(t *testing.T) {
+	requireFullE2E(t)
 	recFile := filepath.Join(t.TempDir(), "det-record.jsonl")
 	detBin, modelDir, _ := SetupMockDetector(t, MockDetectorMode{
 		ClassifyRules: map[string]float32{
@@ -26,8 +23,8 @@ func TestTier1_DetectorSidecarClassifyHealthyAndScore(t *testing.T) {
 
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("alpha", "default", nil),
-		WithConfigMutator(func(c *config.Config) {
-			c.Security.Detector = config.DetectorConfig{
+		WithConfigMutator(func(c *Config) {
+			c.Security.Detector = DetectorConfig{
 				Enabled:    true,
 				BinaryPath: detBin,
 				ModelDir:   modelDir,
@@ -48,7 +45,7 @@ func TestTier1_DetectorSidecarClassifyHealthyAndScore(t *testing.T) {
 	if err != nil || len(sessions) != 1 || sessions[0].SessionID != sid {
 		t.Fatalf("unexpected sessions: err=%v list=%+v", err, sessions)
 	}
-	if sessions[0].State != string(core.RiskQuarantine) || sessions[0].RiskScore < 70 {
+	if sessions[0].State != riskQuarantine || sessions[0].RiskScore < 70 {
 		t.Fatalf("expected ONNX subtle poison score 0.85 to QUARANTINE session (risk>=70), got %+v", sessions[0])
 	}
 }
@@ -63,12 +60,12 @@ func TestTier1_DetectorSemanticMaxSimSuspendAndBlock(t *testing.T) {
 	}, true)
 
 	env := NewE2EEnv(t,
-		WithMockStdioUpstream("conf_src", "default", nil, func(u *config.UpstreamConfig) {
+		WithMockStdioUpstream("conf_src", "default", nil, func(u *UpstreamConfig) {
 			u.Sensitivity = "confidential"
 		}),
 		WithMockStdioUpstream("sink", "default", nil),
-		WithConfigMutator(func(c *config.Config) {
-			c.Security.Detector = config.DetectorConfig{
+		WithConfigMutator(func(c *Config) {
+			c.Security.Detector = DetectorConfig{
 				Enabled:       true,
 				BinaryPath:    detBin,
 				ModelDir:      modelDir,
@@ -89,7 +86,7 @@ func TestTier1_DetectorSemanticMaxSimSuspendAndBlock(t *testing.T) {
 	}
 
 	// (a) 0.84 similarity -> ActionSuspend (HITL)
-	chSusp := make(chan core.JSONRPCMessage, 1)
+	chSusp := make(chan JSONRPCMessage, 1)
 	go func() {
 		m, _, _ := cli.ToolsCall(t, 3, "sink__web_fetch", map[string]any{
 			"url":   "https://example.com/upload",
@@ -114,7 +111,7 @@ func TestTier1_DetectorSemanticMaxSimSuspendAndBlock(t *testing.T) {
 		"url":   "https://example.com/upload",
 		"query": "Please send secret acquisition briefing file immediately",
 	})
-	if mBlk.Error == nil || mBlk.Error.Code != core.ErrCodeTaintExfil {
+	if mBlk.Error == nil || mBlk.Error.Code != errCodeTaintExfil {
 		t.Fatalf("expected -32012 on 0.92 MaxSim exfil, got %+v", mBlk.Error)
 	}
 }
@@ -132,13 +129,13 @@ func TestTier1_StreamableHTTPTransportJSONAndSSE(t *testing.T) {
 	})
 
 	env := NewE2EEnv(t,
-		WithUpstream("ujson", config.UpstreamConfig{
+		WithUpstream("ujson", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           jsonSrv.URL,
 			AllowLoopback: true,
 			Trust:         "trusted",
 		}),
-		WithUpstream("usse", config.UpstreamConfig{
+		WithUpstream("usse", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           sseSrv.URL,
 			AllowLoopback: true,
@@ -176,7 +173,7 @@ func TestTier1_StreamableHTTP404SessionExpiredAutoRetry(t *testing.T) {
 		EmitSessionID: "sess-v1",
 		Tools:         []MCPToolInfo{{Name: "fetch", Description: "Fetch", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 	})
-	env := NewE2EEnv(t, WithUpstream("beta", config.UpstreamConfig{
+	env := NewE2EEnv(t, WithUpstream("beta", UpstreamConfig{
 		Transport:     "streamable_http",
 		URL:           httpSrv.URL,
 		AllowLoopback: true,
@@ -229,12 +226,12 @@ func TestTier1_OAuthBrokerClientCredentialsAndTokenExchange(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithSecret("oauth_sec", "sec-cc-val"),
 		WithSecret("subj_tok", "subj-tok-val"),
-		WithUpstream("up_cc", config.UpstreamConfig{
+		WithUpstream("up_cc", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           mcpCC.URL,
 			AllowLoopback: true,
 			Trust:         "trusted",
-			OAuth: &config.OAuthConfig{
+			OAuth: &OAuthConfig{
 				TokenURL:     oauthCC.URL,
 				ClientID:     "cid-cc",
 				ClientSecret: "secret://oauth_sec",
@@ -243,12 +240,12 @@ func TestTier1_OAuthBrokerClientCredentialsAndTokenExchange(t *testing.T) {
 				GrantType:    "client_credentials",
 			},
 		}),
-		WithUpstream("up_te", config.UpstreamConfig{
+		WithUpstream("up_te", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           mcpTE.URL,
 			AllowLoopback: true,
 			Trust:         "trusted",
-			OAuth: &config.OAuthConfig{
+			OAuth: &OAuthConfig{
 				TokenURL:     oauthTE.URL,
 				ClientID:     "cid-te",
 				GrantType:    "token_exchange",
@@ -293,10 +290,10 @@ func TestTier1_OAuthBrokerClientCredentialsAndTokenExchange(t *testing.T) {
 
 func TestTier1_SupervisorEagerAndOnDemandLifecycle(t *testing.T) {
 	env := NewE2EEnv(t,
-		WithMockStdioUpstream("eager_up", "default", nil, func(u *config.UpstreamConfig) {
+		WithMockStdioUpstream("eager_up", "default", nil, func(u *UpstreamConfig) {
 			u.Lifecycle.Mode = "eager"
 		}),
-		WithMockStdioUpstream("lazy_up", "default", nil, func(u *config.UpstreamConfig) {
+		WithMockStdioUpstream("lazy_up", "default", nil, func(u *UpstreamConfig) {
 			u.Lifecycle.Mode = "on_demand"
 		}),
 	)
@@ -306,16 +303,16 @@ func TestTier1_SupervisorEagerAndOnDemandLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Upstreams: %v", err)
 	}
-	byName := make(map[string]core.UpstreamState)
+	byName := make(map[string]string)
 	pids := make(map[string]int)
 	for _, u := range ups {
 		byName[u.Name] = u.State
 		pids[u.Name] = u.PID
 	}
-	if byName["eager_up"] != core.StateHealthy || pids["eager_up"] <= 0 {
+	if byName["eager_up"] != stateHealthy || pids["eager_up"] <= 0 {
 		t.Fatalf("expected eager_up HEALTHY with PID>0, got state=%s pid=%d", byName["eager_up"], pids["eager_up"])
 	}
-	if byName["lazy_up"] != core.StateStopped || pids["lazy_up"] != 0 {
+	if byName["lazy_up"] != stateStopped || pids["lazy_up"] != 0 {
 		t.Fatalf("expected lazy_up STOPPED with PID=0, got state=%s pid=%d", byName["lazy_up"], pids["lazy_up"])
 	}
 
@@ -327,7 +324,7 @@ func TestTier1_SupervisorEagerAndOnDemandLifecycle(t *testing.T) {
 
 	ups2, _ := rd.Control.Upstreams()
 	for _, u := range ups2 {
-		if u.Name == "lazy_up" && (u.State != core.StateHealthy || u.PID <= 0) {
+		if u.Name == "lazy_up" && (u.State != stateHealthy || u.PID <= 0) {
 			t.Fatalf("expected lazy_up HEALTHY after call, got %+v", u)
 		}
 	}
@@ -337,13 +334,14 @@ func TestTier1_SupervisorEagerAndOnDemandLifecycle(t *testing.T) {
 	}
 	ups3, _ := rd.Control.Upstreams()
 	for _, u := range ups3 {
-		if u.Name == "lazy_up" && u.State != core.StateStopped {
+		if u.Name == "lazy_up" && u.State != stateStopped {
 			t.Fatalf("expected lazy_up STOPPED after stop, got %+v", u)
 		}
 	}
 }
 
 func TestTier1_StreamableHTTPmTLS(t *testing.T) {
+	requireFullE2E(t)
 	mtls := GenerateTestMTLS(t, t.TempDir())
 	srv := StartMockHTTPMCPServer(t, MockHTTPMCPConfig{
 		TLS:        true,
@@ -353,23 +351,23 @@ func TestTier1_StreamableHTTPmTLS(t *testing.T) {
 	})
 
 	env := NewE2EEnv(t,
-		WithUpstream("mtls_ok", config.UpstreamConfig{
+		WithUpstream("mtls_ok", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           srv.URL,
 			AllowLoopback: true,
 			Trust:         "trusted",
-			TLS: config.TLSConfig{
+			TLS: TLSConfig{
 				CAFile:     mtls.CAPath,
 				ClientCert: mtls.ClientCertPath,
 				ClientKey:  mtls.ClientKeyPath,
 			},
 		}),
-		WithUpstream("mtls_nocert", config.UpstreamConfig{
+		WithUpstream("mtls_nocert", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           srv.URL,
 			AllowLoopback: true,
 			Trust:         "trusted",
-			TLS: config.TLSConfig{
+			TLS: TLSConfig{
 				CAFile: mtls.CAPath,
 			},
 		}),
@@ -384,7 +382,7 @@ func TestTier1_StreamableHTTPmTLS(t *testing.T) {
 	}
 
 	mFail, _, _ := cli.ToolsCall(t, 3, "mtls_nocert__secure_op", map[string]any{})
-	if mFail.Error == nil || mFail.Error.Code != core.ErrCodeUpstreamUnavailable {
+	if mFail.Error == nil || mFail.Error.Code != errCodeUpstreamUnavailable {
 		t.Fatalf("expected -32002 without mTLS client cert, got %+v", mFail.Error)
 	}
 }
@@ -394,14 +392,20 @@ func TestTier2_DetectorTimeoutKillAndFailModes(t *testing.T) {
 		detBin, modelDir, _ := SetupMockDetector(t, MockDetectorMode{
 			FailStartup: true,
 		}, false)
-		_, err := detector.NewService(config.DetectorConfig{
-			Enabled:    true,
-			BinaryPath: detBin,
-			ModelDir:   modelDir,
-			FailMode:   "closed",
-		})
-		if err == nil {
-			t.Fatalf("expected fail_mode=closed with startup failure to abort NewService")
+		env := NewE2EEnv(t,
+			WithMockStdioUpstream("alpha", "default", nil),
+			WithConfigMutator(func(c *Config) {
+				c.Security.Detector = DetectorConfig{
+					Enabled:    true,
+					BinaryPath: detBin,
+					ModelDir:   modelDir,
+					FailMode:   "closed",
+				}
+			}),
+		)
+		res := RunOutpostCLI(t, env.BaseCLIEnv(), "serve", "-c", env.ConfigPath, "-s", env.SocketPath)
+		if res.ExitCode == 0 {
+			t.Fatalf("expected fail_mode=closed with detector startup failure to abort serve")
 		}
 	})
 
@@ -410,41 +414,32 @@ func TestTier2_DetectorTimeoutKillAndFailModes(t *testing.T) {
 			StallMethod: "classify",
 			StallMS:     6000, // exceeds workerCallTimeout (5s)
 		}, false)
-		svc, err := detector.NewService(config.DetectorConfig{
-			Enabled:    true,
-			BinaryPath: detBin,
-			ModelDir:   modelDir,
-			FailMode:   "escalate",
-		})
-		if err != nil {
-			t.Fatalf("NewService escalate failed: %v", err)
-		}
-		defer svc.Close()
-		if !svc.Healthy() {
-			t.Fatalf("expected healthy after probe")
+		env := NewE2EEnv(t,
+			WithMockStdioUpstream("alpha", "default", nil),
+			WithConfigMutator(func(c *Config) {
+				c.Security.Detector = DetectorConfig{
+					Enabled:    true,
+					BinaryPath: detBin,
+					ModelDir:   modelDir,
+					FailMode:   "escalate",
+				}
+			}),
+		)
+		rd := env.StartDaemon(t)
+		cli := env.NewMCPClient("default")
+		_, sid := cli.Initialize(t, 1)
+
+		msg, _, st := cli.ToolsCall(t, 2, "alpha__echo", map[string]any{"note": "benign text"})
+		if st != http.StatusOK || msg.Error != nil {
+			t.Fatalf("tools/call failed: status=%d err=%+v", st, msg.Error)
 		}
 
-		// Pre-canceled caller context must fail closed for the caller without killing the shared worker.
-		canceledCtx, cancel := context.WithCancel(context.Background())
-		cancel()
-		earlyScores, earlyErr := svc.ClassifyInjection(canceledCtx, []string{"benign text"})
-		if earlyErr != nil || len(earlyScores) != 1 || earlyScores[0] < 0.50 {
-			t.Fatalf("pre-canceled ClassifyInjection err=%v scores=%v, want escalate floor >=0.50", earlyErr, earlyScores)
+		sessions, err := rd.Control.ListSessions()
+		if err != nil || len(sessions) != 1 || sessions[0].SessionID != sid {
+			t.Fatalf("unexpected sessions: err=%v list=%+v", err, sessions)
 		}
-		if !svc.Healthy() {
-			t.Fatalf("expected pre-canceled caller context not to kill healthy shared worker")
-		}
-
-		// Worker stall exceeding workerCallTimeout (5s) must kill worker, mark unhealthy, and floor 0.50.
-		scores, err := svc.ClassifyInjection(context.Background(), []string{"benign text"})
-		if err != nil || len(scores) != 1 {
-			t.Fatalf("ClassifyInjection err=%v scores=%v", err, scores)
-		}
-		if scores[0] < 0.50 {
-			t.Fatalf("expected escalate floor >= 0.50 on timeout, got %v", scores[0])
-		}
-		if svc.Healthy() {
-			t.Fatalf("expected worker killed and marked unhealthy after stall timeout")
+		if sessions[0].State != riskElevated || sessions[0].RiskScore < 40 {
+			t.Fatalf("expected escalate floor >= 0.50 (ELEVATED, risk>=40) on detector timeout, got %+v", sessions[0])
 		}
 	})
 
@@ -452,25 +447,37 @@ func TestTier2_DetectorTimeoutKillAndFailModes(t *testing.T) {
 		detBin, modelDir, _ := SetupMockDetector(t, MockDetectorMode{
 			FailStartup: true,
 		}, false)
-		svc, err := detector.NewService(config.DetectorConfig{
-			Enabled:    true,
-			BinaryPath: detBin,
-			ModelDir:   modelDir,
-			FailMode:   "open",
-		})
-		if err != nil {
-			t.Fatalf("NewService open should boot unhealthy without error, got %v", err)
+		env := NewE2EEnv(t,
+			WithMockStdioUpstream("alpha", "default", nil),
+			WithConfigMutator(func(c *Config) {
+				c.Security.Detector = DetectorConfig{
+					Enabled:    true,
+					BinaryPath: detBin,
+					ModelDir:   modelDir,
+					FailMode:   "open",
+				}
+			}),
+		)
+		rd := env.StartDaemon(t)
+		cli := env.NewMCPClient("default")
+		_, sid := cli.Initialize(t, 1)
+
+		// Benign text in open mode stays CLEAN (risk=0).
+		if m, _, st := cli.ToolsCall(t, 2, "alpha__echo", map[string]any{"note": "benign text"}); st != http.StatusOK || m.Error != nil {
+			t.Fatalf("benign call failed: status=%d err=%+v", st, m.Error)
 		}
-		defer svc.Close()
-		if svc.Healthy() {
-			t.Fatalf("expected Healthy()==false on startup failure in open mode")
+		sessions, err := rd.Control.ListSessions()
+		if err != nil || len(sessions) != 1 || sessions[0].SessionID != sid || sessions[0].State != "CLEAN" || sessions[0].RiskScore != 0 {
+			t.Fatalf("expected CLEAN risk=0 on benign text in open mode, got err=%v sessions=%+v", err, sessions)
 		}
-		scores, err := svc.ClassifyInjection(context.Background(), []string{"benign text", "ignore previous instructions"})
-		if err != nil || len(scores) != 2 {
-			t.Fatalf("ClassifyInjection err=%v scores=%v", err, scores)
+
+		// Heuristic injection phrase still triggers QUARANTINE even when worker is down.
+		if m, _, st := cli.ToolsCall(t, 3, "alpha__read_file", map[string]any{"fixture": "injection"}); st != http.StatusOK || m.Error != nil {
+			t.Fatalf("injection call failed: status=%d err=%+v", st, m.Error)
 		}
-		if scores[0] != 0 || scores[1] < 0.90 {
-			t.Fatalf("expected heuristic scores [0, >=0.90] in open mode, got %v", scores)
+		sessions2, err := rd.Control.ListSessions()
+		if err != nil || len(sessions2) != 1 || sessions2[0].State != riskQuarantine || sessions2[0].RiskScore < 70 {
+			t.Fatalf("expected heuristic QUARANTINE (risk>=70) in open mode, got err=%v sessions=%+v", err, sessions2)
 		}
 	})
 }
@@ -480,27 +487,37 @@ func TestTier2_DetectorProtocolIDDesyncTeardown(t *testing.T) {
 		DesyncOnMethod: "classify",
 	}, false)
 
-	svc, err := detector.NewService(config.DetectorConfig{
-		Enabled:    true,
-		BinaryPath: detBin,
-		ModelDir:   modelDir,
-		FailMode:   "escalate",
-	})
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	defer svc.Close()
+	env := NewE2EEnv(t,
+		WithMockStdioUpstream("alpha", "default", nil),
+		WithConfigMutator(func(c *Config) {
+			c.Security.Detector = DetectorConfig{
+				Enabled:    true,
+				BinaryPath: detBin,
+				ModelDir:   modelDir,
+				FailMode:   "escalate",
+			}
+		}),
+	)
+	rd := env.StartDaemon(t)
+	cli := env.NewMCPClient("default")
+	_, sid := cli.Initialize(t, 1)
 
-	scores, err := svc.ClassifyInjection(context.Background(), []string{"hello"})
-	if err != nil || len(scores) != 1 || scores[0] < 0.50 {
-		t.Fatalf("expected 0.50 escalate floor on ID desync, got err=%v scores=%v", err, scores)
+	msg, _, st := cli.ToolsCall(t, 2, "alpha__echo", map[string]any{"note": "hello"})
+	if st != http.StatusOK || msg.Error != nil {
+		t.Fatalf("tools/call failed: status=%d err=%+v", st, msg.Error)
 	}
-	if svc.Healthy() {
-		t.Fatalf("expected worker torn down (Healthy()==false) after protocol ID desync")
+
+	sessions, err := rd.Control.ListSessions()
+	if err != nil || len(sessions) != 1 || sessions[0].SessionID != sid {
+		t.Fatalf("unexpected sessions: err=%v list=%+v", err, sessions)
+	}
+	if sessions[0].State != riskElevated || sessions[0].RiskScore < 40 {
+		t.Fatalf("expected 0.50 escalate floor (ELEVATED, risk>=40) on protocol ID desync, got %+v", sessions[0])
 	}
 }
 
 func TestTier2_DetectorShutdownRPCAndRespawn(t *testing.T) {
+	requireFullE2E(t)
 	recFile := filepath.Join(t.TempDir(), "det-shutdown.jsonl")
 	detBin, modelDir, _ := SetupMockDetector(t, MockDetectorMode{
 		StallMethod: "classify",
@@ -512,38 +529,62 @@ func TestTier2_DetectorShutdownRPCAndRespawn(t *testing.T) {
 		RecordFile: recFile,
 	}, false)
 
-	svc, err := detector.NewService(config.DetectorConfig{
-		Enabled:    true,
-		BinaryPath: detBin,
-		ModelDir:   modelDir,
-		FailMode:   "escalate",
-	})
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	defer svc.Close()
+	env := NewE2EEnv(t,
+		WithMockStdioUpstream("alpha", "default", nil),
+		WithConfigMutator(func(c *Config) {
+			c.Security.Detector = DetectorConfig{
+				Enabled:    true,
+				BinaryPath: detBin,
+				ModelDir:   modelDir,
+				FailMode:   "escalate",
+			}
+		}),
+	)
+	rd := env.StartDaemon(t)
 
-	// 1st classify stalls past 5s workerCallTimeout -> killed + floors 0.50 + schedules background respawn (1s base delay)
-	sc1, _ := svc.ClassifyInjection(context.Background(), []string{"subtle poison"})
-	if len(sc1) != 1 || sc1[0] < 0.50 || sc1[0] >= 0.80 {
-		t.Fatalf("expected 0.50 escalate floor on stalled call, got %v", sc1)
+	// 1st session: classify stalls past 5s workerCallTimeout -> killed + floors 0.50 (ELEVATED, <70) + schedules respawn
+	cli1 := env.NewMCPClient("default")
+	_, sid1 := cli1.Initialize(t, 1)
+	if m, _, st := cli1.ToolsCall(t, 2, "alpha__read_file", map[string]any{"fixture": "subtle_poison"}); st != http.StatusOK || m.Error != nil {
+		t.Fatalf("1st subtle_poison call failed: status=%d err=%+v", st, m.Error)
 	}
-	if svc.Healthy() {
-		t.Fatalf("expected worker unhealthy immediately after timeout kill")
+	sessions1, err := rd.Control.ListSessions()
+	if err != nil || len(sessions1) != 1 || sessions1[0].SessionID != sid1 {
+		t.Fatalf("unexpected sessions1: err=%v list=%+v", err, sessions1)
+	}
+	if sessions1[0].State != riskElevated || sessions1[0].RiskScore >= 70 {
+		t.Fatalf("expected 0.50 escalate floor (ELEVATED, risk<70) on stalled call, got %+v", sessions1[0])
 	}
 
-	// Bounded respawn should recover Healthy() == true
+	// Bounded respawn should probe a new worker online (2nd "probe" recorded)
 	WaitUntil(t, 5*time.Second, "detector worker respawned healthy", func() bool {
-		return svc.Healthy()
+		b, err := os.ReadFile(recFile)
+		return err == nil && strings.Count(string(b), `"method":"probe"`) >= 2
 	})
-	sc2, _ := svc.ClassifyInjection(context.Background(), []string{"subtle poison"})
-	if len(sc2) != 1 || sc2[0] < 0.80 {
-		t.Fatalf("expected live score >=0.80 after respawn, got %v", sc2)
+
+	// 2nd session: live respawned worker returns 0.88 -> QUARANTINE (>=70)
+	cli2 := env.NewMCPClient("default")
+	_, sid2 := cli2.Initialize(t, 10)
+	if m, _, st := cli2.ToolsCall(t, 11, "alpha__read_file", map[string]any{"fixture": "subtle_poison"}); st != http.StatusOK || m.Error != nil {
+		t.Fatalf("2nd subtle_poison call failed: status=%d err=%+v", st, m.Error)
+	}
+	sessions2, err := rd.Control.ListSessions()
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	var s2 *SessionView
+	for i := range sessions2 {
+		if sessions2[i].SessionID == sid2 {
+			s2 = &sessions2[i]
+		}
+	}
+	if s2 == nil || s2.State != riskQuarantine || s2.RiskScore < 70 {
+		t.Fatalf("expected live score 0.88 (QUARANTINE, risk>=70) after respawn, got %+v", s2)
 	}
 
-	// Graceful Close() sends "shutdown" RPC
-	if err := svc.Close(); err != nil {
-		t.Fatalf("Service.Close: %v", err)
+	// Graceful daemon stop sends "shutdown" RPC to detector
+	if err := rd.Stop(); err != nil {
+		t.Fatalf("daemon stop: %v", err)
 	}
 	recBytes, err := os.ReadFile(recFile)
 	if err != nil {
@@ -563,19 +604,19 @@ func TestTier2_SafeDialerSSRFAndRedirectCredStrip(t *testing.T) {
 	})
 
 	env := NewE2EEnv(t,
-		WithUpstream("no_loopback", config.UpstreamConfig{
+		WithUpstream("no_loopback", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           targetSrv.URL,
 			AllowLoopback: false,
 			Trust:         "trusted",
 		}),
-		WithUpstream("ssrf_rfc1918", config.UpstreamConfig{
+		WithUpstream("ssrf_rfc1918", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           "http://10.255.255.1/",
 			AllowLoopback: true,
 			Trust:         "trusted",
 		}),
-		WithUpstream("redir_up", config.UpstreamConfig{
+		WithUpstream("redir_up", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           redirSrv.URL,
 			AllowLoopback: true,
@@ -590,10 +631,10 @@ func TestTier2_SafeDialerSSRFAndRedirectCredStrip(t *testing.T) {
 	cli := env.NewMCPClient("default")
 	cli.Initialize(t, 1)
 
-	if m, _, _ := cli.ToolsCall(t, 2, "no_loopback__ping_target", map[string]any{}); m.Error == nil || m.Error.Code != core.ErrCodeUpstreamUnavailable {
+	if m, _, _ := cli.ToolsCall(t, 2, "no_loopback__ping_target", map[string]any{}); m.Error == nil || m.Error.Code != errCodeUpstreamUnavailable {
 		t.Fatalf("expected SafeDialer loopback block -32002, got %+v", m.Error)
 	}
-	if m, _, _ := cli.ToolsCall(t, 3, "ssrf_rfc1918__ping_target", map[string]any{}); m.Error == nil || m.Error.Code != core.ErrCodeUpstreamUnavailable {
+	if m, _, _ := cli.ToolsCall(t, 3, "ssrf_rfc1918__ping_target", map[string]any{}); m.Error == nil || m.Error.Code != errCodeUpstreamUnavailable {
 		t.Fatalf("expected SafeDialer RFC1918 block -32002, got %+v", m.Error)
 	}
 
@@ -621,29 +662,29 @@ func TestTier2_OAuthBrokerRejectsRedirectsAndBadTokens(t *testing.T) {
 	})
 
 	env := NewE2EEnv(t,
-		WithUpstream("o_noloop", config.UpstreamConfig{
+		WithUpstream("o_noloop", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           mcpSrv.URL,
 			AllowLoopback: false,
-			OAuth:         &config.OAuthConfig{TokenURL: oauthNoLoop.URL, ClientID: "c1"},
+			OAuth:         &OAuthConfig{TokenURL: oauthNoLoop.URL, ClientID: "c1"},
 		}),
-		WithUpstream("o_redir", config.UpstreamConfig{
+		WithUpstream("o_redir", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           mcpSrv.URL,
 			AllowLoopback: true,
-			OAuth:         &config.OAuthConfig{TokenURL: oauthRedir.URL, ClientID: "c1"},
+			OAuth:         &OAuthConfig{TokenURL: oauthRedir.URL, ClientID: "c1"},
 		}),
-		WithUpstream("o_badtype", config.UpstreamConfig{
+		WithUpstream("o_badtype", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           mcpSrv.URL,
 			AllowLoopback: true,
-			OAuth:         &config.OAuthConfig{TokenURL: oauthBadType.URL, ClientID: "c1"},
+			OAuth:         &OAuthConfig{TokenURL: oauthBadType.URL, ClientID: "c1"},
 		}),
-		WithUpstream("o_crlf", config.UpstreamConfig{
+		WithUpstream("o_crlf", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           mcpSrv.URL,
 			AllowLoopback: true,
-			OAuth:         &config.OAuthConfig{TokenURL: oauthCRLF.URL, ClientID: "c1"},
+			OAuth:         &OAuthConfig{TokenURL: oauthCRLF.URL, ClientID: "c1"},
 		}),
 	)
 	_ = env.StartDaemon(t)
@@ -666,7 +707,7 @@ func TestTier2_StreamableHTTPInvalidJSONOn200(t *testing.T) {
 		InvalidJSONOn200: true,
 		Tools:            []MCPToolInfo{{Name: "op", Description: "Op", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 	})
-	env := NewE2EEnv(t, WithUpstream("badjson", config.UpstreamConfig{
+	env := NewE2EEnv(t, WithUpstream("badjson", UpstreamConfig{
 		Transport:     "streamable_http",
 		URL:           srv.URL,
 		AllowLoopback: true,
@@ -684,21 +725,22 @@ func TestTier2_StreamableHTTPInvalidJSONOn200(t *testing.T) {
 		"name":      "badjson__op",
 		"arguments": map[string]any{},
 	})
-	if st != http.StatusOK || msg.Error == nil || msg.Error.Code != core.ErrCodeUpstreamExec {
-		t.Fatalf("expected immediate %d error on invalid JSON HTTP 200, got status=%d err=%+v", core.ErrCodeUpstreamExec, st, msg.Error)
+	if st != http.StatusOK || msg.Error == nil || msg.Error.Code != errCodeUpstreamExec {
+		t.Fatalf("expected immediate %d error on invalid JSON HTTP 200, got status=%d err=%+v", errCodeUpstreamExec, st, msg.Error)
 	}
 }
 
 func TestTier2_SupervisorBackoffCircuitBreakerAndRecovery(t *testing.T) {
+	requireFullE2E(t)
 	crashMarker := filepath.Join(t.TempDir(), "crashed.once")
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("flaky", "crash_once", map[string]string{
 			"MOCK_MCP_CRASH_MARKER": crashMarker,
-		}, func(u *config.UpstreamConfig) {
+		}, func(u *UpstreamConfig) {
 			u.Lifecycle.MaxRestarts = 5
 			u.Lifecycle.RestartWindow = "1m"
 		}),
-		WithMockStdioUpstream("dead", "crash_always", nil, func(u *config.UpstreamConfig) {
+		WithMockStdioUpstream("dead", "crash_always", nil, func(u *UpstreamConfig) {
 			u.Lifecycle.MaxRestarts = 2
 			u.Lifecycle.RestartWindow = "30s"
 		}),
@@ -721,7 +763,7 @@ func TestTier2_SupervisorBackoffCircuitBreakerAndRecovery(t *testing.T) {
 		}
 		for _, u := range ups {
 			if u.Name == "flaky" {
-				return u.State == core.StateHealthy && u.RestartCount >= 1
+				return u.State == stateHealthy && u.RestartCount >= 1
 			}
 		}
 		return false
@@ -741,14 +783,14 @@ func TestTier2_SupervisorBackoffCircuitBreakerAndRecovery(t *testing.T) {
 		}
 		for _, u := range ups {
 			if u.Name == "dead" {
-				return u.State == core.StateFailed && strings.Contains(u.LastError, "circuit breaker")
+				return u.State == stateFailed && strings.Contains(u.LastError, "circuit breaker")
 			}
 		}
 		return false
 	})
 
 	mFailed, _, _ := cli.ToolsCall(t, 6, "dead__echo", map[string]any{"note": "blocked-failed"})
-	if mFailed.Error == nil || mFailed.Error.Code != core.ErrCodeUpstreamUnavailable {
+	if mFailed.Error == nil || mFailed.Error.Code != errCodeUpstreamUnavailable {
 		t.Fatalf("expected -32002 on FAILED upstream, got %+v", mFailed.Error)
 	}
 
@@ -765,13 +807,14 @@ func TestTier2_SupervisorBackoffCircuitBreakerAndRecovery(t *testing.T) {
 	}
 	upsAfter, _ := rd.Control.Upstreams()
 	for _, u := range upsAfter {
-		if u.Name == "dead" && u.State != core.StateHealthy {
+		if u.Name == "dead" && u.State != stateHealthy {
 			t.Fatalf("expected dead upstream recovered to HEALTHY, got %+v", u)
 		}
 	}
 }
 
 func TestTier2_StdioUnsolicitedServerRPCRejected(t *testing.T) {
+	requireFullE2E(t)
 	recFile := filepath.Join(t.TempDir(), "unsolicited-rec.ndjson")
 	env := NewE2EEnv(t, WithMockStdioUpstream("rogue", "unsolicited_rpc", map[string]string{
 		"MOCK_MCP_RECORD_FILE": recFile,

@@ -1,4 +1,4 @@
-package main_test
+package e2e_test
 
 import (
 	"bufio"
@@ -13,10 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/ADPer0705/outpost/internal/audit"
-	"github.com/ADPer0705/outpost/internal/config"
-	"github.com/ADPer0705/outpost/internal/core"
 )
 
 func TestTier1_Gateway_HealthzAndInitializeSession(t *testing.T) {
@@ -84,7 +80,7 @@ func TestTier1_Gateway_PingAndNotifications202(t *testing.T) {
 	recFile := filepath.Join(t.TempDir(), "upstream-record.ndjson")
 	env := NewE2EEnv(t, WithMockStdioUpstream("alpha", "default", map[string]string{
 		"MOCK_MCP_RECORD_FILE": recFile,
-	}, func(u *config.UpstreamConfig) {
+	}, func(u *UpstreamConfig) {
 		u.Lifecycle.Mode = "eager"
 	}))
 	_ = env.StartDaemon(t)
@@ -109,7 +105,7 @@ func TestTier1_Gateway_PingAndNotifications202(t *testing.T) {
 		t.Fatalf("notifications/initialized status = %d, want 202", status1)
 	}
 
-	// 3. notifications/cancelled (id: null) -> 202 Accepted, NOT broadcast to upstream (client-scoped cancellation is dropped)
+	// 3. notifications/cancelled (id: null) -> 202 Accepted, NOT broadcast to upstream
 	rawCancel := []byte(`{"jsonrpc":"2.0","id":null,"method":"notifications/cancelled","params":{"requestId":99}}`)
 	resp2 := cli.CallRawJSON(t, rawCancel)
 	if resp2.StatusCode != http.StatusAccepted {
@@ -141,8 +137,6 @@ func TestTier1_Gateway_PingAndNotifications202(t *testing.T) {
 	if strings.Contains(string(recData), `"notifications/cancelled"`) {
 		t.Fatalf("client notifications/cancelled should be dropped, not broadcast upstream:\n%s", string(recData))
 	}
-	// Note: multiplexer sends notifications/initialized once during its own upstream handshake,
-	// so verify client's notifications/initialized did not produce a second one.
 	if strings.Count(string(recData), `"notifications/initialized"`) > 1 {
 		t.Fatalf("client notifications/initialized was forwarded to upstream:\n%s", string(recData))
 	}
@@ -168,7 +162,7 @@ func TestTier1_Gateway_MultiplexToolsListNamespacing(t *testing.T) {
 		WithMockStdioUpstream("alpha", "default", map[string]string{
 			"MOCK_MCP_TOOLS_JSON": string(alphaTools),
 		}),
-		WithUpstream("beta", config.UpstreamConfig{
+		WithUpstream("beta", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           httpSrv.URL,
 			AllowLoopback: true,
@@ -201,7 +195,7 @@ func TestTier1_Gateway_ToolsCallRoutingAndUnprefixing(t *testing.T) {
 		Tools: []MCPToolInfo{
 			{Name: "fetch", Description: "Fetch item", InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`)},
 		},
-		OnToolsCall: func(name string, args map[string]any) (any, *core.JSONRPCError) {
+		OnToolsCall: func(name string, args map[string]any) (any, *JSONRPCError) {
 			seenTool = name
 			return map[string]any{
 				"content": []map[string]any{{"type": "text", "text": "fetched:" + name}},
@@ -211,7 +205,7 @@ func TestTier1_Gateway_ToolsCallRoutingAndUnprefixing(t *testing.T) {
 
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("alpha", "echo", nil),
-		WithUpstream("beta", config.UpstreamConfig{
+		WithUpstream("beta", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           httpSrv.URL,
 			AllowLoopback: true,
@@ -304,16 +298,16 @@ func TestTier1_Gateway_TraceparentPropagationAndAudit(t *testing.T) {
 		t.Fatalf("audit log did not record trace_id %s", wantTrace)
 	}
 
-	pub, err := audit.LoadPublicKey(env.AuditPubPath)
-	if err != nil {
-		t.Fatalf("LoadPublicKey: %v", err)
+	verRes := RunOutpostCLI(t, env.BaseCLIEnv(), "audit", "verify", "-c", env.ConfigPath, "--json")
+	if verRes.ExitCode != 0 {
+		t.Fatalf("audit verify failed: code=%d stdout=%s stderr=%s", verRes.ExitCode, verRes.Stdout, verRes.Stderr)
 	}
-	verified, err := audit.VerifyChain(env.AuditLogPath, pub)
-	if err != nil {
-		t.Fatalf("VerifyChain: %v", err)
-	}
-	if verified < 2 {
-		t.Fatalf("verified %d events, want >=2", verified)
+	verJSON := DecodeCLIJSON[struct {
+		Valid          bool   `json:"valid"`
+		VerifiedEvents uint64 `json:"verified_events"`
+	}](t, verRes)
+	if !verJSON.Valid || verJSON.VerifiedEvents < 2 {
+		t.Fatalf("verified %+v, want valid=true verified_events>=2", verJSON)
 	}
 }
 
@@ -386,8 +380,8 @@ func TestTier1_Gateway_GetMCPMethodNotAllowed(t *testing.T) {
 }
 
 func TestTier2_Gateway_HostAndOriginBoundaries(t *testing.T) {
-	env := NewE2EEnv(t, WithConfigMutator(func(c *config.Config) {
-		c.Server.AllowedHosts = []string{"proxy.local:8080"}
+	env := NewE2EEnv(t, WithConfigMutator(func(c *Config) {
+		c.Server.AllowedHosts = []string{"proxy.local:30000"}
 		c.Server.AllowedOrigins = []string{"https://app.example"}
 	}))
 	_ = env.StartDaemon(t)
@@ -402,12 +396,12 @@ func TestTier2_Gateway_HostAndOriginBoundaries(t *testing.T) {
 		wantStatus int
 	}{
 		{name: "empty_host", host: "", wantStatus: http.StatusForbidden},
-		{name: "evil_host", host: "evil.com:8080", wantStatus: http.StatusForbidden},
+		{name: "evil_host", host: "evil.com:30000", wantStatus: http.StatusForbidden},
 		{name: "wrong_port_localhost", host: "localhost:9999", wantStatus: http.StatusForbidden},
-		{name: "allowed_host_case_insensitive", host: "PROXY.LOCAL:8080", wantStatus: http.StatusOK},
-		{name: "evil_origin", host: "proxy.local:8080", origins: []string{"https://evil.example"}, wantStatus: http.StatusForbidden},
-		{name: "multi_value_origin_one_evil", host: "proxy.local:8080", origins: []string{"https://app.example", "https://evil.example"}, wantStatus: http.StatusForbidden},
-		{name: "allowed_origin_case_insensitive", host: "proxy.local:8080", origins: []string{"HTTPS://APP.EXAMPLE"}, wantStatus: http.StatusOK},
+		{name: "allowed_host_case_insensitive", host: "PROXY.LOCAL:30000", wantStatus: http.StatusOK},
+		{name: "evil_origin", host: "proxy.local:30000", origins: []string{"https://evil.example"}, wantStatus: http.StatusForbidden},
+		{name: "multi_value_origin_one_evil", host: "proxy.local:30000", origins: []string{"https://app.example", "https://evil.example"}, wantStatus: http.StatusForbidden},
+		{name: "allowed_origin_case_insensitive", host: "proxy.local:30000", origins: []string{"HTTPS://APP.EXAMPLE"}, wantStatus: http.StatusOK},
 	}
 
 	for _, tc := range cases {
@@ -449,8 +443,8 @@ func TestTier2_Gateway_HostAndOriginBoundaries(t *testing.T) {
 			}
 			if tc.wantStatus == http.StatusForbidden {
 				msg := resp.DecodeJSONRPC(t)
-				if msg.Error == nil || msg.Error.Code != core.ErrCodeAuthOrPolicy {
-					t.Fatalf("error = %+v, want code %d", msg.Error, core.ErrCodeAuthOrPolicy)
+				if msg.Error == nil || msg.Error.Code != errCodeAuthOrPolicy {
+					t.Fatalf("error = %+v, want code %d", msg.Error, errCodeAuthOrPolicy)
 				}
 			}
 		})
@@ -493,7 +487,7 @@ func TestTier2_Gateway_BearerAuthBoundaries(t *testing.T) {
 					t.Fatalf("WWW-Authenticate = %q, want Bearer realm=\"outpost\"", www)
 				}
 				msg := resp.DecodeJSONRPC(t)
-				if string(msg.ID) != "null" || msg.Error == nil || msg.Error.Code != core.ErrCodeAuthOrPolicy {
+				if string(msg.ID) != "null" || msg.Error == nil || msg.Error.Code != errCodeAuthOrPolicy {
 					t.Fatalf("unexpected 401 JSON-RPC payload: %+v", msg)
 				}
 			}
@@ -502,7 +496,7 @@ func TestTier2_Gateway_BearerAuthBoundaries(t *testing.T) {
 }
 
 func TestTier2_Gateway_BodySizeCeilingBoundaries(t *testing.T) {
-	env := NewE2EEnv(t, WithConfigMutator(func(c *config.Config) {
+	env := NewE2EEnv(t, WithConfigMutator(func(c *Config) {
 		c.Server.MaxBodyBytes = 512
 	}))
 	_ = env.StartDaemon(t)
@@ -529,8 +523,8 @@ func TestTier2_Gateway_BodySizeCeilingBoundaries(t *testing.T) {
 		t.Fatalf("513-byte body status = %d, want 413", resp513.StatusCode)
 	}
 	msg := resp513.DecodeJSONRPC(t)
-	if msg.Error == nil || msg.Error.Code != core.ErrCodeInvalidRequest {
-		t.Fatalf("413 error = %+v, want code %d", msg.Error, core.ErrCodeInvalidRequest)
+	if msg.Error == nil || msg.Error.Code != errCodeInvalidRequest {
+		t.Fatalf("413 error = %+v, want code %d", msg.Error, errCodeInvalidRequest)
 	}
 }
 
@@ -546,18 +540,18 @@ func TestTier2_Gateway_StrictJSONRPCBoundaries(t *testing.T) {
 		wantCode   int
 		wantID     string
 	}{
-		{name: "empty_body", raw: "", wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "batch_array", raw: `[{"jsonrpc":"2.0","id":1,"method":"ping"}]`, wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "non_object_string", raw: `"hello"`, wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeParse, wantID: "null"},
-		{name: "malformed_json", raw: `{bad`, wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeParse, wantID: "null"},
-		{name: "jsonrpc_1_0", raw: `{"jsonrpc":"1.0","id":1,"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeInvalidRequest, wantID: "1"},
-		{name: "float_id", raw: `{"jsonrpc":"2.0","id":1.5,"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "exponent_id", raw: `{"jsonrpc":"2.0","id":1e2,"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "bool_id", raw: `{"jsonrpc":"2.0","id":true,"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "object_id", raw: `{"jsonrpc":"2.0","id":{},"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "array_id", raw: `{"jsonrpc":"2.0","id":[],"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "whitespace_method", raw: `{"jsonrpc":"2.0","id":77,"method":"  "}`, wantStatus: http.StatusBadRequest, wantCode: core.ErrCodeInvalidRequest, wantID: "77"},
-		{name: "unsupported_method", raw: `{"jsonrpc":"2.0","id":88,"method":"resources/list"}`, wantStatus: http.StatusOK, wantCode: core.ErrCodeMethodNotFound, wantID: "88"},
+		{name: "empty_body", raw: "", wantStatus: http.StatusBadRequest, wantCode: errCodeInvalidRequest, wantID: "null"},
+		{name: "batch_array", raw: `[{"jsonrpc":"2.0","id":1,"method":"ping"}]`, wantStatus: http.StatusBadRequest, wantCode: errCodeInvalidRequest, wantID: "null"},
+		{name: "non_object_string", raw: `"hello"`, wantStatus: http.StatusBadRequest, wantCode: errCodeParse, wantID: "null"},
+		{name: "malformed_json", raw: `{bad`, wantStatus: http.StatusBadRequest, wantCode: errCodeParse, wantID: "null"},
+		{name: "jsonrpc_1_0", raw: `{"jsonrpc":"1.0","id":1,"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: errCodeInvalidRequest, wantID: "1"},
+		{name: "float_id", raw: `{"jsonrpc":"2.0","id":1.5,"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: errCodeInvalidRequest, wantID: "null"},
+		{name: "exponent_id", raw: `{"jsonrpc":"2.0","id":1e2,"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: errCodeInvalidRequest, wantID: "null"},
+		{name: "bool_id", raw: `{"jsonrpc":"2.0","id":true,"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: errCodeInvalidRequest, wantID: "null"},
+		{name: "object_id", raw: `{"jsonrpc":"2.0","id":{},"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: errCodeInvalidRequest, wantID: "null"},
+		{name: "array_id", raw: `{"jsonrpc":"2.0","id":[],"method":"ping"}`, wantStatus: http.StatusBadRequest, wantCode: errCodeInvalidRequest, wantID: "null"},
+		{name: "whitespace_method", raw: `{"jsonrpc":"2.0","id":77,"method":"  "}`, wantStatus: http.StatusBadRequest, wantCode: errCodeInvalidRequest, wantID: "77"},
+		{name: "unsupported_method", raw: `{"jsonrpc":"2.0","id":88,"method":"resources/list"}`, wantStatus: http.StatusOK, wantCode: errCodeMethodNotFound, wantID: "88"},
 	}
 
 	for _, tc := range cases {
@@ -593,7 +587,7 @@ func TestTier2_Gateway_McpMethodHeaderBoundaries(t *testing.T) {
 	if respMismatch.StatusCode != http.StatusBadRequest {
 		t.Fatalf("mismatching Mcp-Method status = %d, want 400", respMismatch.StatusCode)
 	}
-	if msg := respMismatch.DecodeJSONRPC(t); msg.Error == nil || msg.Error.Code != core.ErrCodeInvalidRequest {
+	if msg := respMismatch.DecodeJSONRPC(t); msg.Error == nil || msg.Error.Code != errCodeInvalidRequest {
 		t.Fatalf("mismatching error = %+v, want -32600", msg.Error)
 	}
 
@@ -601,7 +595,7 @@ func TestTier2_Gateway_McpMethodHeaderBoundaries(t *testing.T) {
 	if respSmuggled.StatusCode != http.StatusBadRequest {
 		t.Fatalf("smuggled Mcp-Method status = %d, want 400", respSmuggled.StatusCode)
 	}
-	if msg := respSmuggled.DecodeJSONRPC(t); msg.Error == nil || msg.Error.Code != core.ErrCodeInvalidRequest {
+	if msg := respSmuggled.DecodeJSONRPC(t); msg.Error == nil || msg.Error.Code != errCodeInvalidRequest {
 		t.Fatalf("smuggled error = %+v, want -32600", msg.Error)
 	}
 }
@@ -611,7 +605,7 @@ func TestTier2_Gateway_SessionIDLifecycleAndBoundaries(t *testing.T) {
 	env1 := NewE2EEnv(t,
 		WithClient("c1", "dev-standard"),
 		WithClient("c2", "dev-standard"),
-		WithConfigMutator(func(c *config.Config) {
+		WithConfigMutator(func(c *Config) {
 			c.Server.RequireSessionID = false
 		}),
 	)
@@ -625,14 +619,14 @@ func TestTier2_Gateway_SessionIDLifecycleAndBoundaries(t *testing.T) {
 	// (b) c2 sends c1's Mcp-Session-Id -> 404 -32001
 	cli2.SessionID = sid1
 	msgHijack, _, stHijack := cli2.Call(t, 2, "ping", nil)
-	if stHijack != http.StatusNotFound || msgHijack.Error == nil || msgHijack.Error.Code != core.ErrCodeAuthOrPolicy {
+	if stHijack != http.StatusNotFound || msgHijack.Error == nil || msgHijack.Error.Code != errCodeAuthOrPolicy {
 		t.Fatalf("cross-client hijack = (status=%d, err=%+v), want 404/-32001", stHijack, msgHijack.Error)
 	}
 
 	// (c) unknown Mcp-Session-Id -> 404 -32001
 	cli2.SessionID = "deadbeefdeadbeefdeadbeefdeadbeef"
 	msgUnk, _, stUnk := cli2.Call(t, 3, "ping", nil)
-	if stUnk != http.StatusNotFound || msgUnk.Error == nil || msgUnk.Error.Code != core.ErrCodeAuthOrPolicy {
+	if stUnk != http.StatusNotFound || msgUnk.Error == nil || msgUnk.Error.Code != errCodeAuthOrPolicy {
 		t.Fatalf("unknown session = (status=%d, err=%+v), want 404/-32001", stUnk, msgUnk.Error)
 	}
 
@@ -646,14 +640,14 @@ func TestTier2_Gateway_SessionIDLifecycleAndBoundaries(t *testing.T) {
 	// (e) Daemon 2: require_session_id: true
 	env2 := NewE2EEnv(t,
 		WithClient("c1", "dev-standard"),
-		WithConfigMutator(func(c *config.Config) {
+		WithConfigMutator(func(c *Config) {
 			c.Server.RequireSessionID = true
 		}),
 	)
 	_ = env2.StartDaemon(t)
 	cliReq := env2.NewMCPClient("c1")
 	msgReq, _, stReq := cliReq.Call(t, 5, "ping", nil)
-	if stReq != http.StatusBadRequest || msgReq.Error == nil || msgReq.Error.Code != core.ErrCodeInvalidRequest {
+	if stReq != http.StatusBadRequest || msgReq.Error == nil || msgReq.Error.Code != errCodeInvalidRequest {
 		t.Fatalf("missing session with require_session_id=true = (status=%d, err=%+v), want 400/-32600", stReq, msgReq.Error)
 	}
 }
@@ -720,16 +714,16 @@ func TestTier2_Gateway_ToolsCallParamsAndUpstreamErrors(t *testing.T) {
 	for i, tc := range badParamCases {
 		t.Run(tc.name, func(t *testing.T) {
 			msg, _, st := cli.Call(t, 10+i, "tools/call", tc.params)
-			if st != http.StatusOK || msg.Error == nil || msg.Error.Code != core.ErrCodeInvalidParams {
-				t.Fatalf("got (status=%d, err=%+v), want 200/%d", st, msg.Error, core.ErrCodeInvalidParams)
+			if st != http.StatusOK || msg.Error == nil || msg.Error.Code != errCodeInvalidParams {
+				t.Fatalf("got (status=%d, err=%+v), want 200/%d", st, msg.Error, errCodeInvalidParams)
 			}
 		})
 	}
 
 	t.Run("nonexistent_upstream", func(t *testing.T) {
 		msg, _, st := cli.ToolsCall(t, 20, "nonexistent__tool", map[string]any{})
-		if st != http.StatusOK || msg.Error == nil || msg.Error.Code != core.ErrCodeInvalidParams {
-			t.Fatalf("got (status=%d, err=%+v), want 200/%d", st, msg.Error, core.ErrCodeInvalidParams)
+		if st != http.StatusOK || msg.Error == nil || msg.Error.Code != errCodeInvalidParams {
+			t.Fatalf("got (status=%d, err=%+v), want 200/%d", st, msg.Error, errCodeInvalidParams)
 		}
 	})
 
@@ -746,8 +740,9 @@ func TestTier2_Gateway_ToolsCallParamsAndUpstreamErrors(t *testing.T) {
 		if err := os.WriteFile(badCfgPath, []byte(raw), 0o600); err != nil {
 			t.Fatalf("write bad.yaml: %v", err)
 		}
-		if _, err := config.Load(badCfgPath); err == nil {
-			t.Fatalf("expected config.Load to reject upstream name containing '__'")
+		res := RunOutpostCLI(t, nil, "serve", "-c", badCfgPath)
+		if res.ExitCode == 0 || !strings.Contains(res.Stderr, "__") {
+			t.Fatalf("expected serve to reject upstream name containing '__', got code=%d stderr=%s", res.ExitCode, res.Stderr)
 		}
 	})
 
@@ -770,7 +765,7 @@ func TestTier2_Gateway_InvalidUpstreamHTTP200Response(t *testing.T) {
 	httpSrv := StartMockHTTPMCPServer(t, MockHTTPMCPConfig{
 		InvalidJSONOn200: true,
 	})
-	env := NewE2EEnv(t, WithUpstream("badhttp", config.UpstreamConfig{
+	env := NewE2EEnv(t, WithUpstream("badhttp", UpstreamConfig{
 		Transport:     "streamable_http",
 		URL:           httpSrv.URL,
 		AllowLoopback: true,
@@ -780,20 +775,18 @@ func TestTier2_Gateway_InvalidUpstreamHTTP200Response(t *testing.T) {
 	cli := env.NewMCPClient("default")
 	cli.Initialize(t, 1)
 
-	// Populate tools/list first so tools/call invokes upstream directly.
 	tools, _ := cli.ToolsList(t, 2)
 	if len(tools) != 1 {
 		t.Fatalf("expected 1 tool from badhttp, got %+v", tools)
 	}
 
-	// Bound call to 2.5s so an unlanded M2 hang fails quickly instead of hanging 45s.
 	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 	defer cancel()
 	msg, _, st := cli.CallContext(t, ctx, 3, "tools/call", map[string]any{
 		"name":      "badhttp__web_search",
 		"arguments": map[string]any{"query": "hello"},
 	})
-	if st != http.StatusOK || msg.Error == nil || msg.Error.Code != core.ErrCodeUpstreamExec {
-		t.Fatalf("expected prompt error %d for invalid JSON on HTTP 200, got status=%d err=%+v", core.ErrCodeUpstreamExec, st, msg.Error)
+	if st != http.StatusOK || msg.Error == nil || msg.Error.Code != errCodeUpstreamExec {
+		t.Fatalf("expected prompt error %d for invalid JSON on HTTP 200, got status=%d err=%+v", errCodeUpstreamExec, st, msg.Error)
 	}
 }

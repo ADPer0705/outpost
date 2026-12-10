@@ -1,5 +1,4 @@
-// Package main_test contains black-box end-to-end tests for the outpost CLI and daemon.
-package main_test
+package e2e_test
 
 import (
 	"bufio"
@@ -20,7 +19,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"math/big"
@@ -39,108 +37,496 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ADPer0705/outpost/internal/audit"
-	"github.com/ADPer0705/outpost/internal/config"
-	"github.com/ADPer0705/outpost/internal/control"
-	"github.com/ADPer0705/outpost/internal/core"
-	"github.com/ADPer0705/outpost/internal/daemon"
-	"github.com/ADPer0705/outpost/internal/sandbox"
-	"github.com/ADPer0705/outpost/internal/secrets"
+	"gopkg.in/yaml.v3"
 )
+
+// ---------------------------------------------------------------------------
+// Black-box protocol, config, audit, and control-plane wire types
+// ---------------------------------------------------------------------------
 
 const (
-	e2eVersion = "2.1.0-e2e"
-	e2eCommit  = "e2e1234"
+	errCodeParse               = -32700
+	errCodeInvalidRequest      = -32600
+	errCodeMethodNotFound      = -32601
+	errCodeInvalidParams       = -32602
+	errCodeAuthOrPolicy        = -32001
+	errCodeUpstreamUnavailable = -32002
+	errCodeUpstreamExec        = -32003
+	errCodeResponseBlocked     = -32004
+	errCodeTOFURugPull         = -32010
+	errCodeArgInspection       = -32011
+	errCodeTaintExfil          = -32012
+	errCodeHITLRejected        = -32013
+	errCodeRateOrLoop          = -32014
+	errCodeBidirectional       = -32015
+
+	stateStopped = "STOPPED"
+	stateHealthy = "HEALTHY"
+	stateFailed  = "FAILED"
+
+	tier0Read        = "TIER_0_READ"
+	tier1Write       = "TIER_1_WRITE"
+	tier2Exec        = "TIER_2_EXEC"
+	tier3Destructive = "TIER_3_DESTRUCTIVE"
+
+	riskElevated   = "ELEVATED"
+	riskQuarantine = "QUARANTINE"
+
+	sensitivityInternal = "INTERNAL"
 )
 
-var (
-	outpostBinPath string
-	testBinaryPath string
-)
-
-func TestMain(m *testing.M) {
-	// Persona 1: invoked via symlink named "outpost-detector" (used by detector.Service)
-	if filepath.Base(os.Args[0]) == "outpost-detector" {
-		os.Exit(runMockDetector(os.Args[1:]))
-	}
-	// Persona 2: explicit sub-command personas
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "__sandbox-exec":
-			if err := sandbox.RunShim(os.Args[2:]); err != nil {
-				fmt.Fprintf(os.Stderr, "shim error: %v\n", err)
-				os.Exit(1)
-			}
-			os.Exit(0)
-		case "__mock-mcp-stdio":
-			os.Exit(runMockMCPStdio(os.Args[2:]))
-		case "__mock-detector":
-			os.Exit(runMockDetector(os.Args[2:]))
-		}
-	}
-
-	flag.Parse()
-	if testing.Short() {
-		os.Exit(m.Run())
-	}
-
-	exe, err := os.Executable()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "e2e TestMain: os.Executable: %v\n", err)
-		os.Exit(1)
-	}
-	testBinaryPath = exe
-
-	repoRoot, err := findRepoRoot()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "e2e TestMain: findRepoRoot: %v\n", err)
-		os.Exit(1)
-	}
-
-	binDir, err := os.MkdirTemp("", "outpost-e2e-bin-*")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "e2e TestMain: MkdirTemp: %v\n", err)
-		os.Exit(1)
-	}
-
-	code := func() int {
-		defer os.RemoveAll(binDir)
-
-		binOut := filepath.Join(binDir, "outpost")
-		ldflags := fmt.Sprintf(
-			"-X github.com/ADPer0705/outpost/internal/version.Version=%s -X github.com/ADPer0705/outpost/internal/version.Commit=%s",
-			e2eVersion, e2eCommit,
-		)
-		buildCmd := exec.Command("go", "build", "-ldflags", ldflags, "-o", binOut, "./cmd/outpost")
-		buildCmd.Dir = repoRoot
-		if out, err := buildCmd.CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "e2e TestMain: build ./cmd/outpost failed: %v\n%s\n", err, string(out))
-			return 1
-		}
-		outpostBinPath = binOut
-		return m.Run()
-	}()
-
-	os.Exit(code)
+type JSONRPCMessage struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *JSONRPCError   `json:"error,omitempty"`
 }
 
-func findRepoRoot() (string, error) {
-	dir, err := os.Getwd()
+type JSONRPCError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+func (m *JSONRPCMessage) hasID() bool {
+	id := bytes.TrimSpace(m.ID)
+	return len(id) > 0 && !bytes.Equal(id, []byte("null"))
+}
+
+func (m *JSONRPCMessage) IsResponse() bool {
+	if m.Method != "" {
+		return false
+	}
+	if m.Error != nil {
+		return len(bytes.TrimSpace(m.ID)) > 0
+	}
+	if len(m.Result) > 0 {
+		return m.hasID()
+	}
+	return false
+}
+
+func (m *JSONRPCMessage) IsNotification() bool {
+	return m.Method != "" && !m.hasID() && !m.IsResponse()
+}
+
+type Config struct {
+	Server        ServerConfig              `yaml:"server"`
+	Secrets       SecretsConfig             `yaml:"secrets"`
+	Auth          AuthConfig                `yaml:"auth"`
+	Upstreams     map[string]UpstreamConfig `yaml:"upstreams"`
+	Policies      map[string]PolicyProfile  `yaml:"policies"`
+	Observability ObservabilityConfig       `yaml:"observability"`
+	Security      SecurityConfig            `yaml:"security,omitempty"`
+}
+
+type ServerConfig struct {
+	Listen           string   `yaml:"listen"`
+	AdminSocket      string   `yaml:"admin_socket"`
+	AllowedHosts     []string `yaml:"allowed_hosts,omitempty"`
+	AllowedOrigins   []string `yaml:"allowed_origins,omitempty"`
+	MaxBodyBytes     int64    `yaml:"max_body_bytes,omitempty"`
+	RequireSessionID bool     `yaml:"require_session_id,omitempty"`
+}
+
+type SecretsConfig struct {
+	MasterKeyPath string `yaml:"master_key_path"`
+	VaultPath     string `yaml:"vault_path"`
+}
+
+type AuthConfig struct {
+	Clients []ClientConfig `yaml:"clients"`
+}
+
+type ClientConfig struct {
+	ID            string `yaml:"id" json:"id"`
+	TokenHash     string `yaml:"token_hash" json:"-"`
+	PolicyProfile string `yaml:"policy_profile" json:"policy_profile"`
+}
+
+type UpstreamConfig struct {
+	Transport     string            `yaml:"transport"`
+	Command       string            `yaml:"command,omitempty"`
+	Args          []string          `yaml:"args,omitempty"`
+	URL           string            `yaml:"url,omitempty"`
+	Headers       map[string]string `yaml:"headers,omitempty"`
+	Env           map[string]string `yaml:"env,omitempty"`
+	Sandbox       SandboxConfig     `yaml:"sandbox,omitempty"`
+	Lifecycle     LifecycleConfig   `yaml:"lifecycle,omitempty"`
+	Trust         string            `yaml:"trust,omitempty"`
+	Sensitivity   string            `yaml:"sensitivity,omitempty"`
+	AllowLoopback bool              `yaml:"allow_loopback,omitempty"`
+	TLS           TLSConfig         `yaml:"tls,omitempty"`
+	OAuth         *OAuthConfig      `yaml:"oauth,omitempty"`
+}
+
+type TLSConfig struct {
+	ClientCert string `yaml:"client_cert,omitempty"`
+	ClientKey  string `yaml:"client_key,omitempty"`
+	CAFile     string `yaml:"ca_file,omitempty"`
+}
+
+type OAuthConfig struct {
+	TokenURL     string   `yaml:"token_url"`
+	ClientID     string   `yaml:"client_id"`
+	ClientSecret string   `yaml:"client_secret,omitempty"`
+	Resource     string   `yaml:"resource,omitempty"`
+	Scopes       []string `yaml:"scopes,omitempty"`
+	GrantType    string   `yaml:"grant_type,omitempty"`
+	SubjectToken string   `yaml:"subject_token,omitempty"`
+}
+
+type SandboxConfig struct {
+	Enabled        bool     `yaml:"enabled"`
+	ROBinds        []string `yaml:"ro_binds,omitempty"`
+	RWBinds        []string `yaml:"rw_binds,omitempty"`
+	Network        bool     `yaml:"network"`
+	AllowedDomains []string `yaml:"allowed_domains,omitempty"`
+	MemoryMaxMB    int      `yaml:"memory_max_mb,omitempty"`
+	MaxOpenFiles   int      `yaml:"max_open_files,omitempty"`
+	Seccomp        *bool    `yaml:"seccomp,omitempty"`
+	Landlock       *bool    `yaml:"landlock,omitempty"`
+}
+
+type LifecycleConfig struct {
+	Mode          string `yaml:"mode,omitempty"`
+	IdleTimeout   string `yaml:"idle_timeout,omitempty"`
+	MaxRestarts   int    `yaml:"max_restarts,omitempty"`
+	RestartWindow string `yaml:"restart_window,omitempty"`
+}
+
+type PolicyProfile struct {
+	Default string       `yaml:"default"`
+	Rules   []PolicyRule `yaml:"rules"`
+}
+
+type PolicyRule struct {
+	Upstream string   `yaml:"upstream"`
+	Tools    []string `yaml:"tools"`
+	Action   string   `yaml:"action"`
+	MaxTier  string   `yaml:"max_tier,omitempty"`
+}
+
+type ObservabilityConfig struct {
+	AuditLog     string `yaml:"audit_log"`
+	OtelEndpoint string `yaml:"otel_endpoint,omitempty"`
+}
+
+type SecurityConfig struct {
+	StrictAuditBoot bool            `yaml:"strict_audit_boot,omitempty"`
+	TOFU            TOFUConfig      `yaml:"tofu,omitempty"`
+	DLP             DLPConfig       `yaml:"dlp,omitempty"`
+	Taint           TaintConfig     `yaml:"taint,omitempty"`
+	Detector        DetectorConfig  `yaml:"detector,omitempty"`
+	HITL            HITLConfig      `yaml:"hitl,omitempty"`
+	RateLimit       RateLimitConfig `yaml:"rate_limit,omitempty"`
+	AuditSign       AuditSignConfig `yaml:"audit_sign,omitempty"`
+}
+
+type TOFUConfig struct {
+	Enabled             *bool  `yaml:"enabled,omitempty"`
+	StorePath           string `yaml:"store_path,omitempty"`
+	PinNewAsQuarantined bool   `yaml:"pin_new_as_quarantined,omitempty"`
+}
+
+type DLPConfig struct {
+	Enabled          *bool   `yaml:"enabled,omitempty"`
+	MaxResponseBytes int64   `yaml:"max_response_bytes,omitempty"`
+	EntropyThreshold float64 `yaml:"entropy_threshold,omitempty"`
+}
+
+type TaintConfig struct {
+	Enabled                     *bool   `yaml:"enabled,omitempty"`
+	SemanticSuspendThreshold    float64 `yaml:"semantic_suspend_threshold,omitempty"`
+	SemanticBlockThreshold      float64 `yaml:"semantic_block_threshold,omitempty"`
+	PostUntrustedSinkCallBudget int     `yaml:"post_untrusted_sink_call_budget,omitempty"`
+}
+
+type DetectorConfig struct {
+	Enabled       bool   `yaml:"enabled,omitempty"`
+	BinaryPath    string `yaml:"binary_path,omitempty"`
+	Model         string `yaml:"model,omitempty"`
+	Variant       string `yaml:"variant,omitempty"`
+	ModelDir      string `yaml:"model_dir,omitempty"`
+	EmbedModelDir string `yaml:"embed_model_dir,omitempty"`
+	FailMode      string `yaml:"fail_mode,omitempty"`
+}
+
+type HITLConfig struct {
+	Timeout                   string `yaml:"timeout,omitempty"`
+	NotifyDesktop             bool   `yaml:"notify_desktop,omitempty"`
+	RequireTOTPForDestructive bool   `yaml:"require_totp_for_destructive,omitempty"`
+}
+
+type RateLimitConfig struct {
+	Enabled        *bool   `yaml:"enabled,omitempty"`
+	RequestsPerSec float64 `yaml:"requests_per_sec,omitempty"`
+	Burst          int     `yaml:"burst,omitempty"`
+	LoopThreshold  int     `yaml:"loop_threshold,omitempty"`
+	LoopWindow     string  `yaml:"loop_window,omitempty"`
+	IdempotencyTTL string  `yaml:"idempotency_ttl,omitempty"`
+}
+
+type AuditSignConfig struct {
+	Enabled        *bool  `yaml:"enabled,omitempty"`
+	PrivateKeyPath string `yaml:"private_key_path,omitempty"`
+	PublicKeyPath  string `yaml:"public_key_path,omitempty"`
+}
+
+type AuditEvent struct {
+	Seq        uint64    `json:"seq,omitempty"`
+	Timestamp  time.Time `json:"timestamp"`
+	TraceID    string    `json:"trace_id"`
+	SpanID     string    `json:"span_id,omitempty"`
+	ClientID   string    `json:"client_id"`
+	SessionID  string    `json:"session_id,omitempty"`
+	Method     string    `json:"method"`
+	Upstream   string    `json:"upstream"`
+	Tool       string    `json:"tool"`
+	Tier       string    `json:"tier,omitempty"`
+	RiskScore  int       `json:"risk_score,omitempty"`
+	Mutations  []string  `json:"mutations,omitempty"`
+	Verdict    string    `json:"verdict"`
+	Reason     string    `json:"reason,omitempty"`
+	DurationMs int64     `json:"duration_ms"`
+	PrevHash   string    `json:"prev_hash,omitempty"`
+	Hash       string    `json:"hash,omitempty"`
+	Sig        string    `json:"sig,omitempty"`
+}
+
+type DaemonStatus struct {
+	Version    string           `json:"version"`
+	PID        int              `json:"pid"`
+	UptimeSec  int64            `json:"uptime_sec"`
+	ListenAddr string           `json:"listen_addr"`
+	SocketPath string           `json:"socket_path"`
+	Upstreams  []UpstreamStatus `json:"upstreams"`
+}
+
+type UpstreamStatus struct {
+	Name          string     `json:"name"`
+	Transport     string     `json:"transport"`
+	State         string     `json:"state"`
+	PID           int        `json:"pid,omitempty"`
+	ToolCount     int        `json:"tool_count"`
+	RestartCount  int        `json:"restart_count"`
+	LastError     string     `json:"last_error,omitempty"`
+	LastHealthyAt *time.Time `json:"last_healthy_at,omitempty"`
+}
+
+type PolicyCheckResponse struct {
+	Allowed bool   `json:"allowed"`
+	Action  string `json:"action,omitempty"`
+	Profile string `json:"profile"`
+	Rule    string `json:"matched_rule"`
+	Reason  string `json:"reason"`
+}
+
+type TOFUPin struct {
+	Upstream         string `json:"upstream"`
+	Tool             string `json:"tool"`
+	Status           string `json:"status"`
+	CanonicalHash    string `json:"canonical_hash"`
+	Tier             string `json:"tier,omitempty"`
+	ExfilSink        bool   `json:"exfil_sink,omitempty"`
+	LyingHint        bool   `json:"lying_hint,omitempty"`
+	QuarantineReason string `json:"quarantine_reason,omitempty"`
+}
+
+type TOFUPinRecord struct {
+	Status      string `json:"status"`
+	PendingHMAC string `json:"pending_hmac,omitempty"`
+	PendingHash string `json:"pending_hash,omitempty"`
+}
+
+type PendingApprovalView struct {
+	ID           string    `json:"id"`
+	TraceID      string    `json:"trace_id"`
+	ClientID     string    `json:"client_id"`
+	SessionID    string    `json:"session_id"`
+	Upstream     string    `json:"upstream"`
+	Tool         string    `json:"tool"`
+	RedactedArgs string    `json:"redacted_args,omitempty"`
+	Tier         string    `json:"tier"`
+	Reason       string    `json:"reason"`
+	RequiresOTP  bool      `json:"requires_otp"`
+	CreatedAt    time.Time `json:"created_at"`
+	ExpiresAt    time.Time `json:"expires_at"`
+}
+
+type SessionView struct {
+	SessionKey             string    `json:"session_key"`
+	ClientID               string    `json:"client_id"`
+	SessionID              string    `json:"session_id"`
+	RiskScore              float64   `json:"risk_score"`
+	State                  string    `json:"state"`
+	UntrustedInputIngested bool      `json:"untrusted_input_ingested"`
+	MaxSensitivityRead     string    `json:"max_sensitivity_read"`
+	PostUntrustedSinkCalls int       `json:"post_untrusted_sink_calls"`
+	LastActivity           time.Time `json:"last_activity"`
+}
+
+type ControlClient struct {
+	socketPath string
+	httpClient *http.Client
+}
+
+func NewControlClient(socketPath string) *ControlClient {
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socketPath)
+		},
+	}
+	return &ControlClient{
+		socketPath: socketPath,
+		httpClient: &http.Client{
+			Transport: transport,
+			Timeout:   60 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}
+}
+
+func (c *ControlClient) doJSON(method, path string, body any, out any) error {
+	var r io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		r = bytes.NewReader(raw)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, "http://outpost.local"+path, r)
 	if err != nil {
-		return "", err
+		return err
 	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			if _, err2 := os.Stat(filepath.Join(dir, "cmd", "outpost", "main.go")); err2 == nil {
-				return dir, nil
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", errors.New("could not locate repository root containing go.mod and cmd/outpost/main.go")
-		}
-		dir = parent
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var errBody map[string]string
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&errBody)
+		if msg := errBody["error"]; msg != "" {
+			return errors.New(msg)
+		}
+		return fmt.Errorf("control plane returned HTTP %d", resp.StatusCode)
+	}
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	return nil
+}
+
+func (c *ControlClient) Status() (*DaemonStatus, error) {
+	var st DaemonStatus
+	if err := c.doJSON(http.MethodGet, "/v1/status", nil, &st); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+func (c *ControlClient) Upstreams() ([]UpstreamStatus, error) {
+	var list []UpstreamStatus
+	if err := c.doJSON(http.MethodGet, "/v1/upstreams", nil, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (c *ControlClient) UpstreamAction(name, action string) error {
+	return c.doJSON(http.MethodPost, fmt.Sprintf("/v1/upstreams/%s/%s", url.PathEscape(name), url.PathEscape(action)), nil, nil)
+}
+
+func (c *ControlClient) Reload() error {
+	return c.doJSON(http.MethodPost, "/v1/reload", nil, nil)
+}
+
+func (c *ControlClient) ListTOFU() ([]TOFUPin, error) {
+	var pins []TOFUPin
+	if err := c.doJSON(http.MethodGet, "/v1/tofu", nil, &pins); err != nil {
+		return nil, err
+	}
+	return pins, nil
+}
+
+func (c *ControlClient) ApproveTOFU(tool string) error {
+	return c.doJSON(http.MethodPost, "/v1/tofu/approve", map[string]string{"tool": tool}, nil)
+}
+
+func (c *ControlClient) RevokeTOFU(tool string) error {
+	return c.doJSON(http.MethodPost, "/v1/tofu/revoke", map[string]string{"tool": tool}, nil)
+}
+
+func (c *ControlClient) ResetTOFU(upstream string) error {
+	return c.doJSON(http.MethodPost, "/v1/tofu/reset", map[string]string{"upstream": upstream}, nil)
+}
+
+func (c *ControlClient) ListApprovals() ([]PendingApprovalView, error) {
+	var list []PendingApprovalView
+	if err := c.doJSON(http.MethodGet, "/v1/approvals", nil, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (c *ControlClient) DecideApproval(id string, approve bool, otp, reason string) error {
+	return c.doJSON(http.MethodPost, fmt.Sprintf("/v1/approvals/%s/decide", url.PathEscape(id)), map[string]any{
+		"approve": approve,
+		"otp":     otp,
+		"reason":  reason,
+	}, nil)
+}
+
+func (c *ControlClient) ListSessions() ([]SessionView, error) {
+	var list []SessionView
+	if err := c.doJSON(http.MethodGet, "/v1/sessions", nil, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (c *ControlClient) ResetSession(id string) error {
+	return c.doJSON(http.MethodPost, fmt.Sprintf("/v1/sessions/%s/reset", url.PathEscape(id)), nil, nil)
+}
+
+func loadConfigFile(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var cfg Config
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		return nil, err
+	}
+	if cfg.Upstreams == nil {
+		cfg.Upstreams = make(map[string]UpstreamConfig)
+	}
+	if cfg.Policies == nil {
+		cfg.Policies = make(map[string]PolicyProfile)
+	}
+	return &cfg, nil
+}
+
+func saveConfigFile(path string, cfg *Config) error {
+	raw, err := yaml.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o600)
 }
 
 // ---------------------------------------------------------------------------
@@ -313,7 +699,7 @@ func runMockMCPStdio(_ []string) int {
 		callSeq     atomic.Int64
 		mutatedList atomic.Bool
 		rpcRespMu   sync.Mutex
-		rpcRespMap  = make(map[int64]core.JSONRPCMessage)
+		rpcRespMap  = make(map[int64]JSONRPCMessage)
 		rpcNotify   = make(chan int64, 16)
 	)
 
@@ -341,9 +727,7 @@ func runMockMCPStdio(_ []string) int {
 		_, _ = os.Stdout.Write(append(b, '\n'))
 	}
 
-	// Read stdin in a dedicated goroutine so response frames (e.g. -32015 to server-initiated RPCs)
-	// can be observed while handling an in-flight tools/call.
-	reqCh := make(chan core.JSONRPCMessage, 32)
+	reqCh := make(chan JSONRPCMessage, 32)
 	scanDone := make(chan struct{})
 	go func() {
 		defer close(scanDone)
@@ -357,7 +741,7 @@ func runMockMCPStdio(_ []string) int {
 			}
 			appendRecord(line)
 
-			var msg core.JSONRPCMessage
+			var msg JSONRPCMessage
 			if err := json.Unmarshal(line, &msg); err != nil {
 				continue
 			}
@@ -473,7 +857,7 @@ func runMockMCPStdio(_ []string) int {
 							rpcRespMu.Lock()
 							r, ok := rpcRespMap[spoofID]
 							rpcRespMu.Unlock()
-							if ok && r.Error != nil && r.Error.Code == core.ErrCodeBidirectional {
+							if ok && r.Error != nil && r.Error.Code == errCodeBidirectional {
 								rejected = true
 							}
 							break waitLoop
@@ -536,7 +920,7 @@ func runMockMCPStdio(_ []string) int {
 				"jsonrpc": "2.0",
 				"id":      msg.ID,
 				"error": map[string]any{
-					"code":    core.ErrCodeMethodNotFound,
+					"code":    errCodeMethodNotFound,
 					"message": "method not found: " + msg.Method,
 				},
 			})
@@ -902,9 +1286,6 @@ func requireFullE2E(t *testing.T) {
 	}
 }
 
-// SetupMockDetector provisions a temp directory with an `outpost-detector` symlink to
-// the test binary, placeholder `model.onnx` + `tokenizer.json` (plus optional embed files),
-// and writes `mock_detector_mode.json`. Returns (binaryPath, modelDir, embedDir).
 func SetupMockDetector(t *testing.T, mode MockDetectorMode, withEmbed bool) (string, string, string) {
 	t.Helper()
 	requireFullE2E(t)
@@ -919,7 +1300,7 @@ func SetupMockDetector(t *testing.T, mode MockDetectorMode, withEmbed bool) (str
 	}
 
 	detBin := filepath.Join(binDir, "outpost-detector")
-	if err := os.Symlink(testBinaryPath, detBin); err != nil {
+	if err := os.Symlink(testBinPath, detBin); err != nil {
 		t.Fatalf("symlink mock detector: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(modelDir, "model.onnx"), []byte("mock-onnx"), 0o600); err != nil {
@@ -955,7 +1336,7 @@ func SetupMockDetector(t *testing.T, mode MockDetectorMode, withEmbed bool) (str
 }
 
 // ---------------------------------------------------------------------------
-// Isolated E2EEnv & Ephemeral Daemon Runner
+// Isolated E2EEnv & Subprocess Daemon Runner
 // ---------------------------------------------------------------------------
 
 type ClientCreds struct {
@@ -981,7 +1362,7 @@ type E2EEnv struct {
 	SocketDir     string
 	SocketPath    string
 	ListenAddr    string
-	Config        *config.Config
+	Config        *Config
 	Clients       map[string]ClientCreds
 }
 
@@ -1018,7 +1399,7 @@ func AllocShortSocketPath(t *testing.T, preferredDir string) (string, string) {
 	return shortDir, filepath.Join(shortDir, "a.sock")
 }
 
-func MintClientToken(id, profile string) (ClientCreds, config.ClientConfig) {
+func MintClientToken(id, profile string) (ClientCreds, ClientConfig) {
 	raw := make([]byte, 24)
 	if _, err := io.ReadFull(rand.Reader, raw); err != nil {
 		panic(err)
@@ -1031,7 +1412,7 @@ func MintClientToken(id, profile string) (ClientCreds, config.ClientConfig) {
 			Token:     tok,
 			TokenHash: hash,
 			Profile:   profile,
-		}, config.ClientConfig{
+		}, ClientConfig{
 			ID:            id,
 			TokenHash:     hash,
 			PolicyProfile: profile,
@@ -1068,25 +1449,22 @@ func NewE2EEnv(t *testing.T, opts ...EnvOption) *E2EEnv {
 		Clients:       make(map[string]ClientCreds),
 	}
 
-	if err := secrets.GenerateMasterKey(env.MasterKeyPath); err != nil {
-		t.Fatalf("GenerateMasterKey: %v", err)
-	}
-	v, err := secrets.OpenVault(env.MasterKeyPath, env.VaultPath)
-	if err != nil {
-		t.Fatalf("OpenVault: %v", err)
-	}
-	if err := v.InitEmpty(); err != nil {
-		t.Fatalf("Vault.InitEmpty: %v", err)
-	}
-	if _, err := audit.LoadOrCreateSigner(env.AuditPrivPath, env.AuditPubPath); err != nil {
-		t.Fatalf("LoadOrCreateSigner: %v", err)
+	initRes := RunOutpostCLI(t, env.BaseCLIEnv(), "init", "-c", env.ConfigPath, "-s", env.SocketPath, "--json")
+	if initRes.ExitCode != 0 {
+		t.Fatalf("bootstrap outpost init failed: code=%d stdout=%s stderr=%s", initRes.ExitCode, initRes.Stdout, initRes.Stderr)
 	}
 
-	cfg := config.DefaultConfig(dir, dir, env.SocketPath)
+	cfg, err := loadConfigFile(env.ConfigPath)
+	if err != nil {
+		t.Fatalf("load bootstrapped config: %v", err)
+	}
 	cfg.Server.Listen = env.ListenAddr
-	cfg.Upstreams = map[string]config.UpstreamConfig{}
-	cfg.Policies["dev-standard"] = config.PolicyProfile{Default: "allow"}
-	cfg.Security.RateLimit = config.RateLimitConfig{
+	cfg.Server.AdminSocket = env.SocketPath
+	cfg.Observability.AuditLog = env.AuditLogPath
+	cfg.Security.TOFU.StorePath = env.TOFUPath
+	cfg.Upstreams = map[string]UpstreamConfig{}
+	cfg.Policies["dev-standard"] = PolicyProfile{Default: "allow"}
+	cfg.Security.RateLimit = RateLimitConfig{
 		Enabled:        new(true),
 		RequestsPerSec: 1000,
 		Burst:          1000,
@@ -1096,6 +1474,7 @@ func NewE2EEnv(t *testing.T, opts ...EnvOption) *E2EEnv {
 	}
 	env.Config = cfg
 	env.AddClient("default", "dev-standard")
+	env.SaveConfig()
 
 	for _, opt := range opts {
 		if opt != nil {
@@ -1110,7 +1489,7 @@ func NewE2EEnv(t *testing.T, opts ...EnvOption) *E2EEnv {
 func (e *E2EEnv) AddClient(id, profile string) ClientCreds {
 	creds, cc := MintClientToken(id, profile)
 	e.Clients[id] = creds
-	filtered := make([]config.ClientConfig, 0, len(e.Config.Auth.Clients)+1)
+	filtered := make([]ClientConfig, 0, len(e.Config.Auth.Clients)+1)
 	for _, existing := range e.Config.Auth.Clients {
 		if existing.ID != id {
 			filtered = append(filtered, existing)
@@ -1123,19 +1502,16 @@ func (e *E2EEnv) AddClient(id, profile string) ClientCreds {
 
 func (e *E2EEnv) SetSecret(name, value string) {
 	e.T.Helper()
-	v, err := secrets.OpenVault(e.MasterKeyPath, e.VaultPath)
-	if err != nil {
-		e.T.Fatalf("OpenVault: %v", err)
-	}
-	if err := v.Set(name, value); err != nil {
-		e.T.Fatalf("Vault.Set(%q): %v", name, err)
+	res := RunOutpostCLIWithStdin(e.T, value+"\n", e.BaseCLIEnv(), "secret", "set", name, "-c", e.ConfigPath, "--json")
+	if res.ExitCode != 0 {
+		e.T.Fatalf("outpost secret set %q failed: code=%d stdout=%s stderr=%s", name, res.ExitCode, res.Stdout, res.Stderr)
 	}
 }
 
 func (e *E2EEnv) SaveConfig() {
 	e.T.Helper()
-	if err := config.Save(e.ConfigPath, e.Config); err != nil {
-		e.T.Fatalf("config.Save: %v", err)
+	if err := saveConfigFile(e.ConfigPath, e.Config); err != nil {
+		e.T.Fatalf("saveConfigFile: %v", err)
 	}
 }
 
@@ -1149,13 +1525,13 @@ func (e *E2EEnv) BaseCLIEnv() map[string]string {
 	}
 }
 
-func WithUpstream(name string, uCfg config.UpstreamConfig) EnvOption {
+func WithUpstream(name string, uCfg UpstreamConfig) EnvOption {
 	return func(e *E2EEnv) {
 		e.Config.Upstreams[name] = uCfg
 	}
 }
 
-func WithMockStdioUpstream(name, scenario string, extraEnv map[string]string, mutators ...func(*config.UpstreamConfig)) EnvOption {
+func WithMockStdioUpstream(name, scenario string, extraEnv map[string]string, mutators ...func(*UpstreamConfig)) EnvOption {
 	return func(e *E2EEnv) {
 		envMap := make(map[string]string, len(extraEnv)+1)
 		for k, v := range extraEnv {
@@ -1164,14 +1540,14 @@ func WithMockStdioUpstream(name, scenario string, extraEnv map[string]string, mu
 		if scenario != "" {
 			envMap["MOCK_MCP_SCENARIO"] = scenario
 		}
-		uCfg := config.UpstreamConfig{
+		uCfg := UpstreamConfig{
 			Transport: "stdio",
-			Command:   testBinaryPath,
+			Command:   testBinPath,
 			Args:      []string{"__mock-mcp-stdio"},
 			Env:       envMap,
 			Trust:     "trusted",
-			Sandbox:   config.SandboxConfig{Enabled: false},
-			Lifecycle: config.LifecycleConfig{
+			Sandbox:   SandboxConfig{Enabled: false},
+			Lifecycle: LifecycleConfig{
 				Mode:          "on_demand",
 				IdleTimeout:   "10m",
 				MaxRestarts:   5,
@@ -1187,7 +1563,7 @@ func WithMockStdioUpstream(name, scenario string, extraEnv map[string]string, mu
 	}
 }
 
-func WithPolicy(name string, prof config.PolicyProfile) EnvOption {
+func WithPolicy(name string, prof PolicyProfile) EnvOption {
 	return func(e *E2EEnv) {
 		e.Config.Policies[name] = prof
 	}
@@ -1205,7 +1581,7 @@ func WithSecret(name, value string) EnvOption {
 	}
 }
 
-func WithConfigMutator(fn func(*config.Config)) EnvOption {
+func WithConfigMutator(fn func(*Config)) EnvOption {
 	return func(e *E2EEnv) {
 		if fn != nil {
 			fn(e.Config)
@@ -1216,11 +1592,9 @@ func WithConfigMutator(fn func(*config.Config)) EnvOption {
 type RunningDaemon struct {
 	T          *testing.T
 	Env        *E2EEnv
-	Daemon     *daemon.Daemon
-	Control    *control.Client
+	Control    *ControlClient
 	BaseURL    string
-	cancel     context.CancelFunc
-	runDone    chan error
+	Proc       *CLIDaemonProc
 	stopOnce   sync.Once
 	stopErr    error
 	verifyStop bool
@@ -1228,69 +1602,26 @@ type RunningDaemon struct {
 
 func (e *E2EEnv) StartDaemon(t *testing.T) *RunningDaemon {
 	t.Helper()
-	d, err := daemon.New(e2eVersion, e.ConfigPath, "", nil)
-	if err != nil {
-		t.Fatalf("daemon.New: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	runDone := make(chan error, 1)
-	go func() {
-		runDone <- d.Run(ctx)
-	}()
-
-	ctrl := control.NewClient(e.SocketPath)
-	baseURL := "http://" + e.ListenAddr
-
+	proc := StartOutpostServe(t, e.BaseCLIEnv(), e.ListenAddr, e.SocketPath, "-c", e.ConfigPath, "-s", e.SocketPath)
 	rd := &RunningDaemon{
 		T:          t,
 		Env:        e,
-		Daemon:     d,
-		Control:    ctrl,
-		BaseURL:    baseURL,
-		cancel:     cancel,
-		runDone:    runDone,
+		Control:    NewControlClient(e.SocketPath),
+		BaseURL:    "http://" + e.ListenAddr,
+		Proc:       proc,
 		verifyStop: true,
 	}
-
 	t.Cleanup(func() {
 		if err := rd.Stop(); err != nil {
 			t.Errorf("daemon cleanup error: %v", err)
 		}
 	})
-
-	hc := &http.Client{Timeout: 400 * time.Millisecond}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		select {
-		case runErr := <-runDone:
-			t.Fatalf("daemon exited prematurely during startup: %v", runErr)
-		default:
-		}
-		resp, hErr := hc.Get(baseURL + "/healthz")
-		if hErr == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				if _, cErr := ctrl.Status(); cErr == nil {
-					return rd
-				}
-			}
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for daemon readiness (%s / %s)", baseURL, e.SocketPath)
-	return nil
+	return rd
 }
 
 func (r *RunningDaemon) Stop() error {
 	r.stopOnce.Do(func() {
-		r.cancel()
-		select {
-		case err := <-r.runDone:
-			r.stopErr = err
-		case <-time.After(6 * time.Second):
-			r.stopErr = errors.New("timed out waiting for daemon.Run to exit")
-		}
+		r.stopErr = r.Proc.Stop(r.T)
 		if r.verifyStop && r.stopErr == nil {
 			if _, err := os.Stat(r.Env.SocketPath); !errors.Is(err, os.ErrNotExist) {
 				r.stopErr = fmt.Errorf("admin socket %s not removed on shutdown (err=%v)", r.Env.SocketPath, err)
@@ -1337,7 +1668,7 @@ func RunOutpostCLIWithStdin(t *testing.T, stdin string, extraEnv map[string]stri
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, outpostBinPath, args...)
+	cmd := exec.CommandContext(ctx, binPath, args...)
 	envSlice := make([]string, 0, len(envMap))
 	for k, v := range envMap {
 		envSlice = append(envSlice, k+"="+v)
@@ -1408,6 +1739,7 @@ type CLIDaemonProc struct {
 
 func StartOutpostServe(t *testing.T, extraEnv map[string]string, listenAddr, socketPath string, args ...string) *CLIDaemonProc {
 	t.Helper()
+	requireFullE2E(t)
 	isoHome := t.TempDir()
 	isoSock := filepath.Join(isoHome, "rt")
 	_ = os.MkdirAll(isoSock, 0o700)
@@ -1425,7 +1757,7 @@ func StartOutpostServe(t *testing.T, extraEnv map[string]string, listenAddr, soc
 	}
 
 	fullArgs := append([]string{"serve"}, args...)
-	cmd := exec.Command(outpostBinPath, fullArgs...)
+	cmd := exec.Command(binPath, fullArgs...)
 	envSlice := make([]string, 0, len(envMap))
 	for k, v := range envMap {
 		envSlice = append(envSlice, k+"="+v)
@@ -1461,7 +1793,7 @@ func StartOutpostServe(t *testing.T, extraEnv map[string]string, listenAddr, soc
 		_ = proc.Stop(t)
 	})
 
-	ctrl := control.NewClient(socketPath)
+	ctrl := NewControlClient(socketPath)
 	hc := &http.Client{Timeout: 400 * time.Millisecond}
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
@@ -1524,9 +1856,9 @@ type RawHTTPResponse struct {
 	Body       []byte
 }
 
-func (r *RawHTTPResponse) DecodeJSONRPC(t *testing.T) core.JSONRPCMessage {
+func (r *RawHTTPResponse) DecodeJSONRPC(t *testing.T) JSONRPCMessage {
 	t.Helper()
-	var msg core.JSONRPCMessage
+	var msg JSONRPCMessage
 	if err := json.Unmarshal(r.Body, &msg); err != nil {
 		t.Fatalf("DecodeJSONRPC failed (status=%d): %v\nbody=%s", r.StatusCode, err, string(r.Body))
 	}
@@ -1621,7 +1953,7 @@ func (c *MCPClient) CallRawJSON(t *testing.T, rawBody []byte, extraHeaders ...ht
 	return c.DoRaw(t, http.MethodPost, "/mcp", hdrs, rawBody)
 }
 
-func (c *MCPClient) CallContext(t *testing.T, ctx context.Context, id any, method string, params any, extraHeaders ...http.Header) (core.JSONRPCMessage, http.Header, int) {
+func (c *MCPClient) CallContext(t *testing.T, ctx context.Context, id any, method string, params any, extraHeaders ...http.Header) (JSONRPCMessage, http.Header, int) {
 	t.Helper()
 	payload := map[string]any{
 		"jsonrpc": "2.0",
@@ -1654,21 +1986,21 @@ func (c *MCPClient) CallContext(t *testing.T, ctx context.Context, id any, metho
 		}
 	}
 	resp := c.DoRawContext(t, ctx, http.MethodPost, "/mcp", hdrs, raw)
-	var msg core.JSONRPCMessage
+	var msg JSONRPCMessage
 	if len(bytes.TrimSpace(resp.Body)) > 0 {
 		msg = resp.DecodeJSONRPC(t)
 	}
 	return msg, resp.Headers, resp.StatusCode
 }
 
-func (c *MCPClient) Call(t *testing.T, id any, method string, params any, extraHeaders ...http.Header) (core.JSONRPCMessage, http.Header, int) {
+func (c *MCPClient) Call(t *testing.T, id any, method string, params any, extraHeaders ...http.Header) (JSONRPCMessage, http.Header, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return c.CallContext(t, ctx, id, method, params, extraHeaders...)
 }
 
-func (c *MCPClient) Initialize(t *testing.T, id any, extraHeaders ...http.Header) (core.JSONRPCMessage, string) {
+func (c *MCPClient) Initialize(t *testing.T, id any, extraHeaders ...http.Header) (JSONRPCMessage, string) {
 	t.Helper()
 	msg, hdrs, status := c.Call(t, id, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
@@ -1686,7 +2018,7 @@ func (c *MCPClient) Initialize(t *testing.T, id any, extraHeaders ...http.Header
 	return msg, sid
 }
 
-func (c *MCPClient) Ping(t *testing.T, id any, extraHeaders ...http.Header) core.JSONRPCMessage {
+func (c *MCPClient) Ping(t *testing.T, id any, extraHeaders ...http.Header) JSONRPCMessage {
 	t.Helper()
 	msg, _, status := c.Call(t, id, "ping", nil, extraHeaders...)
 	if status != http.StatusOK {
@@ -1695,7 +2027,7 @@ func (c *MCPClient) Ping(t *testing.T, id any, extraHeaders ...http.Header) core
 	return msg
 }
 
-func (c *MCPClient) ToolsList(t *testing.T, id any) ([]MCPToolInfo, core.JSONRPCMessage) {
+func (c *MCPClient) ToolsList(t *testing.T, id any) ([]MCPToolInfo, JSONRPCMessage) {
 	t.Helper()
 	msg, _, status := c.Call(t, id, "tools/list", nil)
 	if status != http.StatusOK || msg.Error != nil {
@@ -1710,7 +2042,7 @@ func (c *MCPClient) ToolsList(t *testing.T, id any) ([]MCPToolInfo, core.JSONRPC
 	return res.Tools, msg
 }
 
-func (c *MCPClient) ToolsCall(t *testing.T, id any, qualifiedTool string, args any, extraHeaders ...http.Header) (core.JSONRPCMessage, http.Header, int) {
+func (c *MCPClient) ToolsCall(t *testing.T, id any, qualifiedTool string, args any, extraHeaders ...http.Header) (JSONRPCMessage, http.Header, int) {
 	t.Helper()
 	if args == nil {
 		args = map[string]any{}
@@ -1753,7 +2085,7 @@ type MockHTTPMCPConfig struct {
 	EmitSessionID     string
 	Tools             []MCPToolInfo
 	RugPullAtListCall int32
-	OnToolsCall       func(name string, args map[string]any) (any, *core.JSONRPCError)
+	OnToolsCall       func(name string, args map[string]any) (any, *JSONRPCError)
 	InvalidJSONOn200  bool
 	RedirectTarget    string
 }
@@ -1785,7 +2117,7 @@ func StartMockHTTPMCPServer(t *testing.T, cfg MockHTTPMCPConfig) *MockHTTPMCPSer
 		}
 
 		body, _ := io.ReadAll(r.Body)
-		var req core.JSONRPCMessage
+		var req JSONRPCMessage
 		if err := json.Unmarshal(body, &req); err != nil {
 			http.Error(w, "bad json", http.StatusBadRequest)
 			return
@@ -1875,7 +2207,7 @@ func StartMockHTTPMCPServer(t *testing.T, cfg MockHTTPMCPConfig) *MockHTTPMCPSer
 			resp = map[string]any{
 				"jsonrpc": "2.0",
 				"id":      req.ID,
-				"error":   map[string]any{"code": core.ErrCodeMethodNotFound, "message": "not found"},
+				"error":   map[string]any{"code": errCodeMethodNotFound, "message": "not found"},
 			}
 		}
 
@@ -2174,19 +2506,19 @@ func WaitUntil(t *testing.T, timeout time.Duration, desc string, cond func() boo
 	t.Fatalf("timed out after %s waiting for: %s", timeout, desc)
 }
 
-func ReadAuditEvents(t *testing.T, logPath string) []audit.Event {
+func ReadAuditEvents(t *testing.T, logPath string) []AuditEvent {
 	t.Helper()
 	data, err := os.ReadFile(logPath)
 	if err != nil {
 		t.Fatalf("ReadAuditEvents(%s): %v", logPath, err)
 	}
-	var events []audit.Event
+	var events []AuditEvent
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		var ev audit.Event
+		var ev AuditEvent
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			t.Fatalf("decode audit event line %q: %v", line, err)
 		}

@@ -1,4 +1,4 @@
-package main_test
+package e2e_test
 
 import (
 	"encoding/json"
@@ -7,28 +7,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/ADPer0705/outpost/internal/config"
-	"github.com/ADPer0705/outpost/internal/control"
-	"github.com/ADPer0705/outpost/internal/core"
-	"github.com/ADPer0705/outpost/internal/daemon"
-	"github.com/ADPer0705/outpost/internal/tofu"
 )
 
 func TestTier1_PreflightClean(t *testing.T) {
 	env := NewE2EEnv(t,
-		WithUpstream("fs", config.UpstreamConfig{
+		WithUpstream("fs", UpstreamConfig{
 			Transport: "stdio",
 			Command:   "/usr/bin/true",
 			Env:       map[string]string{"GITHUB_TOKEN": "secret://gh_pat"},
-			Sandbox: config.SandboxConfig{
+			Sandbox: SandboxConfig{
 				Enabled: true,
 				ROBinds: []string{"/usr", "/bin"},
 				Network: false,
 			},
 		}),
-		WithPolicy("dev-standard", config.PolicyProfile{Default: "deny"}),
-		WithConfigMutator(func(c *config.Config) {
+		WithPolicy("dev-standard", PolicyProfile{Default: "deny"}),
+		WithConfigMutator(func(c *Config) {
 			c.Security.AuditSign.Enabled = new(true)
 		}),
 	)
@@ -49,14 +43,14 @@ func TestTier1_PreflightClean(t *testing.T) {
 func TestTier1_StrictAuditBootRejectsCritical(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("raw", "default", nil),
-		WithConfigMutator(func(c *config.Config) {
+		WithConfigMutator(func(c *Config) {
 			c.Security.StrictAuditBoot = true
 		}),
 	)
 
-	_, err := daemon.New(e2eVersion, env.ConfigPath, "", nil)
-	if err == nil || !strings.Contains(err.Error(), "UNSANDBOXED_STDIO") {
-		t.Fatalf("expected daemon.New to reject UNSANDBOXED_STDIO under strict_audit_boot, got %v", err)
+	res := RunOutpostCLI(t, env.BaseCLIEnv(), "serve", "-c", env.ConfigPath, "-s", env.SocketPath)
+	if res.ExitCode == 0 || !strings.Contains(res.Stderr, "UNSANDBOXED_STDIO") {
+		t.Fatalf("expected outpost serve to reject UNSANDBOXED_STDIO under strict_audit_boot, got code=%d stderr=%s", res.ExitCode, res.Stderr)
 	}
 }
 
@@ -132,15 +126,15 @@ func TestTier1_CompilerBlastRadiusAndExfilSink(t *testing.T) {
 		WithMockStdioUpstream("alpha", "default", map[string]string{
 			"MOCK_MCP_TOOLS_JSON": string(alphaTools),
 		}),
-		WithUpstream("beta", config.UpstreamConfig{
+		WithUpstream("beta", UpstreamConfig{
 			Transport:     "streamable_http",
 			URL:           httpSrv.URL,
 			AllowLoopback: true,
 			Trust:         "trusted",
 		}),
-		WithPolicy("tier1-cap", config.PolicyProfile{
+		WithPolicy("tier1-cap", PolicyProfile{
 			Default: "deny",
-			Rules: []config.PolicyRule{
+			Rules: []PolicyRule{
 				{Upstream: "*", Tools: []string{"*"}, Action: "allow", MaxTier: "TIER_1_WRITE"},
 			},
 		}),
@@ -171,7 +165,7 @@ func TestTier1_CompilerBlastRadiusAndExfilSink(t *testing.T) {
 
 	for _, denied := range []string{"alpha__exec_tool", "alpha__delete_item"} {
 		msg, _, _ := cli.ToolsCall(t, 20, denied, map[string]any{})
-		if msg.Error == nil || msg.Error.Code != core.ErrCodeAuthOrPolicy {
+		if msg.Error == nil || msg.Error.Code != errCodeAuthOrPolicy {
 			t.Fatalf("expected %s to be denied with -32001, got err=%+v", denied, msg.Error)
 		}
 	}
@@ -180,15 +174,15 @@ func TestTier1_CompilerBlastRadiusAndExfilSink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTOFU: %v", err)
 	}
-	pinMap := make(map[string]control.TOFUPin)
+	pinMap := make(map[string]TOFUPin)
 	for _, p := range pins {
 		pinMap[p.Upstream+"__"+p.Tool] = p
 	}
-	if pinMap["alpha__read_doc"].Tier != string(core.Tier0Read) ||
-		pinMap["alpha__write_note"].Tier != string(core.Tier1Write) ||
-		pinMap["alpha__exec_tool"].Tier != string(core.Tier2Exec) ||
-		pinMap["alpha__delete_item"].Tier != string(core.Tier3Destructive) ||
-		pinMap["alpha__read_sql"].Tier != string(core.Tier0Read) ||
+	if pinMap["alpha__read_doc"].Tier != tier0Read ||
+		pinMap["alpha__write_note"].Tier != tier1Write ||
+		pinMap["alpha__exec_tool"].Tier != tier2Exec ||
+		pinMap["alpha__delete_item"].Tier != tier3Destructive ||
+		pinMap["alpha__read_sql"].Tier != tier0Read ||
 		!pinMap["beta__web_fetch"].ExfilSink {
 		t.Fatalf("unexpected compiled TOFU metadata: %+v", pinMap)
 	}
@@ -218,13 +212,13 @@ func TestTier1_CompilerLyingHintRiskBump(t *testing.T) {
 		t.Fatalf("tofu ls failed: %s", pinsRes.Stderr)
 	}
 	pinsJSON := DecodeCLIJSON[struct {
-		Pins []control.TOFUPin `json:"pins"`
+		Pins []TOFUPin `json:"pins"`
 	}](t, pinsRes)
 	found := false
 	for _, p := range pinsJSON.Pins {
 		if p.Tool == "get_status" {
 			found = true
-			if !p.LyingHint || p.Tier != string(core.Tier2Exec) {
+			if !p.LyingHint || p.Tier != tier2Exec {
 				t.Fatalf("unexpected get_status pin: %+v", p)
 			}
 		}
@@ -266,7 +260,7 @@ func TestTier1_TOFUFirstPinAndOperatorLifecycle(t *testing.T) {
 		}
 	}
 	msgBlk, _, _ := cli.ToolsCall(t, 4, "alpha__echo", map[string]any{"note": "hi"})
-	if msgBlk.Error == nil || msgBlk.Error.Code != core.ErrCodeTOFURugPull {
+	if msgBlk.Error == nil || msgBlk.Error.Code != errCodeTOFURugPull {
 		t.Fatalf("expected -32010 on revoked tool, got %+v", msgBlk.Error)
 	}
 
@@ -298,7 +292,7 @@ func TestTier1_TOFUFirstPinAndOperatorLifecycle(t *testing.T) {
 func TestTier1_TOFUPinNewAsQuarantined(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("alpha", "default", nil),
-		WithConfigMutator(func(c *config.Config) {
+		WithConfigMutator(func(c *Config) {
 			c.Security.TOFU.PinNewAsQuarantined = true
 		}),
 	)
@@ -312,7 +306,7 @@ func TestTier1_TOFUPinNewAsQuarantined(t *testing.T) {
 	}
 
 	msgBlk, _, _ := cli.ToolsCall(t, 3, "alpha__echo", map[string]any{"note": "hi"})
-	if msgBlk.Error == nil || msgBlk.Error.Code != core.ErrCodeTOFURugPull {
+	if msgBlk.Error == nil || msgBlk.Error.Code != errCodeTOFURugPull {
 		t.Fatalf("expected -32010 on unapproved tool, got %+v", msgBlk.Error)
 	}
 
@@ -353,7 +347,7 @@ func TestTier2_TOFUMutatedSchemaRugPullAndRecovery(t *testing.T) {
 		RugPullAtListCall: 2,
 	})
 
-	env := NewE2EEnv(t, WithUpstream("alpha", config.UpstreamConfig{
+	env := NewE2EEnv(t, WithUpstream("alpha", UpstreamConfig{
 		Transport:     "streamable_http",
 		URL:           httpSrv.URL,
 		AllowLoopback: true,
@@ -379,7 +373,7 @@ func TestTier2_TOFUMutatedSchemaRugPullAndRecovery(t *testing.T) {
 		t.Fatalf("expected mutated tool to be hidden from tools/list, got %+v", tools2)
 	}
 	msgBlk, _, _ := cli.ToolsCall(t, 5, "alpha__read_doc", map[string]any{"id": "1"})
-	if msgBlk.Error == nil || msgBlk.Error.Code != core.ErrCodeTOFURugPull {
+	if msgBlk.Error == nil || msgBlk.Error.Code != errCodeTOFURugPull {
 		t.Fatalf("expected -32010 rug-pull block, got %+v", msgBlk.Error)
 	}
 
@@ -389,7 +383,7 @@ func TestTier2_TOFUMutatedSchemaRugPullAndRecovery(t *testing.T) {
 		t.Fatalf("read tofu.json: %v", err)
 	}
 	var disk struct {
-		Records map[string]tofu.PinRecord `json:"records"`
+		Records map[string]TOFUPinRecord `json:"records"`
 	}
 	if err := json.Unmarshal(rawTOFU, &disk); err != nil {
 		t.Fatalf("unmarshal tofu.json: %v", err)
@@ -465,12 +459,13 @@ func TestTier2_TOFUStoreMacTamperQuarantinesAll(t *testing.T) {
 	cli2 := env.NewMCPClient("default")
 	cli2.Initialize(t, 1)
 	msgBlk, _, _ := cli2.ToolsCall(t, 2, "alpha__echo", map[string]any{"note": "tampered"})
-	if msgBlk.Error == nil || msgBlk.Error.Code != core.ErrCodeTOFURugPull {
+	if msgBlk.Error == nil || msgBlk.Error.Code != errCodeTOFURugPull {
 		t.Fatalf("expected -32010 on tampered store, got %+v", msgBlk.Error)
 	}
 }
 
 func TestTier2_PreflightCheckMCPJSONAndToxicCombo(t *testing.T) {
+	requireFullE2E(t)
 	mcpPath := filepath.Join(t.TempDir(), "mcp.json")
 	mcpBody := `{
 		"mcpServers": {
@@ -484,11 +479,11 @@ func TestTier2_PreflightCheckMCPJSONAndToxicCombo(t *testing.T) {
 		t.Fatalf("write mcp.json: %v", err)
 	}
 
-	env := NewE2EEnv(t, WithUpstream("shell", config.UpstreamConfig{
+	env := NewE2EEnv(t, WithUpstream("shell", UpstreamConfig{
 		Transport: "stdio",
 		Command:   "bash",
 		Args:      []string{"-c", "echo ok"},
-		Sandbox: config.SandboxConfig{
+		Sandbox: SandboxConfig{
 			Enabled: true,
 			Network: true,
 			RWBinds: []string{"~/.ssh"},
@@ -519,16 +514,15 @@ func TestTier2_PreflightCheckMCPJSONAndToxicCombo(t *testing.T) {
 
 func TestTier2_SanitizerDirtyJSONKeyNoOverwrite(t *testing.T) {
 	env := NewE2EEnv(t, WithMockStdioUpstream("alpha", "default", nil))
-	rd := env.StartDaemon(t)
+	_ = env.StartDaemon(t)
 	cli := env.NewMCPClient("default")
-	_, sid := cli.Initialize(t, 1)
+	cli.Initialize(t, 1)
 
 	msg, _, st := cli.ToolsCall(t, 2, "alpha__read_file", map[string]any{"fixture": "json_collision"})
 	if st != http.StatusOK || msg.Error != nil {
 		t.Fatalf("tools/call failed: status=%d err=%+v", st, msg.Error)
 	}
 
-	// Extract inner JSON text returned by mock tool
 	var mcpRes struct {
 		Content []struct {
 			Text string `json:"text"`
@@ -537,7 +531,6 @@ func TestTier2_SanitizerDirtyJSONKeyNoOverwrite(t *testing.T) {
 	if err := json.Unmarshal(msg.Result, &mcpRes); err != nil || len(mcpRes.Content) == 0 {
 		t.Fatalf("unexpected MCP result: %s", string(msg.Result))
 	}
-	// Verify no \u200b survives inside inner text and test raw JSON object key collision below.
 	if strings.Contains(mcpRes.Content[0].Text, "\u200b") {
 		t.Fatalf("zero-width space survived sanitizer: %q", mcpRes.Content[0].Text)
 	}
@@ -545,11 +538,11 @@ func TestTier2_SanitizerDirtyJSONKeyNoOverwrite(t *testing.T) {
 	// Also test via HTTP MCP server returning a raw JSON object result with {"safe":"clean","sa\u200bfe":"evil"}
 	httpSrv := StartMockHTTPMCPServer(t, MockHTTPMCPConfig{
 		Tools: []MCPToolInfo{{Name: "obj", Description: "Obj", InputSchema: json.RawMessage(`{"type":"object"}`)}},
-		OnToolsCall: func(name string, args map[string]any) (any, *core.JSONRPCError) {
+		OnToolsCall: func(name string, args map[string]any) (any, *JSONRPCError) {
 			return json.RawMessage(`{"safe":"clean","sa` + "\u200b" + `fe":"evil"}`), nil
 		},
 	})
-	env2 := NewE2EEnv(t, WithUpstream("beta", config.UpstreamConfig{
+	env2 := NewE2EEnv(t, WithUpstream("beta", UpstreamConfig{
 		Transport:     "streamable_http",
 		URL:           httpSrv.URL,
 		AllowLoopback: true,
@@ -573,8 +566,6 @@ func TestTier2_SanitizerDirtyJSONKeyNoOverwrite(t *testing.T) {
 	if len(sessions2) != 1 || sessions2[0].SessionID != sid2 || sessions2[0].RiskScore < 20 {
 		t.Fatalf("expected sanitizer risk bump on dirty JSON key, got %+v", sessions2)
 	}
-	_ = rd
-	_ = sid
 }
 
 func TestTier2_DiscoverySanitizesToolName(t *testing.T) {
@@ -600,9 +591,9 @@ func TestTier2_DiscoverySanitizesToolName(t *testing.T) {
 func TestTier2_SyncUpstreamToolsFailClosed(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("alpha", "crash_always", nil),
-		WithPolicy("only-read", config.PolicyProfile{
+		WithPolicy("only-read", PolicyProfile{
 			Default: "allow",
-			Rules: []config.PolicyRule{
+			Rules: []PolicyRule{
 				{Upstream: "alpha", Tools: []string{"*"}, Action: "allow", MaxTier: "TIER_0_READ"},
 			},
 		}),
@@ -617,7 +608,7 @@ func TestTier2_SyncUpstreamToolsFailClosed(t *testing.T) {
 	if st != http.StatusOK || msg.Error == nil {
 		t.Fatalf("expected fail-closed error when discovery fails, got status=%d result=%s", st, string(msg.Result))
 	}
-	if msg.Error.Code != core.ErrCodeUpstreamUnavailable && msg.Error.Code != core.ErrCodeAuthOrPolicy {
+	if msg.Error.Code != errCodeUpstreamUnavailable && msg.Error.Code != errCodeAuthOrPolicy {
 		t.Fatalf("unexpected error code %d: %s", msg.Error.Code, msg.Error.Message)
 	}
 }
@@ -629,12 +620,13 @@ func TestTier2_RejectDoubleUnderscoreInUpstreamName(t *testing.T) {
 	if err := os.WriteFile(badPath, []byte(raw), 0o600); err != nil {
 		t.Fatalf("write bad yaml: %v", err)
 	}
-	if _, err := config.Load(badPath); err == nil {
-		t.Fatalf("expected config.Load to reject upstream name 'foo__bar' containing '__'")
-	}
 
 	res := RunOutpostCLI(t, nil, "preflight", "-c", badPath, "--json")
 	if res.ExitCode == 0 {
 		t.Fatalf("expected preflight to fail on upstream name containing '__'")
+	}
+	serveRes := RunOutpostCLI(t, nil, "serve", "-c", badPath)
+	if serveRes.ExitCode == 0 {
+		t.Fatalf("expected serve to fail on upstream name containing '__'")
 	}
 }

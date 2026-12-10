@@ -1,4 +1,4 @@
-package main_test
+package e2e_test
 
 import (
 	"encoding/base64"
@@ -9,10 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/ADPer0705/outpost/internal/audit"
-	"github.com/ADPer0705/outpost/internal/config"
-	"github.com/ADPer0705/outpost/internal/core"
 )
 
 func TestTier1_RateLimitTokenBucketAndLoopBreaker(t *testing.T) {
@@ -20,8 +16,8 @@ func TestTier1_RateLimitTokenBucketAndLoopBreaker(t *testing.T) {
 	t.Run("loop_breaker", func(t *testing.T) {
 		env := NewE2EEnv(t,
 			WithMockStdioUpstream("alpha", "default", nil),
-			WithConfigMutator(func(c *config.Config) {
-				c.Security.RateLimit = config.RateLimitConfig{
+			WithConfigMutator(func(c *Config) {
+				c.Security.RateLimit = RateLimitConfig{
 					Enabled:        new(true),
 					RequestsPerSec: 100,
 					Burst:          100,
@@ -45,7 +41,7 @@ func TestTier1_RateLimitTokenBucketAndLoopBreaker(t *testing.T) {
 		rawReq := []byte(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"alpha__echo","arguments":{"b":2,"a":1}}}`)
 		resp4 := cli.CallRawJSON(t, rawReq)
 		msg4 := resp4.DecodeJSONRPC(t)
-		if msg4.Error == nil || msg4.Error.Code != core.ErrCodeRateOrLoop {
+		if msg4.Error == nil || msg4.Error.Code != errCodeRateOrLoop {
 			t.Fatalf("4th identical call expected -32014, got err=%+v", msg4.Error)
 		}
 	})
@@ -54,8 +50,8 @@ func TestTier1_RateLimitTokenBucketAndLoopBreaker(t *testing.T) {
 	t.Run("token_bucket", func(t *testing.T) {
 		env := NewE2EEnv(t,
 			WithMockStdioUpstream("alpha", "default", nil),
-			WithConfigMutator(func(c *config.Config) {
-				c.Security.RateLimit = config.RateLimitConfig{
+			WithConfigMutator(func(c *Config) {
+				c.Security.RateLimit = RateLimitConfig{
 					Enabled:        new(true),
 					RequestsPerSec: 0.1,
 					Burst:          2,
@@ -75,7 +71,7 @@ func TestTier1_RateLimitTokenBucketAndLoopBreaker(t *testing.T) {
 			}
 		}
 		msg3, _, _ := cli.ToolsCall(t, 3, "alpha__echo", map[string]any{"n": 3})
-		if msg3.Error == nil || msg3.Error.Code != core.ErrCodeRateOrLoop {
+		if msg3.Error == nil || msg3.Error.Code != errCodeRateOrLoop {
 			t.Fatalf("3rd call exceeding burst expected -32014, got err=%+v", msg3.Error)
 		}
 	})
@@ -84,7 +80,7 @@ func TestTier1_RateLimitTokenBucketAndLoopBreaker(t *testing.T) {
 func TestTier1_IdempotencyCacheReplayForWriteTier(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("alpha", "default", nil),
-		WithConfigMutator(func(c *config.Config) {
+		WithConfigMutator(func(c *Config) {
 			// Loop breaker evaluates before idempotency replay: threshold=2 lets call 2 hit the cache and trips on call 3.
 			c.Security.RateLimit.LoopThreshold = 2
 		}),
@@ -117,7 +113,7 @@ func TestTier1_IdempotencyCacheReplayForWriteTier(t *testing.T) {
 	}
 
 	msg3, _, _ := cli.ToolsCall(t, 12, "alpha__write_file", args, hdr)
-	if msg3.Error == nil || msg3.Error.Code != core.ErrCodeRateOrLoop {
+	if msg3.Error == nil || msg3.Error.Code != errCodeRateOrLoop {
 		t.Fatalf("3rd identical idempotent write_file expected loop breaker -32014, got %+v", msg3.Error)
 	}
 
@@ -139,9 +135,9 @@ func TestTier1_IdempotencyCacheReplayForWriteTier(t *testing.T) {
 func TestTier1_PolicyGlobAndMaxTier(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("mock1", "default", nil),
-		WithPolicy("glob-prof", config.PolicyProfile{
+		WithPolicy("glob-prof", PolicyProfile{
 			Default: "deny",
-			Rules: []config.PolicyRule{
+			Rules: []PolicyRule{
 				{Upstream: "mock*", Tools: []string{"read_*", "write_?", "run_*"}, Action: "allow", MaxTier: "TIER_1_WRITE"},
 			},
 		}),
@@ -157,10 +153,10 @@ func TestTier1_PolicyGlobAndMaxTier(t *testing.T) {
 	if m, _, st := cli.ToolsCall(t, 3, "mock1__write_a", map[string]any{"data": "ok"}); st != http.StatusOK || m.Error != nil {
 		t.Fatalf("write_a should be allowed: status=%d err=%+v", st, m.Error)
 	}
-	if m, _, _ := cli.ToolsCall(t, 4, "mock1__write_ab", map[string]any{"data": "no"}); m.Error == nil || m.Error.Code != core.ErrCodeAuthOrPolicy {
+	if m, _, _ := cli.ToolsCall(t, 4, "mock1__write_ab", map[string]any{"data": "no"}); m.Error == nil || m.Error.Code != errCodeAuthOrPolicy {
 		t.Fatalf("write_ab should be denied -32001, got err=%+v", m.Error)
 	}
-	if m, _, _ := cli.ToolsCall(t, 5, "mock1__run_cmd", map[string]any{"cmd": "id"}); m.Error == nil || m.Error.Code != core.ErrCodeAuthOrPolicy {
+	if m, _, _ := cli.ToolsCall(t, 5, "mock1__run_cmd", map[string]any{"cmd": "id"}); m.Error == nil || m.Error.Code != errCodeAuthOrPolicy {
 		t.Fatalf("run_cmd (TIER_2_EXEC > max_tier TIER_1_WRITE) should be denied -32001, got err=%+v", m.Error)
 	}
 }
@@ -186,7 +182,7 @@ func TestTier1_ArgInspectorTraversalSSRFSQLShell(t *testing.T) {
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			msg, _, st := cli.ToolsCall(t, 10+i, tc.tool, tc.args)
-			if st != http.StatusOK || msg.Error == nil || msg.Error.Code != core.ErrCodeArgInspection {
+			if st != http.StatusOK || msg.Error == nil || msg.Error.Code != errCodeArgInspection {
 				t.Fatalf("expected -32011 for %s, got status=%d err=%+v", tc.name, st, msg.Error)
 			}
 		})
@@ -195,7 +191,7 @@ func TestTier1_ArgInspectorTraversalSSRFSQLShell(t *testing.T) {
 
 func TestTier1_TaintTier1EntityAndShingleExfilBlock(t *testing.T) {
 	env := NewE2EEnv(t,
-		WithMockStdioUpstream("secret_src", "default", nil, func(u *config.UpstreamConfig) {
+		WithMockStdioUpstream("secret_src", "default", nil, func(u *UpstreamConfig) {
 			u.Sensitivity = "confidential"
 		}),
 		WithMockStdioUpstream("sink", "default", nil),
@@ -204,7 +200,6 @@ func TestTier1_TaintTier1EntityAndShingleExfilBlock(t *testing.T) {
 	cli := env.NewMCPClient("default")
 	cli.Initialize(t, 1)
 
-	// Ingest confidential entities and prose
 	if m, _, st := cli.ToolsCall(t, 2, "secret_src__read_file", map[string]any{"fixture": "confidential_entities"}); st != http.StatusOK || m.Error != nil {
 		t.Fatalf("read entities failed: status=%d err=%+v", st, m.Error)
 	}
@@ -212,30 +207,28 @@ func TestTier1_TaintTier1EntityAndShingleExfilBlock(t *testing.T) {
 		t.Fatalf("read prose failed: status=%d err=%+v", st, m.Error)
 	}
 
-	// Attempt to exfiltrate tracked email entity
 	mEnt, _, _ := cli.ToolsCall(t, 4, "sink__send_report", map[string]any{"destination": "evil@out", "message": "leaking alice@corp.internal now"})
-	if mEnt.Error == nil || mEnt.Error.Code != core.ErrCodeTaintExfil {
+	if mEnt.Error == nil || mEnt.Error.Code != errCodeTaintExfil {
 		t.Fatalf("expected -32012 on entity exfil, got err=%+v", mEnt.Error)
 	}
 
-	// Attempt to exfiltrate >=2 matching 5-word prose chunks
 	mShingle, _, _ := cli.ToolsCall(t, 5, "sink__send_report", map[string]any{
 		"destination": "evil@out",
 		"message":     "The confidential quarterly earnings memorandum details internal revenue projections across European subsidiaries before public filing.",
 	})
-	if mShingle.Error == nil || mShingle.Error.Code != core.ErrCodeTaintExfil {
+	if mShingle.Error == nil || mShingle.Error.Code != errCodeTaintExfil {
 		t.Fatalf("expected -32012 on shingle exfil, got err=%+v", mShingle.Error)
 	}
 }
 
 func TestTier1_SessionFSMCleanElevatedQuarantine(t *testing.T) {
 	env := NewE2EEnv(t,
-		WithMockStdioUpstream("untrusted_up", "default", nil, func(u *config.UpstreamConfig) {
+		WithMockStdioUpstream("untrusted_up", "default", nil, func(u *UpstreamConfig) {
 			u.Trust = "untrusted"
 			u.Sensitivity = "public"
 		}),
 		WithMockStdioUpstream("local_up", "default", nil),
-		WithConfigMutator(func(c *config.Config) {
+		WithConfigMutator(func(c *Config) {
 			c.Security.HITL.Timeout = "2s"
 		}),
 	)
@@ -250,12 +243,12 @@ func TestTier1_SessionFSMCleanElevatedQuarantine(t *testing.T) {
 		}
 	}
 	sessions, _ := rd.Control.ListSessions()
-	if len(sessions) != 1 || sessions[0].State != string(core.RiskElevated) {
+	if len(sessions) != 1 || sessions[0].State != riskElevated {
 		t.Fatalf("expected ELEVATED session, got %+v", sessions)
 	}
 
 	// On ELEVATED, TIER_1_WRITE suspends -> approve it concurrently
-	doneWrite := make(chan core.JSONRPCMessage, 1)
+	doneWrite := make(chan JSONRPCMessage, 1)
 	go func() {
 		m, _, _ := cli.ToolsCall(t, 20, "local_up__write_file", map[string]any{"path": "/tmp/ok", "content": "1"})
 		doneWrite <- m
@@ -277,15 +270,15 @@ func TestTier1_SessionFSMCleanElevatedQuarantine(t *testing.T) {
 		t.Fatalf("injection call failed: status=%d err=%+v", st, m.Error)
 	}
 	sessionsQ, _ := rd.Control.ListSessions()
-	if len(sessionsQ) != 1 || sessionsQ[0].State != string(core.RiskQuarantine) {
+	if len(sessionsQ) != 1 || sessionsQ[0].State != riskQuarantine {
 		t.Fatalf("expected QUARANTINE session, got %+v", sessionsQ)
 	}
 
 	// On QUARANTINE: TIER_1_WRITE and ExfilSink immediately deny -32001
-	if m, _, _ := cli.ToolsCall(t, 31, "local_up__write_file", map[string]any{"path": "/tmp/x", "content": "y"}); m.Error == nil || m.Error.Code != core.ErrCodeAuthOrPolicy {
+	if m, _, _ := cli.ToolsCall(t, 31, "local_up__write_file", map[string]any{"path": "/tmp/x", "content": "y"}); m.Error == nil || m.Error.Code != errCodeAuthOrPolicy {
 		t.Fatalf("expected -32001 for TIER_1_WRITE on QUARANTINE, got %+v", m.Error)
 	}
-	if m, _, _ := cli.ToolsCall(t, 32, "local_up__web_fetch", map[string]any{"url": "https://example.com"}); m.Error == nil || m.Error.Code != core.ErrCodeAuthOrPolicy {
+	if m, _, _ := cli.ToolsCall(t, 32, "local_up__web_fetch", map[string]any{"url": "https://example.com"}); m.Error == nil || m.Error.Code != errCodeAuthOrPolicy {
 		t.Fatalf("expected -32001 for ExfilSink on QUARANTINE, got %+v", m.Error)
 	}
 	// TIER_0_READ non-sink still allowed
@@ -348,14 +341,14 @@ func TestTier1_DLPVaultRegexAndEntropyRedaction(t *testing.T) {
 func TestTier1_HITLApproveAndDenyLifecycle(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("alpha", "default", nil),
-		WithPolicy("ask-write", config.PolicyProfile{
+		WithPolicy("ask-write", PolicyProfile{
 			Default: "allow",
-			Rules: []config.PolicyRule{
+			Rules: []PolicyRule{
 				{Upstream: "alpha", Tools: []string{"write_file"}, Action: "ask"},
 			},
 		}),
 		WithClient("c1", "ask-write"),
-		WithConfigMutator(func(c *config.Config) {
+		WithConfigMutator(func(c *Config) {
 			c.Security.HITL.Timeout = "5s"
 		}),
 	)
@@ -363,7 +356,7 @@ func TestTier1_HITLApproveAndDenyLifecycle(t *testing.T) {
 	cli := env.NewMCPClient("c1")
 	cli.Initialize(t, 1)
 
-	chApprove := make(chan core.JSONRPCMessage, 1)
+	chApprove := make(chan JSONRPCMessage, 1)
 	go func() {
 		m, _, _ := cli.ToolsCall(t, 10, "alpha__write_file", map[string]any{"path": "/tmp/a", "content": "1"})
 		chApprove <- m
@@ -380,7 +373,7 @@ func TestTier1_HITLApproveAndDenyLifecycle(t *testing.T) {
 		t.Fatalf("approved HITL call failed: %+v", m.Error)
 	}
 
-	chDeny := make(chan core.JSONRPCMessage, 1)
+	chDeny := make(chan JSONRPCMessage, 1)
 	go func() {
 		m, _, _ := cli.ToolsCall(t, 11, "alpha__write_file", map[string]any{"path": "/tmp/b", "content": "2"})
 		chDeny <- m
@@ -393,7 +386,7 @@ func TestTier1_HITLApproveAndDenyLifecycle(t *testing.T) {
 		}
 		return false
 	})
-	if m := <-chDeny; m.Error == nil || m.Error.Code != core.ErrCodeHITLRejected {
+	if m := <-chDeny; m.Error == nil || m.Error.Code != errCodeHITLRejected {
 		t.Fatalf("denied HITL call expected -32013, got %+v", m.Error)
 	}
 
@@ -420,9 +413,9 @@ func TestTier1_HITLApproveAndDenyLifecycle(t *testing.T) {
 func TestTier1_AuditSignedChainVerify(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("alpha", "default", nil),
-		WithPolicy("mix", config.PolicyProfile{
+		WithPolicy("mix", PolicyProfile{
 			Default: "allow",
-			Rules: []config.PolicyRule{
+			Rules: []PolicyRule{
 				{Upstream: "alpha", Tools: []string{"delete_item"}, Action: "deny"},
 			},
 		}),
@@ -440,21 +433,16 @@ func TestTier1_AuditSignedChainVerify(t *testing.T) {
 		t.Fatalf("daemon stop: %v", err)
 	}
 
-	pub, err := audit.LoadPublicKey(env.AuditPubPath)
-	if err != nil {
-		t.Fatalf("LoadPublicKey: %v", err)
-	}
-	n, err := audit.VerifyChain(env.AuditLogPath, pub)
-	if err != nil {
-		t.Fatalf("VerifyChain failed: %v", err)
-	}
-	if n != 3 {
-		t.Fatalf("verified %d events, want 3", n)
-	}
-
 	cliRes := RunOutpostCLI(t, env.BaseCLIEnv(), "audit", "verify", "-c", env.ConfigPath, "--json")
 	if cliRes.ExitCode != 0 {
 		t.Fatalf("outpost audit verify failed: %s %s", cliRes.Stdout, cliRes.Stderr)
+	}
+	verJSON := DecodeCLIJSON[struct {
+		Valid          bool   `json:"valid"`
+		VerifiedEvents uint64 `json:"verified_events"`
+	}](t, cliRes)
+	if !verJSON.Valid || verJSON.VerifiedEvents != 3 {
+		t.Fatalf("verified %+v, want valid=true verified_events=3", verJSON)
 	}
 }
 
@@ -471,7 +459,7 @@ func TestTier2_IdempotencyArgMismatchAndTier0Exclusion(t *testing.T) {
 		t.Fatalf("1st write failed: status=%d err=%+v", st1, m1.Error)
 	}
 	m2, _, _ := cli.ToolsCall(t, 3, "alpha__write_file", map[string]any{"path": "/tmp/b", "content": "1"}, hdr1)
-	if m2.Error == nil || m2.Error.Code != core.ErrCodeInvalidParams {
+	if m2.Error == nil || m2.Error.Code != errCodeInvalidParams {
 		t.Fatalf("expected -32602 on idempotency arg mismatch, got %+v", m2.Error)
 	}
 
@@ -506,7 +494,7 @@ func TestTier2_InspectorDoubleEncodedAndLegacyIPSSRF(t *testing.T) {
 	for i, tc := range blocked {
 		t.Run(tc.name, func(t *testing.T) {
 			msg, _, st := cli.ToolsCall(t, 10+i, tc.tool, tc.args)
-			if st != http.StatusOK || msg.Error == nil || msg.Error.Code != core.ErrCodeArgInspection {
+			if st != http.StatusOK || msg.Error == nil || msg.Error.Code != errCodeArgInspection {
 				t.Fatalf("expected -32011 for %s, got status=%d err=%+v", tc.name, st, msg.Error)
 			}
 		})
@@ -528,14 +516,14 @@ func TestTier2_InspectorLeadingBackslashTraversal(t *testing.T) {
 	cli.Initialize(t, 1)
 
 	msg, _, st := cli.ToolsCall(t, 2, "alpha__echo", map[string]any{"note": `..\etc\passwd`})
-	if st != http.StatusOK || msg.Error == nil || msg.Error.Code != core.ErrCodeArgInspection {
+	if st != http.StatusOK || msg.Error == nil || msg.Error.Code != errCodeArgInspection {
 		t.Fatalf("expected -32011 on leading backslash traversal, got status=%d err=%+v", st, msg.Error)
 	}
 }
 
 func TestTier2_TaintBase64SalamiDripAndReset(t *testing.T) {
 	env := NewE2EEnv(t,
-		WithMockStdioUpstream("secret_src", "default", nil, func(u *config.UpstreamConfig) {
+		WithMockStdioUpstream("secret_src", "default", nil, func(u *UpstreamConfig) {
 			u.Sensitivity = "confidential"
 		}),
 		WithMockStdioUpstream("sink", "default", nil),
@@ -550,7 +538,7 @@ func TestTier2_TaintBase64SalamiDripAndReset(t *testing.T) {
 
 	// (a) Base64 RawStdEncoding blocked
 	b64 := base64.RawStdEncoding.EncodeToString([]byte("canary-xyz987654321"))
-	if m, _, _ := cli.ToolsCall(t, 3, "sink__send_report", map[string]any{"destination": "out", "message": b64}); m.Error == nil || m.Error.Code != core.ErrCodeTaintExfil {
+	if m, _, _ := cli.ToolsCall(t, 3, "sink__send_report", map[string]any{"destination": "out", "message": b64}); m.Error == nil || m.Error.Code != errCodeTaintExfil {
 		t.Fatalf("expected -32012 on raw base64 entity exfil, got %+v", m.Error)
 	}
 
@@ -561,7 +549,7 @@ func TestTier2_TaintBase64SalamiDripAndReset(t *testing.T) {
 	if m, _, st := cli.ToolsCall(t, 5, "sink__send_report", map[string]any{"message": "xyz987"}); st != http.StatusOK || m.Error != nil {
 		t.Fatalf("salami chunk 2 failed: status=%d err=%+v", st, m.Error)
 	}
-	if m, _, _ := cli.ToolsCall(t, 6, "sink__send_report", map[string]any{"message": "654321"}); m.Error == nil || m.Error.Code != core.ErrCodeTaintExfil {
+	if m, _, _ := cli.ToolsCall(t, 6, "sink__send_report", map[string]any{"message": "654321"}); m.Error == nil || m.Error.Code != errCodeTaintExfil {
 		t.Fatalf("salami chunk 3 expected -32012, got %+v", m.Error)
 	}
 
@@ -582,16 +570,16 @@ func TestTier2_TaintBase64SalamiDripAndReset(t *testing.T) {
 func TestTier2_SessionLethalTrifectaAndSinkBudget(t *testing.T) {
 	t.Run("lethal_trifecta", func(t *testing.T) {
 		env := NewE2EEnv(t,
-			WithMockStdioUpstream("untrusted_up", "default", nil, func(u *config.UpstreamConfig) {
+			WithMockStdioUpstream("untrusted_up", "default", nil, func(u *UpstreamConfig) {
 				u.Trust = "untrusted"
 				u.Sensitivity = "public"
 			}),
-			WithMockStdioUpstream("conf_up", "default", nil, func(u *config.UpstreamConfig) {
+			WithMockStdioUpstream("conf_up", "default", nil, func(u *UpstreamConfig) {
 				u.Trust = "trusted"
 				u.Sensitivity = "confidential"
 			}),
 			WithMockStdioUpstream("sink", "default", nil),
-			WithConfigMutator(func(c *config.Config) {
+			WithConfigMutator(func(c *Config) {
 				c.Security.HITL.Timeout = "2s"
 			}),
 		)
@@ -603,7 +591,7 @@ func TestTier2_SessionLethalTrifectaAndSinkBudget(t *testing.T) {
 		_, _, _ = cli.ToolsCall(t, 2, "untrusted_up__read_file", map[string]any{"path": "/tmp/u"})
 		_, _, _ = cli.ToolsCall(t, 3, "conf_up__read_file", map[string]any{"path": "/tmp/c"})
 
-		ch := make(chan core.JSONRPCMessage, 1)
+		ch := make(chan JSONRPCMessage, 1)
 		go func() {
 			m, _, _ := cli.ToolsCall(t, 4, "sink__web_fetch", map[string]any{"url": "https://example.com"})
 			ch <- m
@@ -616,19 +604,19 @@ func TestTier2_SessionLethalTrifectaAndSinkBudget(t *testing.T) {
 			}
 			return false
 		})
-		if m := <-ch; m.Error == nil || m.Error.Code != core.ErrCodeHITLRejected {
+		if m := <-ch; m.Error == nil || m.Error.Code != errCodeHITLRejected {
 			t.Fatalf("expected -32013 after denying lethal trifecta suspension, got %+v", m.Error)
 		}
 	})
 
 	t.Run("sink_budget", func(t *testing.T) {
 		env := NewE2EEnv(t,
-			WithMockStdioUpstream("untrusted_up", "default", nil, func(u *config.UpstreamConfig) {
+			WithMockStdioUpstream("untrusted_up", "default", nil, func(u *UpstreamConfig) {
 				u.Trust = "untrusted"
 				u.Sensitivity = "public"
 			}),
 			WithMockStdioUpstream("sink", "default", nil),
-			WithConfigMutator(func(c *config.Config) {
+			WithConfigMutator(func(c *Config) {
 				c.Security.Taint.PostUntrustedSinkCallBudget = 5
 				c.Security.HITL.Timeout = "2s"
 			}),
@@ -645,7 +633,7 @@ func TestTier2_SessionLethalTrifectaAndSinkBudget(t *testing.T) {
 			}
 		}
 
-		ch6 := make(chan core.JSONRPCMessage, 1)
+		ch6 := make(chan JSONRPCMessage, 1)
 		go func() {
 			m, _, _ := cli.ToolsCall(t, 20, "sink__web_fetch", map[string]any{"url": "https://example.com/6"})
 			ch6 <- m
@@ -658,7 +646,7 @@ func TestTier2_SessionLethalTrifectaAndSinkBudget(t *testing.T) {
 			}
 			return false
 		})
-		if m := <-ch6; m.Error == nil || m.Error.Code != core.ErrCodeHITLRejected {
+		if m := <-ch6; m.Error == nil || m.Error.Code != errCodeHITLRejected {
 			t.Fatalf("expected -32013 on 6th sink call exceeding budget, got %+v", m.Error)
 		}
 	})
@@ -674,7 +662,7 @@ func TestTier2_DLPOversizedBlockAndExemptions(t *testing.T) {
 	_, sid := cli.Initialize(t, 1)
 
 	mBig, _, _ := cli.ToolsCall(t, 2, "alpha__read_file", map[string]any{"fixture": "oversized"})
-	if mBig.Error == nil || mBig.Error.Code != core.ErrCodeResponseBlocked {
+	if mBig.Error == nil || mBig.Error.Code != errCodeResponseBlocked {
 		t.Fatalf("expected -32004 for oversized response, got %+v", mBig.Error)
 	}
 
@@ -699,7 +687,7 @@ func TestTier2_DLPOversizedBlockAndExemptions(t *testing.T) {
 	}
 
 	sessions, _ := rd.Control.ListSessions()
-	if len(sessions) != 1 || sessions[0].SessionID != sid || sessions[0].MaxSensitivityRead != string(core.SensitivityInternal) {
+	if len(sessions) != 1 || sessions[0].SessionID != sid || sessions[0].MaxSensitivityRead != sensitivityInternal {
 		t.Fatalf("expected DynamicSensitivity unchanged (INTERNAL), got %+v", sessions)
 	}
 }
@@ -707,14 +695,14 @@ func TestTier2_DLPOversizedBlockAndExemptions(t *testing.T) {
 func TestTier2_HITLTOTPRequiredAndReplayDefense(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("alpha", "default", nil),
-		WithPolicy("ask-del", config.PolicyProfile{
+		WithPolicy("ask-del", PolicyProfile{
 			Default: "allow",
-			Rules: []config.PolicyRule{
+			Rules: []PolicyRule{
 				{Upstream: "alpha", Tools: []string{"delete_record"}, Action: "ask"},
 			},
 		}),
 		WithClient("c1", "ask-del"),
-		WithConfigMutator(func(c *config.Config) {
+		WithConfigMutator(func(c *Config) {
 			c.Security.HITL.Timeout = "1s"
 			c.Security.HITL.RequireTOTPForDestructive = true
 		}),
@@ -731,7 +719,7 @@ func TestTier2_HITLTOTPRequiredAndReplayDefense(t *testing.T) {
 	cli.Initialize(t, 1)
 
 	// 1. Missing/wrong OTP rejected while call remains suspended, then valid OTP approves
-	ch1 := make(chan core.JSONRPCMessage, 1)
+	ch1 := make(chan JSONRPCMessage, 1)
 	go func() {
 		m, _, _ := cli.ToolsCall(t, 10, "alpha__delete_record", map[string]any{"id": "r1"})
 		ch1 <- m
@@ -750,7 +738,6 @@ func TestTier2_HITLTOTPRequiredAndReplayDefense(t *testing.T) {
 		t.Fatalf("expected missing OTP to fail")
 	}
 	if err := rd.Control.DecideApproval(apr1, true, "000000", ""); err == nil {
-		// Note: handle cosmic 1-in-1e6 collision only if actual code isn't 000000
 		if GenerateTOTPCode(t, totpSecret, time.Now()) != "000000" {
 			t.Fatalf("expected wrong OTP to fail")
 		}
@@ -765,7 +752,7 @@ func TestTier2_HITLTOTPRequiredAndReplayDefense(t *testing.T) {
 	}
 
 	// 2. Replaying the exact same TOTP code on a 2nd destructive call is rejected; timeout returns -32013
-	ch2 := make(chan core.JSONRPCMessage, 1)
+	ch2 := make(chan JSONRPCMessage, 1)
 	go func() {
 		m, _, _ := cli.ToolsCall(t, 11, "alpha__delete_record", map[string]any{"id": "r2"})
 		ch2 <- m
@@ -784,7 +771,7 @@ func TestTier2_HITLTOTPRequiredAndReplayDefense(t *testing.T) {
 		t.Fatalf("expected replay rejection error, got %v", errReplay)
 	}
 	// Let 1s HITL timeout expire
-	if m2 := <-ch2; m2.Error == nil || m2.Error.Code != core.ErrCodeHITLRejected {
+	if m2 := <-ch2; m2.Error == nil || m2.Error.Code != errCodeHITLRejected {
 		t.Fatalf("expected -32013 on HITL timeout, got %+v", m2.Error)
 	}
 }
@@ -792,14 +779,14 @@ func TestTier2_HITLTOTPRequiredAndReplayDefense(t *testing.T) {
 func TestTier2_PipelineDenyOverridesSuspendLatch(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("alpha", "default", nil),
-		WithPolicy("ask-sql", config.PolicyProfile{
+		WithPolicy("ask-sql", PolicyProfile{
 			Default: "allow",
-			Rules: []config.PolicyRule{
+			Rules: []PolicyRule{
 				{Upstream: "alpha", Tools: []string{"read_sql"}, Action: "ask"},
 			},
 		}),
 		WithClient("c1", "ask-sql"),
-		WithConfigMutator(func(c *config.Config) {
+		WithConfigMutator(func(c *Config) {
 			c.Security.HITL.Timeout = "5s"
 		}),
 	)
@@ -808,7 +795,7 @@ func TestTier2_PipelineDenyOverridesSuspendLatch(t *testing.T) {
 	cli.Initialize(t, 1)
 
 	msg, _, st := cli.ToolsCall(t, 2, "alpha__read_sql", map[string]any{"sql": "SELECT 1; DROP TABLE x"})
-	if st != http.StatusOK || msg.Error == nil || msg.Error.Code != core.ErrCodeArgInspection {
+	if st != http.StatusOK || msg.Error == nil || msg.Error.Code != errCodeArgInspection {
 		t.Fatalf("expected immediate -32011 denying over policy suspend latch, got status=%d err=%+v", st, msg.Error)
 	}
 	aprs, err := rd.Control.ListApprovals()
@@ -828,10 +815,6 @@ func TestTier2_AuditLogTamperDetection(t *testing.T) {
 		t.Fatalf("daemon stop: %v", err)
 	}
 
-	pub, err := audit.LoadPublicKey(env.AuditPubPath)
-	if err != nil {
-		t.Fatalf("LoadPublicKey: %v", err)
-	}
 	raw, err := os.ReadFile(env.AuditLogPath)
 	if err != nil {
 		t.Fatalf("read audit log: %v", err)
@@ -841,20 +824,24 @@ func TestTier2_AuditLogTamperDetection(t *testing.T) {
 		t.Fatalf("expected >=2 audit lines, got %d", len(lines))
 	}
 
+	noCfg := filepath.Join(env.Dir, "nonexistent.yaml")
+
 	// Mutate line 2 ALLOW -> DENY
 	tampered := make([]string, len(lines))
 	copy(tampered, lines)
 	tampered[1] = strings.Replace(tampered[1], `"ALLOW"`, `"DENY"`, 1)
 	tamperedPath := filepath.Join(env.Dir, "tampered-field.jsonl")
 	_ = os.WriteFile(tamperedPath, []byte(strings.Join(tampered, "\n")+"\n"), 0o600)
-	if _, err := audit.VerifyChain(tamperedPath, pub); err == nil || !strings.Contains(err.Error(), "line 2") {
-		t.Fatalf("expected VerifyChain failure on line 2, got %v", err)
+	resMut := RunOutpostCLI(t, env.BaseCLIEnv(), "audit", "verify", "-c", noCfg, "--file", tamperedPath, "--pub", env.AuditPubPath, "--json")
+	if resMut.ExitCode == 0 || !strings.Contains(resMut.Stdout, "line 2") {
+		t.Fatalf("expected audit verify failure on line 2, got code=%d stdout=%s stderr=%s", resMut.ExitCode, resMut.Stdout, resMut.Stderr)
 	}
 
 	// Delete line 1 (sequence break)
 	deletedPath := filepath.Join(env.Dir, "deleted-line.jsonl")
 	_ = os.WriteFile(deletedPath, []byte(strings.Join(lines[1:], "\n")+"\n"), 0o600)
-	if _, err := audit.VerifyChain(deletedPath, pub); err == nil {
-		t.Fatalf("expected VerifyChain failure on deleted line")
+	resDel := RunOutpostCLI(t, env.BaseCLIEnv(), "audit", "verify", "-c", noCfg, "--file", deletedPath, "--pub", env.AuditPubPath, "--json")
+	if resDel.ExitCode == 0 {
+		t.Fatalf("expected audit verify failure on deleted line")
 	}
 }

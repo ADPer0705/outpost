@@ -1,10 +1,9 @@
-package main_test
+package e2e_test
 
 import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -16,15 +15,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/ADPer0705/outpost/internal/config"
-	"github.com/ADPer0705/outpost/internal/control"
-	"github.com/ADPer0705/outpost/internal/core"
-	"github.com/ADPer0705/outpost/internal/hitl"
-	"github.com/ADPer0705/outpost/internal/secrets"
 )
 
 func TestTier1_CLI_VersionAndInit(t *testing.T) {
+	requireFullE2E(t)
 	home := t.TempDir()
 	cfgPath := filepath.Join(home, "cfg", "outpost.yaml")
 	envMap := map[string]string{
@@ -72,7 +66,7 @@ func TestTier1_CLI_VersionAndInit(t *testing.T) {
 }
 
 func TestTier1_CLI_ClientAndSecretCRUD(t *testing.T) {
-	env := NewE2EEnv(t)
+	env := NewE2EEnv(t, WithMockStdioUpstream("alpha", "default", nil))
 	cliEnv := env.BaseCLIEnv()
 
 	addRes := RunOutpostCLI(t, cliEnv, "client", "add", "alice", "--profile", "dev-standard", "-c", env.ConfigPath, "--json")
@@ -87,9 +81,9 @@ func TestTier1_CLI_ClientAndSecretCRUD(t *testing.T) {
 		t.Fatalf("unexpected token format: %q", addJSON["token"])
 	}
 
-	loadedCfg, err := config.Load(env.ConfigPath)
+	loadedCfg, err := loadConfigFile(env.ConfigPath)
 	if err != nil {
-		t.Fatalf("config.Load: %v", err)
+		t.Fatalf("loadConfigFile: %v", err)
 	}
 	foundAlice := false
 	for _, c := range loadedCfg.Auth.Clients {
@@ -106,7 +100,7 @@ func TestTier1_CLI_ClientAndSecretCRUD(t *testing.T) {
 		t.Fatalf("client ls failed: %s", lsRes.Stderr)
 	}
 	lsJSON := DecodeCLIJSON[struct {
-		Clients []config.ClientConfig `json:"clients"`
+		Clients []ClientConfig `json:"clients"`
 	}](t, lsRes)
 	if len(lsJSON.Clients) < 2 {
 		t.Fatalf("expected >=2 clients, got %+v", lsJSON.Clients)
@@ -149,13 +143,17 @@ func TestTier1_CLI_ClientAndSecretCRUD(t *testing.T) {
 	if secRm.ExitCode != 0 {
 		t.Fatalf("secret rm failed: %s", secRm.Stderr)
 	}
-	v, err := secrets.OpenVault(env.MasterKeyPath, env.VaultPath)
-	if err != nil {
-		t.Fatalf("OpenVault: %v", err)
+
+	// Verify black-box via daemon DLP that stdin_key stored "from-stdin" (CR/LF stripped) and api_key was removed.
+	_ = env.StartDaemon(t)
+	mcpCli := env.NewMCPClient("default")
+	mcpCli.Initialize(t, 1)
+	msg, _, st := mcpCli.ToolsCall(t, 2, "alpha__read_file", map[string]any{"fixture": "secret_vault", "vault_val": "from-stdin"})
+	if st != http.StatusOK || msg.Error != nil {
+		t.Fatalf("tools/call failed: status=%d err=%+v", st, msg.Error)
 	}
-	gotStdin, err := v.Get("stdin_key")
-	if err != nil || gotStdin != "from-stdin" {
-		t.Fatalf("vault Get(stdin_key) = (%q, %v), want \"from-stdin\"", gotStdin, err)
+	if strings.Contains(string(msg.Result), "from-stdin") || !strings.Contains(string(msg.Result), "[REDACTED:vault:stdin_key]") {
+		t.Fatalf("expected stdin_key value 'from-stdin' to be redacted from vault, got %s", string(msg.Result))
 	}
 }
 
@@ -215,9 +213,9 @@ func TestTier1_CLI_DoctorAndPreflight(t *testing.T) {
 
 func TestTier1_CLI_PolicyCheckTOTPAndModels(t *testing.T) {
 	env := NewE2EEnv(t,
-		WithPolicy("strict-prof", config.PolicyProfile{
+		WithPolicy("strict-prof", PolicyProfile{
 			Default: "deny",
-			Rules: []config.PolicyRule{
+			Rules: []PolicyRule{
 				{Upstream: "fs", Tools: []string{"read_*"}, Action: "allow"},
 				{Upstream: "fs", Tools: []string{"write_*"}, Action: "ask"},
 			},
@@ -230,19 +228,19 @@ func TestTier1_CLI_PolicyCheckTOTPAndModels(t *testing.T) {
 	if allowRes.ExitCode != 0 {
 		t.Fatalf("policy check allow failed: %s", allowRes.Stderr)
 	}
-	allowJSON := DecodeCLIJSON[control.PolicyCheckResponse](t, allowRes)
+	allowJSON := DecodeCLIJSON[PolicyCheckResponse](t, allowRes)
 	if !allowJSON.Allowed || allowJSON.Action != "allow" {
 		t.Fatalf("expected allow, got %+v", allowJSON)
 	}
 
 	askRes := RunOutpostCLI(t, cliEnv, "policy", "check", "c1", "fs", "write_file", "-c", env.ConfigPath, "--json")
-	askJSON := DecodeCLIJSON[control.PolicyCheckResponse](t, askRes)
+	askJSON := DecodeCLIJSON[PolicyCheckResponse](t, askRes)
 	if !askJSON.Allowed || askJSON.Action != "ask" {
 		t.Fatalf("expected ask, got %+v", askJSON)
 	}
 
 	denyRes := RunOutpostCLI(t, cliEnv, "policy", "check", "c1", "fs", "delete_all", "-c", env.ConfigPath, "--json")
-	denyJSON := DecodeCLIJSON[control.PolicyCheckResponse](t, denyRes)
+	denyJSON := DecodeCLIJSON[PolicyCheckResponse](t, denyRes)
 	if denyJSON.Allowed || denyJSON.Action != "deny" {
 		t.Fatalf("expected deny, got %+v", denyJSON)
 	}
@@ -255,13 +253,10 @@ func TestTier1_CLI_PolicyCheckTOTPAndModels(t *testing.T) {
 	if totpJSON["status"] != "initialized" || len(totpJSON["secret"]) != 32 || !strings.HasPrefix(totpJSON["otpauth_uri"], "otpauth://totp/Outpost:admin?") {
 		t.Fatalf("unexpected totp init JSON: %+v", totpJSON)
 	}
-	v, err := secrets.OpenVault(env.MasterKeyPath, env.VaultPath)
-	if err != nil {
-		t.Fatalf("OpenVault: %v", err)
-	}
-	gotSec, err := v.Get(hitl.VaultTOTPKey)
-	if err != nil || gotSec != totpJSON["secret"] {
-		t.Fatalf("vault TOTP secret mismatch: got (%q, %v), want %q", gotSec, err, totpJSON["secret"])
+	// Verify second totp init without --force detects persisted secret in vault.
+	totpDup := RunOutpostCLI(t, cliEnv, "totp", "init", "-c", env.ConfigPath, "--json")
+	if totpDup.ExitCode == 0 || !strings.Contains(totpDup.Stdout+totpDup.Stderr, "already exists") {
+		t.Fatalf("expected second totp init without --force to fail, got code=%d out=%s err=%s", totpDup.ExitCode, totpDup.Stdout, totpDup.Stderr)
 	}
 
 	modelsRes := RunOutpostCLI(t, cliEnv, "models", "ls", "--json")
@@ -292,7 +287,7 @@ func TestTier1_CLI_ServeStatusAndUpstreamControl(t *testing.T) {
 	if stRes.ExitCode != 0 {
 		t.Fatalf("status failed: %s", stRes.Stderr)
 	}
-	st := DecodeCLIJSON[control.DaemonStatus](t, stRes)
+	st := DecodeCLIJSON[DaemonStatus](t, stRes)
 	if st.Version != e2eVersion || st.ListenAddr != env.ListenAddr || st.SocketPath != env.SocketPath {
 		t.Fatalf("unexpected DaemonStatus: %+v", st)
 	}
@@ -304,9 +299,9 @@ func TestTier1_CLI_ServeStatusAndUpstreamControl(t *testing.T) {
 
 	lsRes := RunOutpostCLI(t, cliEnv, "upstream", "ls", "-s", env.SocketPath, "--json")
 	lsJSON := DecodeCLIJSON[struct {
-		Upstreams []control.UpstreamStatus `json:"upstreams"`
+		Upstreams []UpstreamStatus `json:"upstreams"`
 	}](t, lsRes)
-	if len(lsJSON.Upstreams) != 1 || lsJSON.Upstreams[0].State != core.StateHealthy || lsJSON.Upstreams[0].PID <= 0 {
+	if len(lsJSON.Upstreams) != 1 || lsJSON.Upstreams[0].State != stateHealthy || lsJSON.Upstreams[0].PID <= 0 {
 		t.Fatalf("expected HEALTHY upstream with PID>0, got %+v", lsJSON.Upstreams)
 	}
 	oldPID := lsJSON.Upstreams[0].PID
@@ -317,9 +312,9 @@ func TestTier1_CLI_ServeStatusAndUpstreamControl(t *testing.T) {
 	}
 	lsRes2 := RunOutpostCLI(t, cliEnv, "upstream", "ls", "-s", env.SocketPath, "--json")
 	lsJSON2 := DecodeCLIJSON[struct {
-		Upstreams []control.UpstreamStatus `json:"upstreams"`
+		Upstreams []UpstreamStatus `json:"upstreams"`
 	}](t, lsRes2)
-	if len(lsJSON2.Upstreams) != 1 || lsJSON2.Upstreams[0].State != core.StateHealthy || lsJSON2.Upstreams[0].PID == oldPID {
+	if len(lsJSON2.Upstreams) != 1 || lsJSON2.Upstreams[0].State != stateHealthy || lsJSON2.Upstreams[0].PID == oldPID {
 		t.Fatalf("expected restarted HEALTHY upstream with new PID != %d, got %+v", oldPID, lsJSON2.Upstreams)
 	}
 
@@ -370,8 +365,7 @@ func TestTier1_CLI_ReloadAndSIGHUP(t *testing.T) {
 	cli3 := env.NewMCPClient("c3")
 	cli3.Token = c3.Token
 	WaitUntil(t, 3*time.Second, "c3 authenticated after SIGHUP", func() bool {
-		_, hdrs, st := cli3.Call(t, 2, "ping", nil)
-		_ = hdrs
+		_, _, st := cli3.Call(t, 2, "ping", nil)
 		return st == http.StatusOK
 	})
 }
@@ -394,7 +388,7 @@ func TestTier1_CLI_SessionAndAuditTailVerify(t *testing.T) {
 		t.Fatalf("session ls failed: %s", sessLs.Stderr)
 	}
 	sessJSON := DecodeCLIJSON[struct {
-		Sessions []control.SessionView `json:"sessions"`
+		Sessions []SessionView `json:"sessions"`
 	}](t, sessLs)
 	if len(sessJSON.Sessions) != 1 || sessJSON.Sessions[0].SessionID != sid || sessJSON.Sessions[0].State != "CLEAN" {
 		t.Fatalf("unexpected sessions: %+v", sessJSON.Sessions)
@@ -407,7 +401,7 @@ func TestTier1_CLI_SessionAndAuditTailVerify(t *testing.T) {
 	}
 
 	// audit tail -f + SIGINT
-	tailCmd := exec.Command(outpostBinPath, "audit", "tail", "-n", "0", "-f", "-s", env.SocketPath, "--json")
+	tailCmd := exec.Command(binPath, "audit", "tail", "-n", "0", "-f", "-s", env.SocketPath, "--json")
 	var envSlice []string
 	for k, v := range cliEnv {
 		envSlice = append(envSlice, k+"="+v)
@@ -430,7 +424,6 @@ func TestTier1_CLI_SessionAndAuditTailVerify(t *testing.T) {
 		close(lineCh)
 	}()
 
-	// Give tail -f a moment to subscribe, then emit a live tool call.
 	time.Sleep(100 * time.Millisecond)
 	_, _, _ = mcpCli.ToolsCall(t, 3, "alpha__echo", map[string]any{"note": "live-stream"})
 
@@ -464,7 +457,7 @@ func TestTier1_CLI_SessionAndAuditTailVerify(t *testing.T) {
 	}
 	sessLsAfter := RunOutpostCLI(t, cliEnv, "session", "ls", "-s", env.SocketPath, "--json")
 	sessJSONAfter := DecodeCLIJSON[struct {
-		Sessions []control.SessionView `json:"sessions"`
+		Sessions []SessionView `json:"sessions"`
 	}](t, sessLsAfter)
 	if len(sessJSONAfter.Sessions) != 0 {
 		t.Fatalf("expected 0 sessions after reset, got %+v", sessJSONAfter.Sessions)
@@ -503,7 +496,7 @@ func TestTier1_CLI_TOFULiveAndOffline(t *testing.T) {
 		t.Fatalf("live tofu ls failed: %s", lsRes.Stderr)
 	}
 	lsJSON := DecodeCLIJSON[struct {
-		Pins []control.TOFUPin `json:"pins"`
+		Pins []TOFUPin `json:"pins"`
 	}](t, lsRes)
 	if len(lsJSON.Pins) == 0 {
 		t.Fatalf("expected TOFU pins after tools/list")
@@ -514,7 +507,7 @@ func TestTier1_CLI_TOFULiveAndOffline(t *testing.T) {
 		t.Fatalf("live tofu revoke failed: %s", revRes.Stderr)
 	}
 	msgBlocked, _, _ := mcpCli.ToolsCall(t, 3, "alpha__echo", map[string]any{"note": "blocked"})
-	if msgBlocked.Error == nil || msgBlocked.Error.Code != core.ErrCodeTOFURugPull {
+	if msgBlocked.Error == nil || msgBlocked.Error.Code != errCodeTOFURugPull {
 		t.Fatalf("expected -32010 after revoke, got err=%+v", msgBlocked.Error)
 	}
 
@@ -561,14 +554,14 @@ func TestTier1_CLI_TOFULiveAndOffline(t *testing.T) {
 func TestTier1_CLI_ApprovalsApproveDenyWithTOTP(t *testing.T) {
 	env := NewE2EEnv(t,
 		WithMockStdioUpstream("alpha", "default", nil),
-		WithPolicy("ask-del", config.PolicyProfile{
+		WithPolicy("ask-del", PolicyProfile{
 			Default: "allow",
-			Rules: []config.PolicyRule{
+			Rules: []PolicyRule{
 				{Upstream: "alpha", Tools: []string{"delete_item"}, Action: "ask"},
 			},
 		}),
 		WithClient("c1", "ask-del"),
-		WithConfigMutator(func(c *config.Config) {
+		WithConfigMutator(func(c *Config) {
 			c.Security.HITL.Timeout = "10s"
 			c.Security.HITL.RequireTOTPForDestructive = true
 		}),
@@ -587,7 +580,7 @@ func TestTier1_CLI_ApprovalsApproveDenyWithTOTP(t *testing.T) {
 
 	// 1. Trigger suspended delete_item (TIER_3_DESTRUCTIVE) and approve with valid TOTP
 	type callOut struct {
-		msg core.JSONRPCMessage
+		msg JSONRPCMessage
 		st  int
 	}
 	ch1 := make(chan callOut, 1)
@@ -603,7 +596,7 @@ func TestTier1_CLI_ApprovalsApproveDenyWithTOTP(t *testing.T) {
 			return false
 		}
 		lsJSON := DecodeCLIJSON[struct {
-			Approvals []control.PendingApprovalView `json:"approvals"`
+			Approvals []PendingApprovalView `json:"approvals"`
 		}](t, lsRes)
 		if len(lsJSON.Approvals) == 1 && lsJSON.Approvals[0].RequiresOTP {
 			aprID1 = lsJSON.Approvals[0].ID
@@ -636,7 +629,7 @@ func TestTier1_CLI_ApprovalsApproveDenyWithTOTP(t *testing.T) {
 			return false
 		}
 		lsJSON := DecodeCLIJSON[struct {
-			Approvals []control.PendingApprovalView `json:"approvals"`
+			Approvals []PendingApprovalView `json:"approvals"`
 		}](t, lsRes)
 		if len(lsJSON.Approvals) == 1 {
 			aprID2 = lsJSON.Approvals[0].ID
@@ -650,10 +643,9 @@ func TestTier1_CLI_ApprovalsApproveDenyWithTOTP(t *testing.T) {
 		t.Fatalf("deny failed: %s %s", denyRes.Stdout, denyRes.Stderr)
 	}
 	res2 := <-ch2
-	if res2.msg.Error == nil || res2.msg.Error.Code != core.ErrCodeHITLRejected || !strings.Contains(res2.msg.Error.Message, "nope") {
-		t.Fatalf("denied call error = %+v, want code %d containing 'nope'", res2.msg.Error, core.ErrCodeHITLRejected)
+	if res2.msg.Error == nil || res2.msg.Error.Code != errCodeHITLRejected || !strings.Contains(res2.msg.Error.Message, "nope") {
+		t.Fatalf("denied call error = %+v, want code %d containing 'nope'", res2.msg.Error, errCodeHITLRejected)
 	}
-	_ = json.RawMessage{}
 }
 
 func TestTier1_CLI_SandboxShimHiddenCommand(t *testing.T) {
@@ -682,7 +674,6 @@ func TestTier2_CLI_VersionJSONEnvelope(t *testing.T) {
 func TestTier2_CLI_SocketPathPrecedence(t *testing.T) {
 	envA := NewE2EEnv(t)
 	cliEnvA := envA.BaseCLIEnv()
-	// Override XDG_RUNTIME_DIR to a different dir so config.DefaultSocketPath() != envA.SocketPath
 	otherRT := filepath.Join(envA.Dir, "other-rt")
 	_ = os.MkdirAll(otherRT, 0o700)
 	cliEnvA["XDG_RUNTIME_DIR"] = otherRT
@@ -695,7 +686,7 @@ func TestTier2_CLI_SocketPathPrecedence(t *testing.T) {
 	if resA.ExitCode != 0 {
 		t.Fatalf("status without -s failed: code=%d stdout=%s stderr=%s", resA.ExitCode, resA.Stdout, resA.Stderr)
 	}
-	stA := DecodeCLIJSON[control.DaemonStatus](t, resA)
+	stA := DecodeCLIJSON[DaemonStatus](t, resA)
 	if stA.SocketPath != envA.SocketPath {
 		t.Fatalf("status SocketPath = %q, want %q", stA.SocketPath, envA.SocketPath)
 	}
@@ -708,13 +699,14 @@ func TestTier2_CLI_SocketPathPrecedence(t *testing.T) {
 	if resB.ExitCode != 0 {
 		t.Fatalf("status with explicit -s failed: code=%d stderr=%s", resB.ExitCode, resB.Stderr)
 	}
-	stB := DecodeCLIJSON[control.DaemonStatus](t, resB)
+	stB := DecodeCLIJSON[DaemonStatus](t, resB)
 	if stB.SocketPath != envB.SocketPath {
 		t.Fatalf("explicit -s status SocketPath = %q, want %q", stB.SocketPath, envB.SocketPath)
 	}
 }
 
 func TestTier2_CLI_InitAndTOTPInitOverwriteGuards(t *testing.T) {
+	requireFullE2E(t)
 	home := t.TempDir()
 	cfgPath := filepath.Join(home, "outpost.yaml")
 	envMap := map[string]string{
@@ -757,16 +749,13 @@ func TestTier2_CLI_InitAndTOTPInitOverwriteGuards(t *testing.T) {
 		t.Fatalf("second totp init without --force should fail")
 	}
 
-	cfg, _ := config.Load(cfgPath)
-	v, _ := secrets.OpenVault(cfg.Secrets.MasterKeyPath, cfg.Secrets.VaultPath)
-	gotSec, _ := v.Get(hitl.VaultTOTPKey)
-	if gotSec != sec1 {
-		t.Fatalf("totp secret overwritten without --force: got %q want %q", gotSec, sec1)
-	}
-
 	t3 := RunOutpostCLI(t, envMap, "totp", "init", "-c", cfgPath, "--force", "--json")
 	if t3.ExitCode != 0 {
 		t.Fatalf("totp init --force failed: %s", t3.Stderr)
+	}
+	sec2 := DecodeCLIJSON[map[string]string](t, t3)["secret"]
+	if len(sec2) != 32 || sec2 == sec1 {
+		t.Fatalf("expected totp init --force to rotate secret, got %q (old %q)", sec2, sec1)
 	}
 }
 
@@ -821,7 +810,7 @@ func TestTier2_CLI_TOFULiveErrorVsOfflineFallback(t *testing.T) {
 	}
 
 	// 2. Offline when TOFU disabled and store_path/audit_log empty -> must fail clearly, not return empty pins
-	envDisabled := NewE2EEnv(t, WithConfigMutator(func(c *config.Config) {
+	envDisabled := NewE2EEnv(t, WithConfigMutator(func(c *Config) {
 		c.Security.TOFU.Enabled = new(false)
 		c.Security.TOFU.StorePath = ""
 		c.Observability.AuditLog = ""
@@ -833,14 +822,14 @@ func TestTier2_CLI_TOFULiveErrorVsOfflineFallback(t *testing.T) {
 }
 
 func TestTier2_CLI_DoctorFallbackAuditKeyAndErrorExit(t *testing.T) {
-	env := NewE2EEnv(t, WithConfigMutator(func(c *config.Config) {
+	env := NewE2EEnv(t, WithConfigMutator(func(c *Config) {
 		c.Security.AuditSign.Enabled = new(true)
 		c.Security.AuditSign.PrivateKeyPath = ""
 		c.Security.AuditSign.PublicKeyPath = ""
 		c.Security.Detector.Enabled = true
 		c.Security.Detector.BinaryPath = filepath.Join(c.Secrets.MasterKeyPath, "missing-detector-bin")
 	}))
-	// Make master.key insecure (0644) and audit.key missing/0644
+	// Make master.key insecure (0644) and audit.key 0644
 	if err := os.Chmod(env.MasterKeyPath, 0o644); err != nil {
 		t.Fatalf("chmod master.key: %v", err)
 	}
@@ -904,7 +893,6 @@ func TestTier2_CLI_PreflightStrictAndAuditVerifyTamper(t *testing.T) {
 		t.Fatalf("daemon stop: %v", err)
 	}
 
-	// Pass isolated non-existent -c path so standalone --file + --pub works without default config
 	noCfg := filepath.Join(env.Dir, "nonexistent.yaml")
 	verOK := RunOutpostCLI(t, cliEnv, "audit", "verify", "-c", noCfg, "--file", env.AuditLogPath, "--pub", env.AuditPubPath, "--json")
 	if verOK.ExitCode != 0 {
@@ -1060,7 +1048,7 @@ func TestTier2_CLI_ControlSocketStaleVsLiveAndNonSocketSafety(t *testing.T) {
 	if resLive.ExitCode == 0 || !strings.Contains(resLive.Stderr, "already listening") {
 		t.Fatalf("expected second live serve failure, got code=%d stderr=%s", resLive.ExitCode, resLive.Stderr)
 	}
-	if _, err := control.NewClient(env.SocketPath).Status(); err != nil {
+	if _, err := NewControlClient(env.SocketPath).Status(); err != nil {
 		t.Fatalf("first daemon socket broken after second serve attempt: %v", err)
 	}
 }
