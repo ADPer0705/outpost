@@ -1,6 +1,15 @@
-// Command outpost is the CLI and MCP proxy binary for Outpost.
+// Outpost is a local-first Model Context Protocol (MCP) security proxy,
+// supervisor, and CLI binary.
 //
-// It delegates command parsing and execution to internal/cli using the build
-// version from internal/version, formatting errors as JSON when --json is set
-// or writing them to stderr otherwise.
+// This package provides the minimal OS process entrypoint for the proxy. It
+// wires command parsing and execution to internal/cli using build metadata
+// from internal/version, enforces stdout/stderr stream separation for human
+// pipes versus machine-readable --json callers, and propagates process exit
+// codes.
+//
+// # Architecture
+//
+// Business logic and subcommands live under internal/cli and internal/daemon
+// so they can be unit-tested without spawning subprocesses. Release builds
+// inject version and commit metadata into internal/version via -ldflags.
 package main
