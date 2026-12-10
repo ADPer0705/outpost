@@ -81,13 +81,13 @@ client methods with `-32601`.
 Installs both `outpost` and `outpost-detector` into `~/.local/bin` with SHA-256 verification:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/deploy/install.sh | sh
 ```
 
 Pass `--with-systemd` to also install the user service unit (`outpost.service`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/scripts/install.sh | sh -s -- --with-systemd
+curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/deploy/install.sh | sh -s -- --with-systemd
 ```
 
 ### Build from source (requires Go 1.26+ and Rust 1.85+)
@@ -131,7 +131,7 @@ In another terminal:
 outpost status
 
 export TOKEN=op_live_...     # from client add
-export MCP=http://127.0.0.1:8080/mcp
+export MCP=http://127.0.0.1:30000/mcp
 
 curl -sS -D- "$MCP" -H "Authorization: Bearer $TOKEN" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'

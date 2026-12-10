@@ -1,13 +1,32 @@
+# Outpost systemd user unit for Linux home labs and personal laptops.
+#
+# Install with:
+#   make service-install
+#   systemctl --user enable --now outpost.service
+#
+# On headless home-lab hosts, enable lingering so the user service starts at
+# boot and keeps running after SSH logout:
+#   loginctl enable-linger "$USER"
+
 [Unit]
 Description=Outpost Sandboxed MCP Proxy & Policy Firewall
+Documentation=https://github.com/ADPer0705/outpost
 After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/.local/bin/outpost serve
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2s
+KillMode=mixed
+TimeoutStopSec=15s
+UMask=0077
+LimitNOFILE=65536
+# Required so Bubblewrap (bwrap) can create user/mount namespaces for MCP sandboxes.
 NoNewPrivileges=no
 
 [Install]

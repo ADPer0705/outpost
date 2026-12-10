@@ -18,6 +18,8 @@ Usage: install.sh [--with-systemd]
 Environment variables:
   OUTPOST_VERSION  Tag to install (e.g. v2.1.0). Defaults to latest GitHub release.
   INSTALL_DIR      Destination directory for binaries (default: ~/.local/bin).
+  UNIT_DIR         Destination directory for systemd user unit
+                   (default: ~/.config/systemd/user).
 EOF
       exit 0
       ;;
@@ -39,6 +41,7 @@ need_cmd curl
 need_cmd tar
 need_cmd sha256sum
 need_cmd install
+need_cmd awk
 
 OS=$(uname -s)
 ARCH=$(uname -m)
@@ -54,7 +57,7 @@ esac
 case "$ARCH" in
   x86_64|amd64) ARCH_TAG="amd64" ;;
   *)
-    echo "error: unsupported architecture '$ARCH' (only linux/amd64 prebuilt releases are published)" >&2
+    echo "error: unsupported architecture '$ARCH' (only linux/amd64 prebuilt releases are published; build from source with: make build && make build-detector && make install)" >&2
     exit 1
     ;;
 esac
@@ -77,35 +80,49 @@ fi
 ASSET="outpost-${TAG}-${OS_TAG}-${ARCH_TAG}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 
-TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
+WORK_DIR=$(mktemp -d)
+cleanup() {
+  rm -rf "$WORK_DIR"
+}
+trap cleanup EXIT INT TERM HUP
 
 echo "Downloading Outpost ${TAG} (${OS_TAG}/${ARCH_TAG})..."
-curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMPDIR}/${ASSET}"
-curl -fsSL "${BASE_URL}/SHA256SUMS" -o "${TMPDIR}/SHA256SUMS"
+curl -fsSL "${BASE_URL}/${ASSET}" -o "${WORK_DIR}/${ASSET}"
+curl -fsSL "${BASE_URL}/SHA256SUMS" -o "${WORK_DIR}/SHA256SUMS"
 
 echo "Verifying SHA-256 checksum..."
-(cd "$TMPDIR" && grep "  ${ASSET}\$" SHA256SUMS | sha256sum -c -)
+EXPECTED=$(awk -v f="$ASSET" '$2 == f { print; found=1 } END { exit !found }' "${WORK_DIR}/SHA256SUMS") \
+  || { echo "error: checksum entry for ${ASSET} not found in SHA256SUMS" >&2; exit 1; }
+printf '%s\n' "$EXPECTED" | (cd "$WORK_DIR" && sha256sum -c -)
 
 echo "Extracting release archive..."
-tar -C "$TMPDIR" -xzf "${TMPDIR}/${ASSET}"
+tar -C "$WORK_DIR" -xzf "${WORK_DIR}/${ASSET}"
+
+if [ ! -f "${WORK_DIR}/outpost" ] || [ ! -f "${WORK_DIR}/outpost-detector" ]; then
+  echo "error: release archive missing outpost or outpost-detector binary" >&2
+  exit 1
+fi
 
 mkdir -p "$INSTALL_DIR"
-install -m 0755 "${TMPDIR}/outpost" "${INSTALL_DIR}/outpost"
-install -m 0755 "${TMPDIR}/outpost-detector" "${INSTALL_DIR}/outpost-detector"
+install -m 0755 "${WORK_DIR}/outpost" "${INSTALL_DIR}/outpost"
+install -m 0755 "${WORK_DIR}/outpost-detector" "${INSTALL_DIR}/outpost-detector"
 
 echo "Installed:"
 echo "  ${INSTALL_DIR}/outpost"
 echo "  ${INSTALL_DIR}/outpost-detector"
 
+INSTALLED_UNIT=0
 if [ "$WITH_SYSTEMD" -eq 1 ]; then
-  if [ -f "${TMPDIR}/outpost.service" ]; then
+  if [ -f "${WORK_DIR}/outpost.service" ]; then
     mkdir -p "$UNIT_DIR"
-    install -m 0644 "${TMPDIR}/outpost.service" "${UNIT_DIR}/outpost.service"
+    install -m 0644 "${WORK_DIR}/outpost.service" "${UNIT_DIR}/outpost.service"
     if command -v systemctl >/dev/null 2>&1; then
       systemctl --user daemon-reload || true
     fi
     echo "  ${UNIT_DIR}/outpost.service"
+    INSTALLED_UNIT=1
+  else
+    echo "warning: outpost.service not found in release archive" >&2
   fi
 fi
 
@@ -117,3 +134,7 @@ echo "  1. Ensure ${INSTALL_DIR} is on your PATH"
 echo "  2. Initialize config, vault, and audit keys:  outpost init"
 echo "  3. Pull ONNX prompt-injection model weights:    outpost models pull --variant int8"
 echo "  4. Verify host sandbox and detector readiness:  outpost doctor"
+if [ "$INSTALLED_UNIT" -eq 1 ]; then
+  echo "  5. Enable user service:                         systemctl --user enable --now outpost.service"
+  echo "     (Headless home labs: keep running at boot):  loginctl enable-linger \"\$USER\""
+fi
