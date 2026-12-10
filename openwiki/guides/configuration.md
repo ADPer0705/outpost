@@ -40,7 +40,7 @@ Outpost reads its entire declaration from `outpost.yaml` (`--config`, default `$
 
 | Field | Default (`DefaultConfig`) | Behavior |
 | --- | --- | --- |
-| `listen` | `"127.0.0.1:8080"` | TCP address for HTTP ingress; non-loopback without `allowed_hosts` triggers `HIGH` preflight finding |
+| `listen` | `"127.0.0.1:30000"` | TCP address for HTTP ingress; non-loopback without `allowed_hosts` triggers `HIGH` preflight finding |
 | `admin_socket` | `$XDG_RUNTIME_DIR/outpost/admin.sock` | Control socket path (CLI `--socket` overrides this; falls back to `config.DefaultSocketPath()`) |
 | `allowed_hosts` | `[]` | Extra permitted `Host` headers alongside loopback names (`localhost`, `127.0.0.1`, `::1`) |
 | `allowed_origins` | `[]` | Permitted browser `Origin` headers (absent `Origin` passes; non-empty unlisted `Origin` fails HTTP `403`) |

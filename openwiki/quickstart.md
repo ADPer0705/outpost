@@ -103,12 +103,12 @@ outpost serve
 In a second terminal, initialize an MCP session and invoke a tool:
 
 ```bash
-INIT_HDRS=$(curl -sSi http://127.0.0.1:8080/mcp \
+INIT_HDRS=$(curl -sSi http://127.0.0.1:30000/mcp \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')
 SESSION_ID=$(printf '%s' "$INIT_HDRS" | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}' | tr -d '\r')
 
-curl -sS http://127.0.0.1:8080/mcp \
+curl -sS http://127.0.0.1:30000/mcp \
   -H "Authorization: Bearer $TOKEN" \
   -H "Mcp-Session-Id: $SESSION_ID" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'

@@ -37,7 +37,7 @@ Outpost serves two HTTP listeners with no TLS termination, CORS headers, HTTP/2 
 
 | Interface | Address | Auth | Content types |
 | --- | --- | --- | --- |
-| MCP ingress | `server.listen` (default `127.0.0.1:8080`) | `Authorization: Bearer <token>` + `Host`/`Origin` check | `application/json` |
+| MCP ingress | `server.listen` (default `127.0.0.1:30000`) | `Authorization: Bearer <token>` + `Host`/`Origin` check | `application/json` |
 | Control plane | Unix domain socket (`$XDG_RUNTIME_DIR/outpost/admin.sock`) | `0700` dir + `0600` socket permissions | `application/json`, `application/x-ndjson` |
 
 ## Ingress routes

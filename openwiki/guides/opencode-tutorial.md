@@ -22,7 +22,7 @@ generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
 
 # Using Outpost with OpenCode
 
-Outpost sits between OpenCode and your MCP servers as a single, policy-enforced **Streamable HTTP** proxy on `http://127.0.0.1:8080/mcp`. Instead of letting OpenCode spawn un-sandboxed MCP child processes or hold raw API tokens directly in `opencode.json`, OpenCode authenticates to Outpost with one Bearer token while Outpost handles sandboxing, secret injection, least-privilege policies, HITL approvals, TOFU pinning, DLP redaction, and tamper-evident audit logging.
+Outpost sits between OpenCode and your MCP servers as a single, policy-enforced **Streamable HTTP** proxy on `http://127.0.0.1:30000/mcp`. Instead of letting OpenCode spawn un-sandboxed MCP child processes or hold raw API tokens directly in `opencode.json`, OpenCode authenticates to Outpost with one Bearer token while Outpost handles sandboxing, secret injection, least-privilege policies, HITL approvals, TOFU pinning, DLP redaction, and tamper-evident audit logging.
 
 > **Scope note:** Outpost proxies **MCP tools** (`tools/list` and `tools/call`) over Streamable HTTP. OpenCode connects to Outpost as a remote MCP server; all local `stdio` and remote `streamable_http` upstreams remain managed behind Outpost.
 
@@ -61,7 +61,7 @@ Edit `~/.config/outpost/outpost.yaml` (created by `outpost init`, modeled on `in
 
 ```yaml
 server:
-  listen: "127.0.0.1:8080"
+  listen: "127.0.0.1:30000"
   admin_socket: "/run/user/1000/outpost/admin.sock"
   max_body_bytes: 4194304
 
@@ -170,7 +170,7 @@ Configure Outpost as a **remote** MCP server in your global OpenCode config (`~/
   "mcp": {
     "outpost": {
       "type": "remote",
-      "url": "http://127.0.0.1:8080/mcp",
+      "url": "http://127.0.0.1:30000/mcp",
       "oauth": false,
       "headers": {
         "Authorization": "Bearer {env:OUTPOST_TOKEN}"

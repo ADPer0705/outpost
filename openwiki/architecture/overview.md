@@ -71,7 +71,7 @@ flowchart LR
 ```
 
 ```
-                          TCP 127.0.0.1:8080 (Host/Origin checked)
+                          TCP 127.0.0.1:30000 (Host/Origin checked)
    MCP Agent ───────────────────► ┌──────────────────────────────────────────────┐
    (Bearer + Mcp-Session-Id)      │ cmd/outpost ─► internal/cli ─► daemon.Run   │
                                   │                                              │

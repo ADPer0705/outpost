@@ -65,7 +65,7 @@ generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
 
 [`DefaultConfig(configDir, dataDir, socketPath)`](../../internal/config/config.go#L702-L795) seeds a ready-to-audit starting configuration:
 
-- **Server & secrets:** `listen: 127.0.0.1:8080`, `admin_socket: <socketPath>`, `max_body_bytes: 4194304` (4 MiB), `master.key` and `secrets.enc` in `configDir`.
+- **Server & secrets:** `listen: 127.0.0.1:30000`, `admin_socket: <socketPath>`, `max_body_bytes: 4194304` (4 MiB), `master.key` and `secrets.enc` in `configDir`.
 - **Example upstream:** `example-fs` (`stdio`, `npx -y @modelcontextprotocol/server-filesystem /tmp/outpost-workspace`, `trust: "trusted"`, `sensitivity: "internal"`, `on_demand` with `10m` idle timeout, `5` restarts per `1m`, `sandbox.enabled: true`, standard Linux `ro_binds`, `rw_binds: ["/tmp/outpost-workspace"]`, `network: true`, `allowed_domains: ["registry.npmjs.org"]`, `seccomp: true`, `landlock: true`).
 - **Policy & audit:** `dev-standard` profile (`default: "deny"`, allowing `example-fs` `read_*` / `list_*`) and `<dataDir>/audit.jsonl`.
 - **Security defaults:** TOFU enabled (`<dataDir>/tofu.json`), DLP enabled (`512 KiB` max response, `4.5` entropy threshold), Taint enabled (`0.80` suspend / `0.88` block / budget `5`), HITL `120s` timeout, RateLimit enabled (`20 req/s`, burst `40`, loop threshold `3` in `10s`, idempotency `60s`), and AuditSign enabled (`<configDir>/audit.key` and `audit.pub`).
