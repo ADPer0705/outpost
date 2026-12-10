@@ -1,5 +1,5 @@
 server:
-  listen: "127.0.0.1:8080"
+  listen: "127.0.0.1:30000"
   admin_socket: "/run/user/1000/outpost/admin.sock"
   max_body_bytes: 4194304
 

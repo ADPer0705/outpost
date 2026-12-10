@@ -25,7 +25,7 @@ func TestControlPlaneCommands(t *testing.T) {
 			Version:    "2.0.0-test",
 			PID:        1234,
 			UptimeSec:  99,
-			ListenAddr: "127.0.0.1:8080",
+			ListenAddr: "127.0.0.1:30000",
 			SocketPath: "/tmp/admin.sock",
 			Upstreams: []control.UpstreamStatus{
 				{Name: "fs", Transport: "stdio", State: "running", PID: 55, ToolCount: 3, RestartCount: 1},

@@ -393,7 +393,7 @@ func TestResolveSocketPathPrecedence(t *testing.T) {
 	ws := initTestWorkspace(t)
 
 	ctrl := &fakeController{
-		status: control.DaemonStatus{Version: "2.0.0-test", PID: 42, ListenAddr: "127.0.0.1:9090", SocketPath: "mock"},
+		status: control.DaemonStatus{Version: "2.0.0-test", PID: 42, ListenAddr: "127.0.0.1:30001", SocketPath: "mock"},
 	}
 	cfgSock := startMockControlServer(t, ctrl)
 

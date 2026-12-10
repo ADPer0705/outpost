@@ -95,7 +95,7 @@ func freeTCPAddr(t *testing.T) string {
 }
 
 func TestDaemonNewStrictBootAndDisabledTOFU(t *testing.T) {
-	cfg, cfgPath, sockPath, _, _ := buildTestDaemonConfig(t, "127.0.0.1:8080")
+	cfg, cfgPath, sockPath, _, _ := buildTestDaemonConfig(t, "127.0.0.1:30000")
 	cfg.Security.StrictAuditBoot = true
 	uc := cfg.Upstreams["local_docs"]
 	uc.Sandbox.Enabled = false
@@ -214,7 +214,7 @@ func TestDaemonRunLifecycleAndListenErrorCleanup(t *testing.T) {
 }
 
 func TestDaemonControllerReloadTOFUApprovalAndSession(t *testing.T) {
-	cfg, cfgPath, sockPath, tok, vaultPath := buildTestDaemonConfig(t, "127.0.0.1:8080")
+	cfg, cfgPath, sockPath, tok, vaultPath := buildTestDaemonConfig(t, "127.0.0.1:30000")
 	cfg.Security.StrictAuditBoot = true
 	if err := config.Save(cfgPath, cfg); err != nil {
 		t.Fatalf("config.Save: %v", err)
@@ -253,7 +253,7 @@ func TestDaemonControllerReloadTOFUApprovalAndSession(t *testing.T) {
 
 	post := func(sid, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(body))
-		req.Host = "127.0.0.1:8080"
+		req.Host = "127.0.0.1:30000"
 		req.Header.Set("Authorization", "Bearer "+tok)
 		if sid != "" {
 			req.Header.Set("Mcp-Session-Id", sid)
@@ -376,7 +376,7 @@ func TestDaemonControllerReloadTOFUApprovalAndSession(t *testing.T) {
 func TestDaemonDefaultTransportFactoryStdioHTTPAndSocketFallback(t *testing.T) {
 	t.Run("socket_fallback_to_DefaultSocketPath", func(t *testing.T) {
 		t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-		cfg, cfgPath, _, _, _ := buildTestDaemonConfig(t, "127.0.0.1:8080")
+		cfg, cfgPath, _, _, _ := buildTestDaemonConfig(t, "127.0.0.1:30000")
 		cfg.Server.AdminSocket = ""
 		if err := config.Save(cfgPath, cfg); err != nil {
 			t.Fatalf("config.Save: %v", err)
@@ -466,7 +466,7 @@ func TestDaemonDefaultTransportFactoryStdioHTTPAndSocketFallback(t *testing.T) {
 		}))
 		defer httpMCPSrv.Close()
 
-		cfg, cfgPath, sockPath, tok, vaultPath := buildTestDaemonConfig(t, "127.0.0.1:8080")
+		cfg, cfgPath, sockPath, tok, vaultPath := buildTestDaemonConfig(t, "127.0.0.1:30000")
 		v, err := secrets.OpenVault(cfg.Secrets.MasterKeyPath, vaultPath)
 		if err != nil {
 			t.Fatalf("OpenVault: %v", err)
@@ -521,7 +521,7 @@ func TestDaemonDefaultTransportFactoryStdioHTTPAndSocketFallback(t *testing.T) {
 
 		post := func(sid, body string) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(body))
-			req.Host = "127.0.0.1:8080"
+			req.Host = "127.0.0.1:30000"
 			req.Header.Set("Authorization", "Bearer "+tok)
 			if sid != "" {
 				req.Header.Set("Mcp-Session-Id", sid)
@@ -568,7 +568,7 @@ func TestDaemonDefaultTransportFactoryStdioHTTPAndSocketFallback(t *testing.T) {
 }
 
 func TestDaemonTier3DestructiveTOTPAndReplayRejection(t *testing.T) {
-	cfg, cfgPath, sockPath, tok, vaultPath := buildTestDaemonConfig(t, "127.0.0.1:8080")
+	cfg, cfgPath, sockPath, tok, vaultPath := buildTestDaemonConfig(t, "127.0.0.1:30000")
 
 	totpSecret, err := hitl.GenerateTOTPSecret()
 	if err != nil {
@@ -610,7 +610,7 @@ func TestDaemonTier3DestructiveTOTPAndReplayRejection(t *testing.T) {
 
 	post := func(sid, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(body))
-		req.Host = "127.0.0.1:8080"
+		req.Host = "127.0.0.1:30000"
 		req.Header.Set("Authorization", "Bearer "+tok)
 		if sid != "" {
 			req.Header.Set("Mcp-Session-Id", sid)
@@ -745,7 +745,7 @@ func (u *countingWriteUpstream) Send(_ context.Context, raw json.RawMessage) err
 }
 
 func TestDaemonHTTPMCPEdgeCases(t *testing.T) {
-	cfg, cfgPath, sockPath, tok1, _ := buildTestDaemonConfig(t, "127.0.0.1:8080")
+	cfg, cfgPath, sockPath, tok1, _ := buildTestDaemonConfig(t, "127.0.0.1:30000")
 	tok2 := "op_live_second_client"
 	sum2 := sha256.Sum256([]byte(tok2))
 	cfg.Server.MaxBodyBytes = 1024
@@ -772,7 +772,7 @@ func TestDaemonHTTPMCPEdgeCases(t *testing.T) {
 
 	doReq := func(method, tok, sid, idemKey, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/mcp", bytes.NewBufferString(body))
-		req.Host = "127.0.0.1:8080"
+		req.Host = "127.0.0.1:30000"
 		if tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
@@ -854,7 +854,7 @@ func TestDaemonHTTPMCPEdgeCases(t *testing.T) {
 }
 
 func TestDaemonReloadInvalidatesCompilerRegistry(t *testing.T) {
-	cfg, cfgPath, sockPath, tok, _ := buildTestDaemonConfig(t, "127.0.0.1:8080")
+	cfg, cfgPath, sockPath, tok, _ := buildTestDaemonConfig(t, "127.0.0.1:30000")
 	cfg.Upstreams = map[string]config.UpstreamConfig{
 		"local_docs": {
 			Transport:   "stdio",
@@ -881,7 +881,7 @@ func TestDaemonReloadInvalidatesCompilerRegistry(t *testing.T) {
 
 	// Before reload: sandbox.network=false -> read_file is NOT an ExfilSink.
 	listReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-	listReq.Host = "127.0.0.1:8080"
+	listReq.Host = "127.0.0.1:30000"
 	listReq.Header.Set("Authorization", "Bearer "+tok)
 	rec := httptest.NewRecorder()
 	d.mcpServer.Handler.ServeHTTP(rec, listReq)
@@ -908,7 +908,7 @@ func TestDaemonReloadInvalidatesCompilerRegistry(t *testing.T) {
 	}
 
 	listReq2 := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
-	listReq2.Host = "127.0.0.1:8080"
+	listReq2.Host = "127.0.0.1:30000"
 	listReq2.Header.Set("Authorization", "Bearer "+tok)
 	rec2 := httptest.NewRecorder()
 	d.mcpServer.Handler.ServeHTTP(rec2, listReq2)
@@ -918,5 +918,24 @@ func TestDaemonReloadInvalidatesCompilerRegistry(t *testing.T) {
 	metaAfter, ok := d.discGuard.LookupTool("local_docs", "read_file")
 	if !ok || !metaAfter.ExfilSink {
 		t.Fatalf("expected read_file recompiled with ExfilSink=true after Reload, got (%+v, %v)", metaAfter, ok)
+	}
+}
+
+func TestDaemonNewDefaultsEmptyListenAddr(t *testing.T) {
+	_, cfgPath, sockPath, _, _ := buildTestDaemonConfig(t, "")
+	d, err := New("2.0.0-default-listen", cfgPath, sockPath, func(name string, _, _ map[string]string) (transport.UpstreamTransport, error) {
+		return newMockUpstream(name), nil
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer d.supervisor.StopAll()
+	defer d.auditLog.Close()
+
+	if d.mcpServer.Addr != config.DefaultListenAddr {
+		t.Fatalf("mcpServer.Addr = %q, want %q", d.mcpServer.Addr, config.DefaultListenAddr)
+	}
+	if st := d.Status(); st.ListenAddr != config.DefaultListenAddr {
+		t.Fatalf("Status().ListenAddr = %q, want %q", st.ListenAddr, config.DefaultListenAddr)
 	}
 }

@@ -281,7 +281,7 @@ func TestServerClient_StatusAndUpstreams(t *testing.T) {
 			Version:    "1.2.3",
 			PID:        4242,
 			UptimeSec:  99,
-			ListenAddr: "127.0.0.1:8080",
+			ListenAddr: "127.0.0.1:30000",
 			SocketPath: "/tmp/test.sock",
 			Upstreams: []UpstreamStatus{
 				{

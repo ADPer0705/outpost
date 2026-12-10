@@ -308,8 +308,8 @@ func TestURLSafetySSRFBypassesAndAllowLoopback(t *testing.T) {
 
 	// AllowLoopback permits loopback/localhost while still blocking metadata/private/CGNAT IPs.
 	for _, loopURL := range []string{
-		"http://127.0.0.1:8080/api",
-		"http://localhost:3000/",
+		"http://127.0.0.1:30000/api",
+		"http://localhost:30001/",
 		"http://sub.localhost/api",
 		"https://api.example.com/v1/items",
 	} {

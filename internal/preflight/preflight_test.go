@@ -19,7 +19,7 @@ func findingCodes(findings []Finding) map[string]bool {
 func TestCheckConfigFlagsToxicCombosAndSecrets(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	cfg := &config.Config{
-		Server: config.ServerConfig{Listen: "0.0.0.0:8080"},
+		Server: config.ServerConfig{Listen: "0.0.0.0:30000"},
 		Upstreams: map[string]config.UpstreamConfig{
 			"unsafe-sh": {
 				Transport: "stdio",
@@ -119,7 +119,7 @@ func TestCheckConfigFlagsToxicCombosAndSecrets(t *testing.T) {
 
 func TestCheckConfigBenignEnvKeysAndSecretHints(t *testing.T) {
 	cfg := &config.Config{
-		Server: config.ServerConfig{Listen: "127.0.0.1:8080"},
+		Server: config.ServerConfig{Listen: "127.0.0.1:30000"},
 		Upstreams: map[string]config.UpstreamConfig{
 			"benign": {
 				Transport: "stdio",
@@ -217,7 +217,7 @@ func TestCheckConfigDefaultConfigClean(t *testing.T) {
 func TestCheckConfigEdgeCases(t *testing.T) {
 	// 127.0.0.2 is a loopback IP (127.0.0.0/8) and must not emit NON_LOOPBACK_INGRESS.
 	loopCfg := &config.Config{
-		Server: config.ServerConfig{Listen: "127.0.0.2:8080"},
+		Server: config.ServerConfig{Listen: "127.0.0.2:30000"},
 	}
 	if findings := CheckConfig(loopCfg); len(findings) != 0 {
 		t.Fatalf("expected 127.0.0.2 to be treated as loopback, got %+v", findings)
@@ -225,7 +225,7 @@ func TestCheckConfigEdgeCases(t *testing.T) {
 
 	// Bare "secret://" without a secret name and rw_binds: ["~"] must be flagged.
 	edgeCfg := &config.Config{
-		Server: config.ServerConfig{Listen: "127.0.0.1:8080"},
+		Server: config.ServerConfig{Listen: "127.0.0.1:30000"},
 		Upstreams: map[string]config.UpstreamConfig{
 			"edge": {
 				Transport: "stdio",
@@ -256,7 +256,7 @@ func TestCheckConfigExampleYAML(t *testing.T) {
 
 func TestCheckConfigInvalidUpstreamNames(t *testing.T) {
 	cfg := &config.Config{
-		Server: config.ServerConfig{Listen: "127.0.0.1:8080"},
+		Server: config.ServerConfig{Listen: "127.0.0.1:30000"},
 		Upstreams: map[string]config.UpstreamConfig{
 			"a__b": {Transport: "streamable_http", URL: "https://example.com/mcp"},
 			"":     {Transport: "streamable_http", URL: "https://example.com/mcp"},

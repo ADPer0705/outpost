@@ -203,6 +203,11 @@ func New(version, configPath, socketPath string, factory transport.TransportFact
 	if socketPath == "" {
 		socketPath = config.DefaultSocketPath()
 	}
+	if strings.TrimSpace(cfg.Server.Listen) == "" {
+		cfg.Server.Listen = config.DefaultListenAddr
+	} else {
+		cfg.Server.Listen = strings.TrimSpace(cfg.Server.Listen)
+	}
 
 	brokerMgr := broker.NewManager(vault)
 	sandboxMgr := sandbox.NewManager(auditLog)
@@ -613,7 +618,9 @@ func (d *Daemon) Reload() error {
 	if err := checkStrictAuditBoot(cfg); err != nil {
 		return err
 	}
-	if d.listenAddr != "" && cfg.Server.Listen != d.listenAddr {
+	if strings.TrimSpace(cfg.Server.Listen) == "" && d.listenAddr != "" {
+		cfg.Server.Listen = d.listenAddr
+	} else if d.listenAddr != "" && strings.TrimSpace(cfg.Server.Listen) != d.listenAddr {
 		fmt.Fprintf(os.Stderr, "reload warning: server.listen change (%q -> %q) requires daemon restart; keeping %q\n", d.listenAddr, cfg.Server.Listen, d.listenAddr)
 		cfg.Server.Listen = d.listenAddr
 	}

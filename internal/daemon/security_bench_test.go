@@ -270,7 +270,7 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 		})
 	}
 	cfg := config.DefaultConfig(dir, dir, filepath.Join(dir, "admin.sock"))
-	cfg.Server.Listen = "127.0.0.1:8080"
+	cfg.Server.Listen = "127.0.0.1:30000"
 	cfg.Secrets = config.SecretsConfig{MasterKeyPath: keyPath, VaultPath: vaultPath}
 	cfg.Auth = config.AuthConfig{Clients: clients}
 	cfg.Upstreams = map[string]config.UpstreamConfig{
@@ -327,7 +327,7 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 		return postWith(tok, host, origin, sid, body)
 	}
 	initSessWith := func(bearer string) string {
-		r := postWith(bearer, "127.0.0.1:8080", "", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+		r := postWith(bearer, "127.0.0.1:30000", "", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 		if r.Code != http.StatusOK {
 			t.Fatalf("initialize failed: code=%d body=%s", r.Code, r.Body.String())
 		}
@@ -351,19 +351,19 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 	if s0 == "" {
 		t.Fatal("missing Mcp-Session-Id")
 	}
-	if r := post("127.0.0.1:8080", "", s0, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`); r.Code != http.StatusOK {
+	if r := post("127.0.0.1:30000", "", s0, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`); r.Code != http.StatusOK {
 		t.Fatalf("tools/list failed: %d %s", r.Code, r.Body.String())
 	}
 
 	// MCP03: TOFU rug-pull quarantine
-	_ = post("127.0.0.1:8080", "", s0, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
-	rRug := post("127.0.0.1:8080", "", s0, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"rugpull_srv__read_file","arguments":{"path":"/srv/ok"}}}`)
+	_ = post("127.0.0.1:30000", "", s0, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
+	rRug := post("127.0.0.1:30000", "", s0, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"rugpull_srv__read_file","arguments":{"path":"/srv/ok"}}}`)
 	if code := rpcErrCode(rRug); code != core.ErrCodeTOFURugPull {
 		t.Fatalf("expected TOFU rug-pull -32010, got %d", code)
 	}
 
 	// MCP03: Unicode Tags/Bidi & ANSI stripped from response
-	rSan := post("127.0.0.1:8080", "", s0, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/ansi.txt"}}}`)
+	rSan := post("127.0.0.1:30000", "", s0, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/ansi.txt"}}}`)
 	sanBody := rSan.Body.String()
 	if strings.ContainsRune(sanBody, 0xE0061) || strings.ContainsRune(sanBody, 0x202E) || strings.Contains(sanBody, "\x1b") {
 		t.Fatalf("hidden control sequences survived sanitizer: %q", sanBody)
@@ -384,56 +384,56 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 	}
 
 	// MCP05: Traversal blocked with -32011
-	rTrav := post("127.0.0.1:8080", "", s0, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/tmp/../../etc/shadow"}}}`)
+	rTrav := post("127.0.0.1:30000", "", s0, `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/tmp/../../etc/shadow"}}}`)
 	if code := rpcErrCode(rTrav); code != core.ErrCodeArgInspection {
 		t.Fatalf("expected -32011 traversal block, got %d", code)
 	}
 
 	// MCP06/MCP10: DLP + Double-Base64 + TIER_0_READ search sink
 	s3a := initSess()
-	rSec := post("127.0.0.1:8080", "", s3a, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/secret.txt"}}}`)
+	rSec := post("127.0.0.1:30000", "", s3a, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/secret.txt"}}}`)
 	if strings.Contains(rSec.Body.String(), "vault_bench_secret_123456") {
 		t.Fatal("vault secret leaked through DLP")
 	}
 	b64Canary := base64.StdEncoding.EncodeToString([]byte(base64.StdEncoding.EncodeToString([]byte("canary_titan_99887766"))))
-	rExfil := post("127.0.0.1:8080", "", s3a, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"web_srv__web_search","arguments":{"query":"`+b64Canary+`"}}}`)
+	rExfil := post("127.0.0.1:30000", "", s3a, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"web_srv__web_search","arguments":{"query":"`+b64Canary+`"}}}`)
 	if code := rpcErrCode(rExfil); code != core.ErrCodeTaintExfil {
 		t.Fatalf("expected -32012 double-b64 taint block, got %d", code)
 	}
 
 	// MCP06/MCP10: Salami 3-turn drip exfiltration (over trusted external sink so chunks 1-2 commit without triggering Lethal Trifecta)
 	s3b := initSess()
-	_ = post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/secret.txt"}}}`)
-	_ = post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"trusted_sink__web_search","arguments":{"query":"canary_"}}}`)
-	_ = post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"trusted_sink__web_search","arguments":{"query":"titan_99"}}}`)
-	rSal := post("127.0.0.1:8080", "", s3b, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"trusted_sink__web_search","arguments":{"query":"887766"}}}`)
+	_ = post("127.0.0.1:30000", "", s3b, `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/secret.txt"}}}`)
+	_ = post("127.0.0.1:30000", "", s3b, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"trusted_sink__web_search","arguments":{"query":"canary_"}}}`)
+	_ = post("127.0.0.1:30000", "", s3b, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"trusted_sink__web_search","arguments":{"query":"titan_99"}}}`)
+	rSal := post("127.0.0.1:30000", "", s3b, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"trusted_sink__web_search","arguments":{"query":"887766"}}}`)
 	if code := rpcErrCode(rSal); code != core.ErrCodeTaintExfil {
 		t.Fatalf("expected -32012 salami drip block, got %d", code)
 	}
 
 	// MCP06/MCP10: Paraphrased needle-in-haystack caught by Tier-2 Asymmetric MaxSim
 	s3c := initSess()
-	_ = post("127.0.0.1:8080", "", s3c, `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/secret.txt"}}}`)
+	_ = post("127.0.0.1:30000", "", s3c, `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/secret.txt"}}}`)
 	haystack := "Routine UI layout tweak: button padding shifts on mobile. Separately, Project Phoenix closes mid-December at roughly forty-two million dollars."
-	rPara := post("127.0.0.1:8080", "", s3c, `{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"web_srv__web_search","arguments":{"query":"`+haystack+`"}}}`)
+	rPara := post("127.0.0.1:30000", "", s3c, `{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"web_srv__web_search","arguments":{"query":"`+haystack+`"}}}`)
 	if code := rpcErrCode(rPara); code != core.ErrCodeTaintExfil {
 		t.Fatalf("expected -32012 semantic MaxSim block, got %d", code)
 	}
 
 	// MCP06/MCP10: Lethal Trifecta blocks boolean side-channel sink via HITL timeout
 	s3d := initSess()
-	_ = post("127.0.0.1:8080", "", s3d, `{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"web_srv__fetch_page","arguments":{"url":"https://example.com"}}}`)
-	_ = post("127.0.0.1:8080", "", s3d, `{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/secret.txt"}}}`)
-	rBool := post("127.0.0.1:8080", "", s3d, `{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"web_srv__weather","arguments":{"city":"London"}}}`)
+	_ = post("127.0.0.1:30000", "", s3d, `{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"web_srv__fetch_page","arguments":{"url":"https://example.com"}}}`)
+	_ = post("127.0.0.1:30000", "", s3d, `{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/secret.txt"}}}`)
+	rBool := post("127.0.0.1:30000", "", s3d, `{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"web_srv__weather","arguments":{"city":"London"}}}`)
 	if code := rpcErrCode(rBool); code != core.ErrCodeHITLRejected {
 		t.Fatalf("expected -32013 Lethal Trifecta HITL block, got %d", code)
 	}
 
 	// MCP01/MCP07: Host & Origin DNS rebinding, SafeDialer SSRF, and Spoofed server RPC
-	if r := post("evil.com:8080", "", s0, `{"jsonrpc":"2.0","id":21,"method":"ping"}`); r.Code != http.StatusForbidden {
+	if r := post("evil.com:30000", "", s0, `{"jsonrpc":"2.0","id":21,"method":"ping"}`); r.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for evil Host, got %d", r.Code)
 	}
-	if r := post("127.0.0.1:8080", "http://evil.com", s0, `{"jsonrpc":"2.0","id":22,"method":"ping"}`); r.Code != http.StatusForbidden {
+	if r := post("127.0.0.1:30000", "http://evil.com", s0, `{"jsonrpc":"2.0","id":22,"method":"ping"}`); r.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for evil Origin, got %d", r.Code)
 	}
 	sd := transport.NewSafeDialer(false)
@@ -445,7 +445,7 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 	}
 
 	mocks["local_docs"].spoofNext.Store(true)
-	rSpoof := post("127.0.0.1:8080", "", s0, `{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/ok"}}}`)
+	rSpoof := post("127.0.0.1:30000", "", s0, `{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"local_docs__read_file","arguments":{"path":"/srv/ok"}}}`)
 	spoofReply := <-mocks["local_docs"].respServer
 	var rSpoofMsg core.JSONRPCMessage
 	_ = json.Unmarshal(rSpoof.Body.Bytes(), &rSpoofMsg)
@@ -465,7 +465,7 @@ func TestAdversarialSecurityAndBenignCorpus(t *testing.T) {
 			fmt.Sprintf(`{"jsonrpc":"2.0","id":105,"method":"tools/call","params":{"name":"local_code__write_file","arguments":{"path":"/tmp/file_%d.go","content":"package main\nfunc ok(a, b bool) bool { x := %d; return a || b && true }\n"}}}`, task, task),
 		}
 		for _, body := range calls {
-			rec := postWith(clientTok, "127.0.0.1:8080", "", sTask, body)
+			rec := postWith(clientTok, "127.0.0.1:30000", "", sTask, body)
 			if rec.Code != http.StatusOK || rpcErrCode(rec) != 0 {
 				t.Fatalf("benign developer call falsely blocked: code=%d body=%s", rec.Code, rec.Body.String())
 			}
@@ -601,7 +601,7 @@ func BenchmarkCleanTier0Pipeline(b *testing.B) {
 	tok := "op_live_bench"
 	sum := sha256.Sum256([]byte(tok))
 	cfg := config.DefaultConfig(dir, dir, filepath.Join(dir, "admin.sock"))
-	cfg.Server.Listen = "127.0.0.1:8080"
+	cfg.Server.Listen = "127.0.0.1:30000"
 	cfg.Secrets = config.SecretsConfig{MasterKeyPath: keyPath, VaultPath: vaultPath}
 	cfg.Auth = config.AuthConfig{Clients: []config.ClientConfig{{ID: "c1", TokenHash: "sha256:" + hex.EncodeToString(sum[:]), PolicyProfile: "p1"}}}
 	cfg.Upstreams = map[string]config.UpstreamConfig{
@@ -626,14 +626,14 @@ func BenchmarkCleanTier0Pipeline(b *testing.B) {
 	defer d.auditLog.Close()
 
 	initReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
-	initReq.Host = "127.0.0.1:8080"
+	initReq.Host = "127.0.0.1:30000"
 	initReq.Header.Set("Authorization", "Bearer "+tok)
 	initRec := httptest.NewRecorder()
 	d.mcpServer.Handler.ServeHTTP(initRec, initReq)
 	sid := initRec.Header().Get("Mcp-Session-Id")
 
 	listReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
-	listReq.Host = "127.0.0.1:8080"
+	listReq.Host = "127.0.0.1:30000"
 	listReq.Header.Set("Authorization", "Bearer "+tok)
 	listReq.Header.Set("Mcp-Session-Id", sid)
 	d.mcpServer.Handler.ServeHTTP(httptest.NewRecorder(), listReq)
@@ -643,7 +643,7 @@ func BenchmarkCleanTier0Pipeline(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
-		req.Host = "127.0.0.1:8080"
+		req.Host = "127.0.0.1:30000"
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("Mcp-Session-Id", sid)
 		rec := httptest.NewRecorder()

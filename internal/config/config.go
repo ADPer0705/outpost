@@ -56,6 +56,10 @@ type ServerConfig struct {
 	RequireSessionID bool     `yaml:"require_session_id,omitempty"`
 }
 
+// DefaultListenAddr is the default TCP address for Outpost's Streamable HTTP
+// MCP ingress when `server.listen` is omitted or initialized via [DefaultConfig].
+const DefaultListenAddr = "127.0.0.1:30000"
+
 // SecretsConfig specifies filesystem locations for the AES-256-GCM vault and
 // its 256-bit hex-encoded master key.
 //
@@ -703,7 +707,7 @@ func WithLock(path string, fn func() error) error {
 func DefaultConfig(configDir, dataDir, socketPath string) *Config {
 	return &Config{
 		Server: ServerConfig{
-			Listen:       "127.0.0.1:8080",
+			Listen:       DefaultListenAddr,
 			AdminSocket:  socketPath,
 			MaxBodyBytes: 4 * 1024 * 1024,
 		},

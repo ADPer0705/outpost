@@ -83,7 +83,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	if loaded.Secrets.MasterKeyPath != "~/cfg/master.key" {
 		t.Fatalf("expected unexpanded path preserved, got %q", loaded.Secrets.MasterKeyPath)
 	}
-	if loaded.Server.Listen != "127.0.0.1:8080" {
+	if loaded.Server.Listen != DefaultListenAddr {
 		t.Fatalf("unexpected Listen: %q", loaded.Server.Listen)
 	}
 }
@@ -111,7 +111,7 @@ func TestLoadRejectsInvalidUpstreamNamesAndDuplicateKeys(t *testing.T) {
 		},
 		{
 			name: "duplicate yaml key",
-			yaml: "server:\n  listen: 127.0.0.1:8080\n  listen: 127.0.0.1:9090\n",
+			yaml: "server:\n  listen: 127.0.0.1:30000\n  listen: 127.0.0.1:30001\n",
 			want: "already defined",
 		},
 		{
