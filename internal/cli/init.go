@@ -17,35 +17,42 @@ import (
 //   - provisions `0700` configuration and data directories,
 //   - generates a `0600` master key ([secrets.GenerateMasterKey]),
 //   - initializes `secrets.enc` ([secrets.Vault.InitEmpty]),
-//   - creates the Ed25519 audit signing keypair ([audit.LoadOrCreateSigner]), and
-//   - saves [config.DefaultConfig] with [GlobalOpts].SocketPath as `server.admin_socket`.
+//   - creates the Ed25519 audit signing keypair
+//     ([audit.LoadOrCreateSigner]), and
+//   - saves [config.DefaultConfig] with [GlobalOpts].SocketPath as
+//     `server.admin_socket`.
 //
 // Registered in [NewRootCmd].
 func newInitCmd() *cobra.Command {
 	var force bool
 
 	cmd := &cobra.Command{
-		Use:   "init",
-		Short: "Initialize Outpost config, master key, and encrypted secret vault",
-		Args:  cobra.NoArgs,
+		Use:     "init",
+		GroupID: "getting-started",
+		Short:   "Initialize Outpost config, master key, and encrypted secret vault",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Initializing Config and Data directories exist
+			// resolve config and data paths and guard against clobbering
 			cfgPath := config.ExpandPath(GlobalOpts.ConfigPath)
 			cfgDir := filepath.Dir(cfgPath)
 
-			dataDir, err := defaultDataDir()
+			dataDir, err := config.DefaultDataDir()
 			if err != nil {
 				return err
 			}
 
 			if _, err := os.Stat(cfgPath); err == nil {
 				if !force {
-					return fmt.Errorf("config already exists at %s (use --force to overwrite)", cfgPath)
+					return fmt.Errorf(
+						"config already exists at %s (use --force to overwrite)",
+						cfgPath,
+					)
 				}
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("stat config: %w", err)
 			}
 
+			// create and verify writable config and data directories
 			if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 				return err
 			}
@@ -59,10 +66,13 @@ func newInitCmd() *cobra.Command {
 				return fmt.Errorf("data directory %s not writable: %w", dataDir, err)
 			}
 			if force {
-				cmd.PrintErrln("warning: --force will overwrite existing keys/vault and break verification continuity with prior audit logs signed by the old key")
+				cmd.PrintErrln(
+					"warning: --force will overwrite existing keys/vault and break " +
+						"verification continuity with prior audit logs signed by the old key",
+				)
 			}
 
-			// loading config, master key, and secrets vault
+			// provision master key and encrypted secret vault
 			cfg := config.DefaultConfig(cfgDir, dataDir, GlobalOpts.SocketPath)
 			keyPath := config.ExpandPath(cfg.Secrets.MasterKeyPath)
 			vaultPath := config.ExpandPath(cfg.Secrets.VaultPath)
@@ -91,21 +101,34 @@ func newInitCmd() *cobra.Command {
 				}
 			}
 
-			// Create/load audit signing keypair before saving outpost.yaml as the final commit point.
+			// create or load audit signing keypair before saving outpost.yaml
 			auditPriv := config.ExpandPath(cfg.Security.AuditSign.PrivateKeyPath)
 			auditPub := config.ExpandPath(cfg.Security.AuditSign.PublicKeyPath)
 			if force {
-				if rmErr := os.Remove(auditPriv); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-					return fmt.Errorf("remove existing audit key: %w", rmErr)
+				var rmErrs []error
+				err := os.Remove(auditPriv)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					rmErrs = append(
+						rmErrs,
+						fmt.Errorf("remove existing audit key: %w", err),
+					)
 				}
-				if rmErr := os.Remove(auditPub); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-					return fmt.Errorf("remove existing audit public key: %w", rmErr)
+				err = os.Remove(auditPub)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					rmErrs = append(
+						rmErrs,
+						fmt.Errorf("remove existing audit public key: %w", err),
+					)
+				}
+				if err := errors.Join(rmErrs...); err != nil {
+					return err
 				}
 			}
 			if _, err := audit.LoadOrCreateSigner(auditPriv, auditPub); err != nil {
 				return fmt.Errorf("generate audit signing keypair: %w", err)
 			}
 
+			// save outpost.yaml as final commit point and render output
 			if err := config.Save(cfgPath, cfg); err != nil {
 				return err
 			}
@@ -134,6 +157,11 @@ func newInitCmd() *cobra.Command {
 	return cmd
 }
 
+// =============================================================================
+// Helpers
+// =============================================================================
+
+// verifyDirWritable checks that dir allows creating and removing files.
 func verifyDirWritable(dir string) error {
 	f, err := os.CreateTemp(dir, ".outpost-write-check-*.tmp")
 	if err != nil {
