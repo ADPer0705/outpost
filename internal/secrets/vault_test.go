@@ -208,18 +208,33 @@ func TestVaultHardeningAndErrorPaths(t *testing.T) {
 	if err := v.Set("api_tok", "tok_123"); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
+	if err := v.Set("other_tok", "tok_456"); err != nil {
+		t.Fatalf("Set second secret: %v", err)
+	}
 
-	// ResolveValue paths: literal (no decrypt), standalone, inline, malformed.
+	// ResolveValue paths: literal, standalone, inline, multi-inline, malformed.
 	if got, err := v.ResolveValue("plain-literal"); err != nil || got != "plain-literal" {
 		t.Fatalf("ResolveValue literal = (%q, %v)", got, err)
 	}
 	if got, err := v.ResolveValue("secret://api_tok"); err != nil || got != "tok_123" {
 		t.Fatalf("ResolveValue standalone = (%q, %v)", got, err)
 	}
-	if got, err := v.ResolveValue("Bearer secret://api_tok"); err != nil || got != "Bearer tok_123" {
+	if got, err := v.ResolveValue("Bearer secret://api_tok"); err != nil ||
+		got != "Bearer tok_123" {
 		t.Fatalf("ResolveValue inline = (%q, %v)", got, err)
 	}
-	for _, malformed := range []string{"Bearer secret://", "Bearer secret://bad name", "secret://api_tok secret://"} {
+	if got, err := v.ResolveValue("u=secret://api_tok&p=secret://other_tok"); err != nil ||
+		got != "u=tok_123&p=tok_456" {
+		t.Fatalf("ResolveValue multi-inline = (%q, %v)", got, err)
+	}
+	malformedRefs := []string{
+		"secret://",
+		"secret://api_tok/extra",
+		"Bearer secret://",
+		"Bearer secret://bad name",
+		"secret://api_tok secret://",
+	}
+	for _, malformed := range malformedRefs {
 		if _, err := v.ResolveValue(malformed); err == nil {
 			t.Errorf("ResolveValue(%q) succeeded, want malformed reference error", malformed)
 		}

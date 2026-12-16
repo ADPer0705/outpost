@@ -5,13 +5,14 @@
 //
 // secrets is a zero-internal-dependency leaf package (stdlib only). It is used
 // across Outpost by:
-//   - internal/cli (`init`, `secret`, `doctor`, `tofu`) for key/vault setup and CRUD
+//   - internal/cli (`init`, `secret`, `approval`, `doctor`, `tofu`) for setup
+//     and CRUD
 //   - internal/daemon & internal/supervisor for loading the vault and resolving
 //     `secret://` references in upstream Env/Headers
 //   - internal/broker for resolving OAuth credentials
 //   - internal/dlp for snapshotting secret values to redact from responses
-//   - internal/hitl & internal/preflight for domain-separated subkey derivation
-//     and secret-reference auditing
+//   - internal/hitl & internal/preflight for domain-separated subkey
+//     derivation and secret-reference auditing
 //
 // # Storage & security model
 //
@@ -34,9 +35,10 @@
 //     upstream Env/Headers at process launch, and `internal/broker` caches
 //     minted OAuth access tokens.
 //   - Multi-process freshness without IPC: CLI commands (`outpost secret
-//     set/rm`, `outpost totp init`) mutate `secrets.enc` in separate processes;
-//     reading from disk makes updates immediately visible to HITL approvals,
-//     upstream launches, and OAuth token refreshes (DLP still requires reload).
+//     set/rm`, `outpost approval totp init`) mutate `secrets.enc` in separate
+//     processes; reading from disk makes updates immediately visible to HITL
+//     approvals, upstream launches, and OAuth token refreshes (DLP still
+//     requires reload).
 //   - Minimal plaintext residency: decrypted secret maps exist only as
 //     short-lived locals per operation rather than staying pinned on the heap.
 //
