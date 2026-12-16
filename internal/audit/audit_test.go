@@ -1,19 +1,18 @@
 package audit
 
 import (
-	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestLoggerSubscribeCloseRace(t *testing.T) {
-	for i := 0; i < 40; i++ {
-		l, err := NewSignedLogger("", "", nil)
+	for range 40 {
+		l, err := NewSignedLogger("", nil)
 		if err != nil {
 			t.Fatalf("NewSignedLogger: %v", err)
 		}
@@ -36,81 +35,6 @@ func TestLoggerSubscribeCloseRace(t *testing.T) {
 	}
 }
 
-func TestNormalizeTraceAndSpanIDs(t *testing.T) {
-	if got := normalizeTraceID("0123456789ABCDEF0123456789abcdef"); got != "0123456789abcdef0123456789abcdef" {
-		t.Fatalf("normalizeTraceID valid 32 = %q", got)
-	}
-	if got := normalizeTraceID("0123456789ABCDEF"); got != "00000000000000000123456789abcdef" {
-		t.Fatalf("normalizeTraceID valid 16 = %q", got)
-	}
-	for _, bad := range []string{"", "zzzzzzzzzzzzzzzz", "0000000000000000", "00000000000000000000000000000000", "not-hex-at-all-32-chars-xxxxxxxx"} {
-		got := normalizeTraceID(bad)
-		if len(got) != 32 || !isValidHexID(got) {
-			t.Fatalf("normalizeTraceID(%q) = %q, want valid 32-hex fallback", bad, got)
-		}
-	}
-
-	if got := normalizeSpanID("0123456789ABCDEF"); got != "0123456789abcdef" {
-		t.Fatalf("normalizeSpanID valid 16 = %q", got)
-	}
-	for _, bad := range []string{"", "0000000000000000", "gggggggggggggggg"} {
-		got := normalizeSpanID(bad)
-		if len(got) != 16 || !isValidHexID(got) {
-			t.Fatalf("normalizeSpanID(%q) = %q, want valid 16-hex fallback", bad, got)
-		}
-	}
-}
-
-func TestOTLPExporterSend(t *testing.T) {
-	var hits atomic.Int32
-	var gotPath atomic.Value
-	var gotStatus atomic.Int32
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		gotPath.Store(r.URL.Path)
-		body, _ := io.ReadAll(r.Body)
-		var payload struct {
-			ResourceSpans []struct {
-				ScopeSpans []struct {
-					Spans []struct {
-						Status struct {
-							Code int32 `json:"code"`
-						} `json:"status"`
-					} `json:"spans"`
-				} `json:"scopeSpans"`
-			} `json:"resourceSpans"`
-		}
-		if err := json.Unmarshal(body, &payload); err == nil &&
-			len(payload.ResourceSpans) == 1 &&
-			len(payload.ResourceSpans[0].ScopeSpans) == 1 &&
-			len(payload.ResourceSpans[0].ScopeSpans[0].Spans) == 1 {
-			gotStatus.Store(payload.ResourceSpans[0].ScopeSpans[0].Spans[0].Status.Code)
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"partialSuccess":{}}`))
-	}))
-	defer srv.Close()
-
-	exp := newOTLPExporter(srv.URL)
-	if exp == nil {
-		t.Fatal("expected non-nil otlpExporter")
-	}
-	exp.send(Event{
-		Timestamp:  time.Now().UTC(),
-		TraceID:    "0123456789abcdef0123456789abcdef",
-		SpanID:     "0123456789abcdef",
-		Method:     "tools/call",
-		Verdict:    "DENY",
-		Reason:     "blocked",
-		DurationMs: 0,
-	})
-
-	if hits.Load() != 1 || gotPath.Load() != "/v1/traces" || gotStatus.Load() != 2 {
-		t.Fatalf("unexpected OTLP request: hits=%d path=%v status=%d", hits.Load(), gotPath.Load(), gotStatus.Load())
-	}
-}
-
 func TestLoggerNilReceiverSafe(t *testing.T) {
 	var l *Logger
 	l.Record(Event{ClientID: "c1", Method: "tools/call", Verdict: "ALLOW"})
@@ -124,5 +48,185 @@ func TestLoggerNilReceiverSafe(t *testing.T) {
 	unsub()
 	if err := l.Close(); err != nil {
 		t.Fatalf("nil Logger.Close() = %v, want nil", err)
+	}
+}
+
+func TestLoggerSubscribeHistoryLiveAndRingEviction(t *testing.T) {
+	l, err := NewSignedLogger("", nil)
+	if err != nil {
+		t.Fatalf("NewSignedLogger: %v", err)
+	}
+
+	_, liveCh, unsubLive := l.Subscribe(0)
+	defer unsubLive()
+
+	const total = ringCapacity + 20
+	for i := range total {
+		l.Record(Event{
+			TraceID:  fmt.Sprintf("tr-%03d", i),
+			ClientID: "c1",
+			Method:   "tools/call",
+			Verdict:  "ALLOW",
+		})
+		select {
+		case got := <-liveCh:
+			wantTrace := fmt.Sprintf("tr-%03d", i)
+			if got.TraceID != wantTrace {
+				t.Fatalf("live[%d].TraceID = %q, want %q", i, got.TraceID, wantTrace)
+			}
+			if got.Timestamp.IsZero() || got.Timestamp.Location() != time.UTC {
+				t.Fatalf("expected non-zero UTC timestamp, got %v", got.Timestamp)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for live event %d", i)
+		}
+	}
+
+	// Double unsubscribe must be idempotent.
+	unsubLive()
+	unsubLive()
+
+	hist10, ch10, unsub10 := l.Subscribe(10)
+	defer unsub10()
+	if len(hist10) != 10 {
+		t.Fatalf("len(Subscribe(10)) = %d, want 10", len(hist10))
+	}
+	if hist10[0].TraceID != fmt.Sprintf("tr-%03d", total-10) {
+		t.Fatalf("hist10[0].TraceID = %q, want tr-%03d", hist10[0].TraceID, total-10)
+	}
+	_ = ch10
+
+	histAll, chAll, unsubAll := l.Subscribe(ringCapacity + 50)
+	defer unsubAll()
+	if len(histAll) != ringCapacity {
+		t.Fatalf("len(Subscribe(over)) = %d, want %d", len(histAll), ringCapacity)
+	}
+	if histAll[0].TraceID != fmt.Sprintf("tr-%03d", total-ringCapacity) {
+		t.Fatalf(
+			"histAll[0].TraceID = %q, want tr-%03d",
+			histAll[0].TraceID,
+			total-ringCapacity,
+		)
+	}
+	_ = chAll
+
+	if err := l.Close(); err != nil {
+		t.Fatalf("Close 1: %v", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatalf("Close 2: %v", err)
+	}
+
+	// Subscribe after Close returns nil history and an already-closed channel.
+	postHist, postCh, postUnsub := l.Subscribe(5)
+	if postHist != nil {
+		t.Fatalf("expected nil history after Close, got %+v", postHist)
+	}
+	if _, ok := <-postCh; ok {
+		t.Fatal("expected closed channel from Subscribe after Close")
+	}
+	postUnsub()
+}
+
+func TestLoggerUnsignedPersistenceAndMalformedLineSkip(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	seed := strings.Join([]string{
+		`{"timestamp":"2026-01-01T00:00:00Z","trace_id":"t1","client_id":"c1",` +
+			`"method":"ping","upstream":"u1","tool":"t","verdict":"ALLOW",` +
+			`"duration_ms":1}`,
+		`{not-valid-json`,
+		"",
+		`{"timestamp":"2026-01-01T00:00:01Z","trace_id":"t2","client_id":"c1",` +
+			`"method":"tools/call","upstream":"u1","tool":"t","verdict":"DENY",` +
+			`"duration_ms":2}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(logPath, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	l, err := NewSignedLogger(logPath, nil)
+	if err != nil {
+		t.Fatalf("NewSignedLogger unsigned: %v", err)
+	}
+	defer l.Close()
+
+	hist, _, unsub := l.Subscribe(10)
+	defer unsub()
+	if len(hist) != 2 || hist[0].TraceID != "t1" || hist[1].TraceID != "t2" {
+		t.Fatalf("unexpected preloaded unsigned history: %+v", hist)
+	}
+}
+
+func TestLoggerSignedPreloadRejectsTampering(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(line string) string
+		want   string
+	}{
+		{
+			name: "tampered verdict",
+			mutate: func(line string) string {
+				return strings.Replace(line, `"ALLOW"`, `"DENY!"`, 1)
+			},
+			want: "payload hash mismatch",
+		},
+		{
+			name: "unknown json field",
+			mutate: func(line string) string {
+				return strings.TrimSuffix(line, "}") + `,"extra":"bad"}`
+			},
+			want: "unknown field",
+		},
+		{
+			name: "trailing json tokens",
+			mutate: func(line string) string {
+				return line + `{"extra":1}`
+			},
+			want: "trailing tokens",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			privPath := filepath.Join(dir, "audit.key")
+			pubPath := filepath.Join(dir, "audit.pub")
+			logPath := filepath.Join(dir, "audit.jsonl")
+
+			signer, err := LoadOrCreateSigner(privPath, pubPath)
+			if err != nil {
+				t.Fatalf("LoadOrCreateSigner: %v", err)
+			}
+			l, err := NewSignedLogger(logPath, signer)
+			if err != nil {
+				t.Fatalf("NewSignedLogger: %v", err)
+			}
+			l.Record(Event{
+				Timestamp: time.Now().UTC(),
+				TraceID:   "tr1",
+				ClientID:  "c1",
+				Method:    "tools/call",
+				Upstream:  "fs",
+				Tool:      "read_file",
+				Verdict:   "ALLOW",
+			})
+			if err := l.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+
+			raw, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mutated := tc.mutate(strings.TrimSpace(string(raw))) + "\n"
+			if err := os.WriteFile(logPath, []byte(mutated), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := NewSignedLogger(logPath, signer); err == nil ||
+				!strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got: %v", tc.want, err)
+			}
+		})
 	}
 }
