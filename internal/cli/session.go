@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -10,17 +11,26 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// === Commands ================================================================
+
 // newSessionCmd builds `outpost session` (`ls`, `reset <session-id>`),
 // querying [control.Client.ListSessions] and calling
 // [control.Client.ResetSession] over [resolveSocketPath] to inspect or clear
 // IFC risk scores, taint labels, and quarantines. Registered in [NewRootCmd].
 func newSessionCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "session",
-		Short: "Inspect and manage per-session risk FSM and taint states",
+		Use:     "session",
+		GroupID: "runtime",
+		Short:   "Inspect and manage per-session risk FSM and taint states",
 	}
+	cmd.AddCommand(newSessionLsCmd(), newSessionResetCmd())
+	return cmd
+}
 
-	lsCmd := &cobra.Command{
+// newSessionLsCmd builds `outpost session ls`, listing active sessions sorted
+// deterministically by `(SessionID, ClientID, SessionKey)`.
+func newSessionLsCmd() *cobra.Command {
+	return &cobra.Command{
 		Use:   "ls",
 		Short: "List active client sessions and their risk posture",
 		Args:  cobra.NoArgs,
@@ -30,6 +40,8 @@ func newSessionCmd() *cobra.Command {
 				return err
 			}
 			client := control.NewClient(sock)
+			defer client.Close()
+
 			list, err := client.ListSessions()
 			if err != nil {
 				return err
@@ -47,19 +59,15 @@ func newSessionCmd() *cobra.Command {
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]any{"sessions": list})
 			}
-			if len(list) == 0 {
-				cmd.Println("No active sessions.")
-				return nil
-			}
-			for _, s := range list {
-				cmd.Printf("%-36s key=%-24s client=%-14s state=%-10s risk=%3.0f untrusted=%-5v sink_calls=%d max_sens=%s\n",
-					s.SessionID, s.SessionKey, s.ClientID, s.State, s.RiskScore, s.UntrustedInputIngested, s.PostUntrustedSinkCalls, s.MaxSensitivityRead)
-			}
-			return nil
+			return printSessionsText(cmd, list)
 		},
 	}
+}
 
-	resetCmd := &cobra.Command{
+// newSessionResetCmd builds `outpost session reset <session-id>`, clearing
+// risk score, quarantine, and paired taint state on the running daemon.
+func newSessionResetCmd() *cobra.Command {
+	return &cobra.Command{
 		Use:   "reset <session-id>",
 		Short: "Clear quarantine, monotonic risk score, and taint state for a session",
 		Args:  cobra.ExactArgs(1),
@@ -74,17 +82,48 @@ func newSessionCmd() *cobra.Command {
 				return err
 			}
 			client := control.NewClient(sock)
+			defer client.Close()
+
 			if err := client.ResetSession(sessionID); err != nil {
 				return err
 			}
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "reset", "session_id": sessionID})
+				return printJSONTo(cmd.OutOrStdout(), map[string]string{
+					"status":     "reset",
+					"session_id": sessionID,
+				})
 			}
 			cmd.Printf("Reset session %s\n", sessionID)
 			return nil
 		},
 	}
+}
 
-	cmd.AddCommand(lsCmd, resetCmd)
-	return cmd
+// === Helpers =================================================================
+
+// printSessionsText writes sorted session risk summaries to cmd's stdout.
+func printSessionsText(cmd *cobra.Command, list []control.SessionView) error {
+	out := cmd.OutOrStdout()
+	if len(list) == 0 {
+		_, err := fmt.Fprintln(out, "No active sessions.")
+		return err
+	}
+	for _, s := range list {
+		if _, err := fmt.Fprintf(
+			out,
+			"%-36s key=%-24s client=%-14s state=%-10s risk=%3.0f "+
+				"untrusted=%-5v sink_calls=%d max_sens=%s\n",
+			s.SessionID,
+			s.SessionKey,
+			s.ClientID,
+			s.State,
+			s.RiskScore,
+			s.UntrustedInputIngested,
+			s.PostUntrustedSinkCalls,
+			s.MaxSensitivityRead,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
