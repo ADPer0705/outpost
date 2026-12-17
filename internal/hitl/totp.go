@@ -15,19 +15,24 @@ import (
 	"time"
 )
 
+// === Constants ===============================================================
+
+// Vault storage key and RFC 6238 step period for destructive-action TOTP.
 const (
 	// VaultTOTPKey is the reserved [secrets.Vault] key storing the operator's
-	// Base32-encoded RFC 6238 TOTP secret. Used by `internal/cli` (`outpost totp
-	// init`) and [Gate.Decide].
+	// Base32-encoded RFC 6238 TOTP secret. Used by `internal/cli` (`outpost
+	// approval totp init`) and [Gate.Decide].
 	VaultTOTPKey = "__outpost_totp_secret"
 	totpPeriod   = 30 * time.Second
 )
 
+// === Secret & Code Generation ================================================
+
 // GenerateTOTPSecret creates a random 160-bit unpadded Base32 secret for
 // RFC 6238 TOTP second-factor verification.
 //
-// Called by `internal/cli` (`outpost totp init`) before persisting the secret
-// to [secrets.Vault] under [VaultTOTPKey].
+// Called by `internal/cli` (`outpost approval totp init`) before persisting
+// the secret to [secrets.Vault] under [VaultTOTPKey].
 func GenerateTOTPSecret() (string, error) {
 	raw := make([]byte, 20)
 	if _, err := rand.Read(raw); err != nil {
@@ -41,7 +46,7 @@ func GenerateTOTPSecret() (string, error) {
 // QR enrollment. Defaults blank account to `"admin"` and escapes both account
 // and secret for URI safety.
 //
-// Called by `internal/cli` (`outpost totp init`).
+// Called by `internal/cli` (`outpost approval totp init`).
 func FormatOTPAuthURI(secret, account string) string {
 	account = strings.TrimSpace(account)
 	if account == "" {
@@ -70,36 +75,7 @@ func ComputeCode(secret string, now time.Time) (string, error) {
 	return hotp(key, counter), nil
 }
 
-func decodeBase32Secret(secret string) ([]byte, error) {
-	clean := strings.ToUpper(strings.TrimSpace(secret))
-	clean = strings.TrimRight(clean, "=")
-	if clean == "" {
-		return nil, errors.New("TOTP secret is empty")
-	}
-	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(clean)
-	if err != nil {
-		return nil, fmt.Errorf("invalid base32 TOTP secret: %w", err)
-	}
-	if len(key) == 0 {
-		return nil, errors.New("TOTP secret is empty")
-	}
-	return key, nil
-}
-
-func hotp(key []byte, counter uint64) string {
-	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], counter)
-	mac := hmac.New(sha1.New, key)
-	_, _ = mac.Write(buf[:])
-	sum := mac.Sum(nil)
-
-	offset := sum[len(sum)-1] & 0x0f
-	codeInt := (int(sum[offset])&0x7f)<<24 |
-		(int(sum[offset+1])&0xff)<<16 |
-		(int(sum[offset+2])&0xff)<<8 |
-		(int(sum[offset+3]) & 0xff)
-	return fmt.Sprintf("%06d", codeInt%1_000_000)
-}
+// === Replay-Protected Verifier ===============================================
 
 // ReplayProtectedVerifier validates 6-digit RFC 6238 SHA-1 TOTP codes within
 // a `+-1` time-step (`+-30s`) clock-skew window while rejecting any code
@@ -172,6 +148,42 @@ func (v *ReplayProtectedVerifier) Verify(secret, code string, now time.Time) err
 	return errors.New("invalid TOTP code")
 }
 
+// === Helpers =================================================================
+
+// decodeBase32Secret normalizes case/padding and decodes a Base32 TOTP key.
+func decodeBase32Secret(secret string) ([]byte, error) {
+	clean := strings.ToUpper(strings.TrimSpace(secret))
+	clean = strings.TrimRight(clean, "=")
+	if clean == "" {
+		return nil, errors.New("TOTP secret is empty")
+	}
+	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(clean)
+	if err != nil {
+		return nil, fmt.Errorf("invalid base32 TOTP secret: %w", err)
+	}
+	if len(key) == 0 {
+		return nil, errors.New("TOTP secret is empty")
+	}
+	return key, nil
+}
+
+// hotp implements RFC 4226 HMAC-SHA1 dynamic truncation for 6-digit codes.
+func hotp(key []byte, counter uint64) string {
+	var buf [8]byte
+	binary.BigEndian.PutUint64(buf[:], counter)
+	mac := hmac.New(sha1.New, key)
+	_, _ = mac.Write(buf[:])
+	sum := mac.Sum(nil)
+
+	offset := sum[len(sum)-1] & 0x0f
+	codeInt := (int(sum[offset])&0x7f)<<24 |
+		(int(sum[offset+1])&0xff)<<16 |
+		(int(sum[offset+2])&0xff)<<8 |
+		(int(sum[offset+3]) & 0xff)
+	return fmt.Sprintf("%06d", codeInt%1_000_000)
+}
+
+// isSixDigits reports whether s consists exclusively of 6 ASCII digits.
 func isSixDigits(s string) bool {
 	if len(s) != 6 {
 		return false
