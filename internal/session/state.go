@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +16,9 @@ import (
 	"github.com/ADPer0705/outpost/internal/taint"
 )
 
+// === Constants ===============================================================
+
+// Session lifecycle capacity, idle TTL, and split-turn scoring caps.
 const (
 	sessionIdleEvictTTL = 30 * time.Minute
 	maxSessions         = 1024
@@ -23,15 +26,17 @@ const (
 	maxChunkBytes       = 2048
 )
 
-// InjectionClassifier scores text payloads for prompt injection in `[0.0, 1.0]`.
+// === Types ===================================================================
+
+// InjectionClassifier scores text payloads for injection in `[0.0, 1.0]`.
 //
-// Implemented by `internal/detector.Service` (`ClassifyInjection`) and
-// invoked asynchronously outside the session lock by [Manager.OnResponse] over
-// both single-turn responses and sliding multi-turn untrusted context windows.
+// Implemented by `internal/detector.Service` (`ClassifyInjection`) and invoked
+// outside the session lock by [Manager.OnResponse] over both single-turn
+// responses and sliding multi-turn untrusted context windows.
 type InjectionClassifier interface {
-	// ClassifyInjection returns one prompt-injection probability per input text
-	// in [0.0, 1.0]. Returning an error or empty slice causes [Manager.OnResponse]
-	// to skip the ML risk bump for that turn while keeping deterministic rules active.
+	// ClassifyInjection returns one prompt-injection probability per text in
+	// [0.0, 1.0]. Returning an error causes [Manager.OnResponse] to deny under
+	// `fail_mode: "closed"` or skip the ML bump (deterministic rules stay on).
 	ClassifyInjection(ctx context.Context, texts []string) ([]float32, error)
 }
 
@@ -52,6 +57,7 @@ type Snapshot struct {
 	LastActivity           time.Time             `json:"last_activity"`
 }
 
+// record stores mutable per-session IFC lattice and risk FSM state (under mu).
 type record struct {
 	clientID               string
 	sessionID              string
@@ -63,6 +69,7 @@ type record struct {
 	lastActivity           time.Time
 }
 
+// riskState maps monotonic `riskScore` onto the three-state FSM lattice.
 func (r *record) riskState() core.SessionRiskState {
 	switch {
 	case r.riskScore >= 70:
@@ -90,13 +97,19 @@ type Manager struct {
 	sessions map[string]*record
 }
 
+// === Construction ============================================================
+
 // NewManager constructs a session risk and IFC [Manager].
 //
 // getConfig supplies live hot-reloaded thresholds (falling back to defaults if
 // nil or returning nil); classifier is an optional [InjectionClassifier]; and
 // onReset (optional) is invoked with each evicted or operator-reset sessionKey
-// (`"<client>\x00<session>"`) so `internal/daemon` can clear paired taint state.
-func NewManager(getConfig func() *config.Config, classifier InjectionClassifier, onReset func(sessionKey string)) *Manager {
+// (`"<client>\x00<session>"`) so `internal/daemon` clears paired taint state.
+func NewManager(
+	getConfig func() *config.Config,
+	classifier InjectionClassifier,
+	onReset func(sessionKey string),
+) *Manager {
 	return &Manager{
 		getConfig:  getConfig,
 		classifier: classifier,
@@ -105,6 +118,8 @@ func NewManager(getConfig func() *config.Config, classifier InjectionClassifier,
 		sessions:   make(map[string]*record),
 	}
 }
+
+// === Interceptor Stage =======================================================
 
 // Name returns `"session_fsm"`, identifying this stage in the interceptor
 // pipeline and audit logs.
@@ -116,8 +131,8 @@ func (m *Manager) Name() string { return "session_fsm" }
 //
 // Non-`tools/call` methods, nil calls, and clean unknown sessions pass with
 // [core.ActionAllow]. Evaluates in priority order:
-//  1. Quarantined sessions (`risk >= 70`): [core.ActionDeny] ([core.ErrCodeAuthOrPolicy])
-//     for any `ExfilSink` or `TIER_1_WRITE`+ call.
+//  1. Quarantined sessions (`risk >= 70`): [core.ActionDeny]
+//     ([core.ErrCodeAuthOrPolicy]) for any `ExfilSink` or `TIER_1_WRITE`+ call.
 //  2. Lethal Trifecta (`untrustedInputIngested` && read >= `CONFIDENTIAL` &&
 //     (`ExfilSink` || `TIER_2_EXEC`+)): [core.ActionSuspend].
 //  3. Post-untrusted `ExfilSink` call budget exceeded: [core.ActionSuspend].
@@ -155,26 +170,34 @@ func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 	}
 
 	state := rec.riskState()
+	highRiskCall := call.ExfilSink || call.CompiledTier.Rank() >= core.Tier1Write.Rank()
 
-	// 1. Quarantined sessions lose all write/exec/destructive/exfil-sink capabilities.
-	if state == core.RiskQuarantine && (call.ExfilSink || call.CompiledTier.Rank() >= core.Tier1Write.Rank()) {
+	// 1. Quarantined sessions lose all write/exec/destructive/exfil tools.
+	if state == core.RiskQuarantine && highRiskCall {
 		dec := core.Decision{
 			Action: core.ActionDeny,
 			Code:   core.ErrCodeAuthOrPolicy,
-			Reason: fmt.Sprintf("session quarantined (risk=%.0f): capability revoked", rec.riskScore),
+			Reason: fmt.Sprintf(
+				"session quarantined (risk=%.0f): capability revoked",
+				rec.riskScore,
+			),
 		}
 		m.mu.Unlock()
 		m.notifyResets(evicted)
 		return dec
 	}
 
-	// 2. Lethal Trifecta IFC Gate: Untrusted input + Confidential/Secret read + ExfilSink or Exec/Destructive.
-	if rec.untrustedInputIngested && rec.maxSensitivityRead.Rank() >= core.SensitivityConfidential.Rank() {
+	// 2. Lethal Trifecta IFC gate: untrusted + >=Confidential + sink/exec.
+	if rec.untrustedInputIngested &&
+		rec.maxSensitivityRead.Rank() >= core.SensitivityConfidential.Rank() {
 		if call.ExfilSink || call.CompiledTier.Rank() >= core.Tier2Exec.Rank() {
 			dec := core.Decision{
 				Action:      core.ActionSuspend,
 				RequiresOTP: call.CompiledTier == core.Tier3Destructive,
-				Reason:      fmt.Sprintf("lethal trifecta active (untrusted + %s read): human approval required", rec.maxSensitivityRead),
+				Reason: fmt.Sprintf(
+					"lethal trifecta active (untrusted + %s read): human approval required",
+					rec.maxSensitivityRead,
+				),
 			}
 			m.mu.Unlock()
 			m.notifyResets(evicted)
@@ -190,19 +213,24 @@ func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 	if budget <= 0 {
 		budget = 5
 	}
-	if rec.untrustedInputIngested && call.ExfilSink && rec.postUntrustedSinkCalls+1 > budget {
+	if rec.untrustedInputIngested &&
+		call.ExfilSink &&
+		rec.postUntrustedSinkCalls+1 > budget {
 		dec := core.Decision{
 			Action:      core.ActionSuspend,
 			RequiresOTP: call.CompiledTier == core.Tier3Destructive,
-			Reason:      fmt.Sprintf("post-untrusted outbound sink budget (%d) exceeded", budget),
+			Reason: fmt.Sprintf(
+				"post-untrusted outbound sink budget (%d) exceeded",
+				budget,
+			),
 		}
 		m.mu.Unlock()
 		m.notifyResets(evicted)
 		return dec
 	}
 
-	// 4. Elevated Risk Gate escalates ExfilSink and TIER_1+ calls to HITL.
-	if state == core.RiskElevated && (call.ExfilSink || call.CompiledTier.Rank() >= core.Tier1Write.Rank()) {
+	// 4. Elevated risk escalates ExfilSink and TIER_1_WRITE+ calls to HITL.
+	if state == core.RiskElevated && highRiskCall {
 		dec := core.Decision{
 			Action:      core.ActionSuspend,
 			RequiresOTP: call.CompiledTier == core.Tier3Destructive,
@@ -218,7 +246,7 @@ func (m *Manager) OnRequest(_ context.Context, call *core.CallContext) core.Deci
 	return core.Decision{Action: core.ActionAllow}
 }
 
-// CommitRequest increments the session's post-untrusted `ExfilSink` call counter
+// CommitRequest increments the session's post-untrusted `ExfilSink` counter
 // only after all request validators and any HITL approval have succeeded.
 // Implements `interceptor.RequestCommitter`.
 func (m *Manager) CommitRequest(call *core.CallContext) {
@@ -239,19 +267,22 @@ func (m *Manager) CommitRequest(call *core.CallContext) {
 }
 
 // OnResponse updates monotonic session IFC metadata and risk score from an
-// upstream MCP response.
+// upstream MCP response (including JSON-RPC error payloads).
 //
-// Latches the session's high-water `MaxSensitivityRead` and
-// `UntrustedInputIngested` flags, appends untrusted/semi-trusted text excerpts
-// (up to 4 chunks of 2048 bytes) to detect split-turn prompt injections, invokes
-// [InjectionClassifier.ClassifyInjection] outside `m.mu`, and applies monotonic
-// risk saturation plus `sanitized_count` (+20) and `lying_hint` (+25) bumps.
-// Updates `call.Labels["risk_score"]` and `call.Labels["risk_state"]` when
-// non-nil. Returns [core.ActionDeny] ([core.ErrCodeResponseBlocked]) if
-// `ClassifyInjection` returns an error under `security.detector.fail_mode: "closed"`,
-// and [core.ActionAllow] otherwise (enforcement happens on the next tool call in
-// [Manager.OnRequest]).
-func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
+// Latches high-water `MaxSensitivityRead` (skipping `UpstreamSensitivity` when
+// `resp.Error != nil`) and `UntrustedInputIngested`, buffers untrusted or
+// semi-trusted text excerpts (up to 4 chunks of 2048 bytes) for split-turn
+// detection, calls [InjectionClassifier.ClassifyInjection] outside `m.mu`, and
+// applies monotonic risk saturation plus `sanitized_count` (+20) and
+// `lying_hint` (+25) bumps. Updates `call.Labels["risk_score"]` and
+// `call.Labels["risk_state"]` when non-nil, and returns [core.ActionDeny]
+// ([core.ErrCodeResponseBlocked]) if `ClassifyInjection` fails under
+// `security.detector.fail_mode: "closed"`.
+func (m *Manager) OnResponse(
+	ctx context.Context,
+	call *core.CallContext,
+	resp *core.JSONRPCMessage,
+) core.Decision {
 	if m == nil || call == nil || resp == nil {
 		return core.Decision{Action: core.ActionAllow}
 	}
@@ -262,23 +293,22 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 		sid = "default:" + call.ClientID
 	}
 
-	effSens := call.UpstreamSensitivity
-	if call.DynamicSensitivity.Rank() > effSens.Rank() {
-		effSens = call.DynamicSensitivity
-	}
-	if effSens == "" {
-		effSens = core.SensitivityInternal
+	effSens := call.DynamicSensitivity
+	if resp.Error == nil {
+		if call.UpstreamSensitivity.Rank() > effSens.Rank() {
+			effSens = call.UpstreamSensitivity
+		}
+		if effSens == "" {
+			effSens = core.SensitivityInternal
+		}
 	}
 
-	plain := ""
-	if resp.Error == nil && len(resp.Result) > 0 {
-		plain = taint.ExtractJSONText(resp.Result)
-	}
+	plain := extractResponseText(resp)
 
 	m.mu.Lock()
 	rec, evicted := m.getOrCreateLocked(sKey, call.ClientID, sid, m.nowTime())
 	origRec := rec
-	if effSens.Rank() > rec.maxSensitivityRead.Rank() {
+	if effSens != "" && effSens.Rank() > rec.maxSensitivityRead.Rank() {
 		rec.maxSensitivityRead = effSens
 	}
 	if call.UpstreamTrust == core.TrustUntrusted {
@@ -288,14 +318,21 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 	var textsToScore []string
 	if plain != "" {
 		textsToScore = append(textsToScore, plain)
-		if call.UpstreamTrust == core.TrustUntrusted || call.UpstreamTrust == core.TrustSemiTrusted {
+		if call.UpstreamTrust == core.TrustUntrusted ||
+			call.UpstreamTrust == core.TrustSemiTrusted {
 			snip := truncateUTF8Bytes(plain, maxChunkBytes)
 			rec.recentUntrustedChunks = append(rec.recentUntrustedChunks, snip)
 			if len(rec.recentUntrustedChunks) > maxRecentChunks {
-				rec.recentUntrustedChunks = rec.recentUntrustedChunks[len(rec.recentUntrustedChunks)-maxRecentChunks:]
+				shift := len(rec.recentUntrustedChunks) - maxRecentChunks
+				copy(rec.recentUntrustedChunks, rec.recentUntrustedChunks[shift:])
+				clear(rec.recentUntrustedChunks[maxRecentChunks:])
+				rec.recentUntrustedChunks = rec.recentUntrustedChunks[:maxRecentChunks]
 			}
 			if len(rec.recentUntrustedChunks) > 1 {
-				textsToScore = append(textsToScore, strings.Join(rec.recentUntrustedChunks, " "))
+				textsToScore = append(
+					textsToScore,
+					strings.Join(rec.recentUntrustedChunks, " "),
+				)
 			}
 		}
 	}
@@ -309,7 +346,11 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 	m.mu.Unlock()
 	m.notifyResets(evicted)
 
-	var maxInjScore float64
+	var (
+		maxInjScore float64
+		failClosed  bool
+		failReason  string
+	)
 	if classifier != nil && len(textsToScore) > 0 {
 		scores, err := classifier.ClassifyInjection(ctx, textsToScore)
 		if err != nil {
@@ -317,12 +358,12 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 			if m.getConfig != nil {
 				cfg = m.getConfig()
 			}
-			if cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.Security.Detector.FailMode), "closed") {
-				return core.Decision{
-					Action: core.ActionDeny,
-					Code:   core.ErrCodeResponseBlocked,
-					Reason: fmt.Sprintf("detector fail_mode=closed: %v", err),
-				}
+			if cfg != nil && strings.EqualFold(
+				strings.TrimSpace(cfg.Security.Detector.FailMode),
+				"closed",
+			) {
+				failClosed = true
+				failReason = fmt.Sprintf("detector fail_mode=closed: %v", err)
 			}
 		} else {
 			for _, sc := range scores {
@@ -342,14 +383,16 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 		}
 	}
 
+	nowAfter := m.nowTime()
 	m.mu.Lock()
-	evictedAfter := m.evictIdleLocked(m.nowTime())
+	evictedAfter := m.evictIdleLocked(nowAfter)
 	if cur, ok := m.sessions[sKey]; ok && cur == origRec {
+		cur.lastActivity = nowAfter
 		if maxInjScore >= 0.30 {
 			cur.untrustedInputIngested = true
 		}
 
-		// Monotonic saturating accumulation — NEVER decays over wall-clock time.
+		// Monotonic saturating accumulation — never decays over time.
 		var weight float64
 		switch {
 		case maxInjScore >= 0.50:
@@ -358,7 +401,8 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 			weight = 0.35
 		}
 		if weight > 0 {
-			cur.riskScore = 100.0 * (1.0 - (1.0-cur.riskScore/100.0)*(1.0-weight*maxInjScore))
+			cur.riskScore = 100.0 *
+				(1.0 - (1.0-cur.riskScore/100.0)*(1.0-weight*maxInjScore))
 		}
 		if sanCount > 0 {
 			cur.riskScore = math.Min(100.0, cur.riskScore+20.0)
@@ -374,8 +418,17 @@ func (m *Manager) OnResponse(ctx context.Context, call *core.CallContext, resp *
 	m.mu.Unlock()
 	m.notifyResets(evictedAfter)
 
+	if failClosed {
+		return core.Decision{
+			Action: core.ActionDeny,
+			Code:   core.ErrCodeResponseBlocked,
+			Reason: failReason,
+		}
+	}
 	return core.Decision{Action: core.ActionAllow}
 }
+
+// === Control & Queries =======================================================
 
 // List evicts idle sessions older than 30 minutes and returns sorted
 // [Snapshot] copies of all active sessions.
@@ -392,7 +445,7 @@ func (m *Manager) List() []Snapshot {
 	for k := range m.sessions {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 
 	out := make([]Snapshot, 0, len(keys))
 	for _, k := range keys {
@@ -418,16 +471,19 @@ func (m *Manager) List() []Snapshot {
 // `SessionID`, `"<clientID>:<sessionID>"`, or internal NUL-delimited
 // `SessionKey`, invoking any registered `onReset` hook for each removed key.
 //
-// Returns true if at least one session matched and was cleared. Used by
-// `internal/daemon` (`ResetSession`) to back `outpost session reset`.
+// Returns false on a nil receiver or blank sessionID, and true if at least one
+// session matched and was cleared. Used by `internal/daemon` (`ResetSession`)
+// to back `outpost session reset`.
 func (m *Manager) Reset(sessionID string) bool {
-	if m == nil {
+	if m == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
 	m.mu.Lock()
 	var resetKeys []string
 	for k, r := range m.sessions {
-		if r.sessionID == sessionID || (r.clientID+":"+r.sessionID) == sessionID || k == sessionID {
+		if r.sessionID == sessionID ||
+			(r.clientID+":"+r.sessionID) == sessionID ||
+			k == sessionID {
 			delete(m.sessions, k)
 			resetKeys = append(resetKeys, k)
 		}
@@ -458,19 +514,27 @@ func (m *Manager) HasQuarantinedClient(clientID string) bool {
 	return quarantined
 }
 
-// IsProtected reports whether sessionKey currently exists in m with a
-// non-clean risk state ([core.RiskElevated] or [core.RiskQuarantine]), so
-// paired stores can avoid evicting active high-risk sessions prematurely.
+// IsProtected reports whether sessionKey currently exists in m within the
+// 30-minute idle TTL and holds a non-clean risk state ([core.RiskElevated] or
+// [core.RiskQuarantine]), so paired stores avoid evicting high-risk sessions
+// prematurely without invoking `onReset` callbacks under external locks.
 func (m *Manager) IsProtected(sessionKey string) bool {
 	if m == nil || sessionKey == "" {
 		return false
 	}
+	now := m.nowTime()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.sessions[sessionKey]
-	return ok && rec.riskState() != core.RiskClean
+	if !ok || now.Sub(rec.lastActivity) > sessionIdleEvictTTL {
+		return false
+	}
+	return rec.riskState() != core.RiskClean
 }
 
+// === Helpers =================================================================
+
+// nowTime returns the current timestamp from m.now or time.Now.
 func (m *Manager) nowTime() time.Time {
 	if m.now != nil {
 		return m.now()
@@ -478,6 +542,7 @@ func (m *Manager) nowTime() time.Time {
 	return time.Now()
 }
 
+// notifyResets dispatches m.onReset outside m.mu for each removed sessionKey.
 func (m *Manager) notifyResets(keys []string) {
 	if m.onReset == nil || len(keys) == 0 {
 		return
@@ -487,7 +552,12 @@ func (m *Manager) notifyResets(keys []string) {
 	}
 }
 
-func (m *Manager) getOrCreateLocked(sKey, clientID, sessionID string, now time.Time) (*record, []string) {
+// getOrCreateLocked returns an active record for sKey after idle eviction,
+// enforcing maxSessions capacity if needed. Caller must hold m.mu.
+func (m *Manager) getOrCreateLocked(
+	sKey, clientID, sessionID string,
+	now time.Time,
+) (*record, []string) {
 	evicted := m.evictIdleLocked(now)
 	if m.sessions == nil {
 		m.sessions = make(map[string]*record)
@@ -512,6 +582,8 @@ func (m *Manager) getOrCreateLocked(sKey, clientID, sessionID string, now time.T
 	return rec, evicted
 }
 
+// evictIdleLocked deletes all sessions inactive longer than sessionIdleEvictTTL
+// and returns their keys. Caller must hold m.mu.
 func (m *Manager) evictIdleLocked(now time.Time) []string {
 	var evicted []string
 	for k, r := range m.sessions {
@@ -525,17 +597,18 @@ func (m *Manager) evictIdleLocked(now time.Time) []string {
 
 // selectEvictionVictim picks an eviction target when m.sessions is at capacity,
 // preferring the caller's own oldest non-quarantined sessions (CLEAN before
-// ELEVATED) before touching other clients or quarantined sessions.
+// ELEVATED) before touching other clients or quarantined sessions, breaking
+// exact ties deterministically by session key.
 func selectEvictionVictim(sessions map[string]*record, clientID string) string {
 	var (
-		bestKey   string
-		bestRank  int
-		bestTime  time.Time
+		bestKey  string
+		bestRank int
+		bestTime time.Time
 	)
 	for k, existing := range sessions {
 		state := existing.riskState()
 		// Lower rank = more preferred for eviction.
-		rank := 4
+		rank := 5
 		sameClient := existing.clientID == clientID
 		switch {
 		case sameClient && state == core.RiskClean:
@@ -551,7 +624,11 @@ func selectEvictionVictim(sessions map[string]*record, clientID string) string {
 		default:
 			rank = 5
 		}
-		if bestKey == "" || rank < bestRank || (rank == bestRank && existing.lastActivity.Before(bestTime)) {
+		better := bestKey == "" ||
+			rank < bestRank ||
+			(rank == bestRank && existing.lastActivity.Before(bestTime)) ||
+			(rank == bestRank && existing.lastActivity.Equal(bestTime) && k < bestKey)
+		if better {
 			bestKey = k
 			bestRank = rank
 			bestTime = existing.lastActivity
@@ -560,6 +637,35 @@ func selectEvictionVictim(sessions map[string]*record, clientID string) string {
 	return bestKey
 }
 
+// extractResponseText flattens textual content from either resp.Result or an
+// upstream JSON-RPC error payload (`Message` + `Data`) for injection scoring.
+func extractResponseText(resp *core.JSONRPCMessage) string {
+	if resp == nil {
+		return ""
+	}
+	if resp.Error == nil {
+		if len(resp.Result) == 0 {
+			return ""
+		}
+		return taint.ExtractJSONText(resp.Result)
+	}
+	msg := strings.TrimSpace(resp.Error.Message)
+	data := ""
+	if len(resp.Error.Data) > 0 {
+		data = strings.TrimSpace(taint.ExtractJSONText(resp.Error.Data))
+	}
+	switch {
+	case msg != "" && data != "":
+		return msg + " " + data
+	case msg != "":
+		return msg
+	default:
+		return data
+	}
+}
+
+// truncateUTF8Bytes returns a prefix of s at most maxBytes long without
+// splitting a multi-byte UTF-8 rune.
 func truncateUTF8Bytes(s string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""
