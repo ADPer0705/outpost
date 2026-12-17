@@ -12,6 +12,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// =============================================================================
+// BPF constants & architecture lookup
+// =============================================================================
+
+// Classic BPF opcodes, seccomp return actions, and ABI constants.
 const (
 	bpfLD  = 0x00
 	bpfW   = 0x00
@@ -31,6 +36,7 @@ const (
 	x32SyscallBit    = 0x40000000
 )
 
+// expectedAuditArch maps runtime.GOARCH to the kernel `AUDIT_ARCH_*` constant.
 func expectedAuditArch() (uint32, error) {
 	switch runtime.GOARCH {
 	case "amd64":
@@ -42,6 +48,7 @@ func expectedAuditArch() (uint32, error) {
 	}
 }
 
+// blockedSyscallNumbers lists kernel/escape syscalls denied with `EPERM`.
 func blockedSyscallNumbers() []uint32 {
 	return []uint32{
 		unix.SYS_PTRACE,
@@ -67,6 +74,10 @@ func blockedSyscallNumbers() []uint32 {
 	}
 }
 
+// =============================================================================
+// Filter compiler & pipe
+// =============================================================================
+
 // BuildSeccompBPF compiles a little-endian classic BPF (`sock_filter`) seccomp
 // program for the current Linux architecture (`amd64` or `arm64`).
 //
@@ -82,8 +93,11 @@ func BuildSeccompBPF() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return buildSeccompBPFForArch(arch, blockedSyscallNumbers())
+}
 
-	blocked := blockedSyscallNumbers()
+// buildSeccompBPFForArch compiles classic BPF rules for arch and blocked.
+func buildSeccompBPFForArch(arch uint32, blocked []uint32) ([]byte, error) {
 	retErrnoEPERM := uint32(seccompRetErrno | uint32(unix.EPERM))
 
 	// Program layout:
@@ -91,8 +105,8 @@ func BuildSeccompBPF() ([]byte, error) {
 	//   [1] JEQ arch -> ok (jt=1, jf=0)
 	//   [2] RET KILL_PROCESS
 	//   [3] LD nr (offset 0)
-	//   (on amd64: [4] JGE x32SyscallBit -> [5] RET KILL_PROCESS, else baseIdx)
-	//   [baseIdx .. baseIdx+N-1] JEQ blocked[i] -> jump to EPERM return
+	//   (amd64: [4] JGE x32SyscallBit -> [5] RET KILL_PROCESS, else baseIdx)
+	//   [baseIdx .. baseIdx+N-1] JEQ blocked[i] -> EPERM return
 	//   [baseIdx+N]   JEQ SYS_SOCKET -> check AF_PACKET, else ALLOW
 	//   [baseIdx+N+1] RET ALLOW
 	//   [baseIdx+N+2] LD arg0 (offset 16)
@@ -132,7 +146,7 @@ func BuildSeccompBPF() ([]byte, error) {
 		insns = append(insns, jump(bpfJMP|bpfJEQ|bpfK, sysNr, uint8(delta), 0))
 	}
 
-	// Check SYS_SOCKET arg0 == AF_PACKET
+	// Check SYS_SOCKET arg0 == AF_PACKET.
 	insns = append(insns,
 		jump(bpfJMP|bpfJEQ|bpfK, uint32(unix.SYS_SOCKET), 1, 0),
 		stmt(bpfRET|bpfK, seccompRetAllow),
