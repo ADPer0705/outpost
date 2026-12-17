@@ -8,34 +8,57 @@ import (
 	"strings"
 )
 
+// === Constants & types =======================================================
+
 const (
-	minVaultPatternBytes    = 6
+	// minVaultPatternBytes avoids noisy matches on very short vault values.
+	minVaultPatternBytes = 6
+	// minHexVaultPatternBytes limits hex-encoded variants to 12+ byte secrets.
 	minHexVaultPatternBytes = 12
 )
 
+// patternTag records a compiled vault secret key and its pattern length.
 type patternTag struct {
 	key    string
 	length int
 }
 
+// acEdge represents one sorted outgoing byte transition in [acNode].
+type acEdge struct {
+	b    byte
+	next int32
+}
+
+// acNode stores sorted transitions, failure link, and output tags in [Matcher].
 type acNode struct {
-	next map[byte]int
-	fail int
-	out  []patternTag
+	edges []acEdge
+	fail  int
+	out   []patternTag
 }
 
 // Matcher implements a linear-time Aho-Corasick multi-pattern redactor for
 // vault secret values.
 //
 // In the proxy, [Redactor] holds an immutable Matcher compiled from
-// [secrets.Vault] and swaps it on reload so outbound JSON-RPC responses and
-// plain-text reason strings can be scrubbed in a single pass.
+// [secrets.Vault] and swaps it on reload so outbound JSON-RPC responses,
+// request arguments, and plain-text reason strings can be scanned in a single
+// pass.
 //
 // Matcher is read-only after construction and safe for concurrent use by
-// multiple goroutines without locking; a nil or single-node Matcher is a no-op.
+// multiple goroutines without locking; a nil or single-node Matcher is a
+// no-op.
 type Matcher struct {
 	nodes []acNode
 }
+
+// spanMatch records a candidate byte range matched during [Matcher.Redact].
+type spanMatch struct {
+	start int
+	end   int
+	key   string
+}
+
+// === Construction ============================================================
 
 // BuildMatcher compiles an Aho-Corasick automaton covering every secret value
 // in entries along with its Base64 / Base64URL (padded and unpadded),
@@ -45,10 +68,10 @@ type Matcher struct {
 // with the map returned by `Vault.Snapshot()` at startup and on config reload.
 //
 // Entries shorter than 6 bytes are skipped to prevent noisy false positives,
-// keys are processed in sorted order for deterministic automaton construction,
-// and failure links are built via BFS so matching runs in O(n + matches) time.
+// keys and edges are sorted for deterministic automaton construction, and
+// failure links are built via BFS so matching runs in O(n + matches) time.
 func BuildMatcher(entries map[string]string) *Matcher {
-	nodes := []acNode{{next: make(map[byte]int)}}
+	nodes := make([]acNode, 1)
 
 	addPattern := func(key string, needle []byte) {
 		if len(needle) < minVaultPatternBytes {
@@ -56,15 +79,18 @@ func BuildMatcher(entries map[string]string) *Matcher {
 		}
 		cur := 0
 		for _, b := range needle {
-			nxt, ok := nodes[cur].next[b]
+			nxt, ok := nodes[cur].nextState(b)
 			if !ok {
 				nxt = len(nodes)
-				nodes = append(nodes, acNode{next: make(map[byte]int)})
-				nodes[cur].next[b] = nxt
+				nodes = append(nodes, acNode{})
+				nodes[cur].setEdge(b, nxt)
 			}
 			cur = nxt
 		}
-		nodes[cur].out = append(nodes[cur].out, patternTag{key: key, length: len(needle)})
+		nodes[cur].out = append(nodes[cur].out, patternTag{
+			key:    key,
+			length: len(needle),
+		})
 	}
 
 	keys := make([]string, 0, len(entries))
@@ -104,23 +130,24 @@ func BuildMatcher(entries map[string]string) *Matcher {
 		}
 	}
 
-	// Build failure links via BFS
-	queue := make([]int, 0)
-	for _, nxt := range nodes[0].next {
-		nodes[nxt].fail = 0
-		queue = append(queue, nxt)
+	// Build failure links via BFS using deterministic edge order.
+	queue := make([]int, 0, len(nodes[0].edges))
+	for _, edge := range nodes[0].edges {
+		nodes[edge.next].fail = 0
+		queue = append(queue, int(edge.next))
 	}
 	for head := 0; head < len(queue); head++ {
 		u := queue[head]
-		for b, v := range nodes[u].next {
+		for _, edge := range nodes[u].edges {
+			b, v := edge.b, int(edge.next)
 			f := nodes[u].fail
 			for f != 0 {
-				if _, ok := nodes[f].next[b]; ok {
+				if _, ok := nodes[f].nextState(b); ok {
 					break
 				}
 				f = nodes[f].fail
 			}
-			if nxt, ok := nodes[f].next[b]; ok {
+			if nxt, ok := nodes[f].nextState(b); ok {
 				nodes[v].fail = nxt
 			} else {
 				nodes[v].fail = 0
@@ -135,10 +162,34 @@ func BuildMatcher(entries map[string]string) *Matcher {
 	return &Matcher{nodes: nodes}
 }
 
-type spanMatch struct {
-	start int
-	end   int
-	key   string
+// === Matching ================================================================
+
+// FindFirst reports whether s contains any compiled vault secret variant and
+// returns the first matched vault key without allocating.
+//
+// Used by [Redactor.OnRequest] to fail closed on outbound secrets in tool
+// arguments.
+func (m *Matcher) FindFirst(s string) (string, bool) {
+	if m == nil || len(m.nodes) <= 1 || len(s) < minVaultPatternBytes {
+		return "", false
+	}
+	state := 0
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		for state != 0 {
+			if _, ok := m.nodes[state].nextState(b); ok {
+				break
+			}
+			state = m.nodes[state].fail
+		}
+		if nxt, ok := m.nodes[state].nextState(b); ok {
+			state = nxt
+		}
+		if len(m.nodes[state].out) > 0 {
+			return m.nodes[state].out[0].key, true
+		}
+	}
+	return "", false
 }
 
 // Redact replaces all matched vault secret variants in s with
@@ -149,9 +200,9 @@ type spanMatch struct {
 // both JSON-RPC response strings ([Redactor.OnResponse]) and plain-text error
 // or denial reasons ([Redactor.RedactText]).
 //
-// Overlapping matches are resolved by earliest start index and then longest
-// span. If m is nil, empty, or s is shorter than 6 bytes, Redact returns
-// `(s, nil)` without allocating.
+// Overlapping matches are resolved by earliest start index, longest span, and
+// lexicographical key tie-breaking. If m is nil, empty, or s is shorter than 6
+// bytes, Redact returns `(s, nil)` without allocating.
 func (m *Matcher) Redact(s string) (string, []string) {
 	if m == nil || len(m.nodes) <= 1 || len(s) < minVaultPatternBytes {
 		return s, nil
@@ -162,12 +213,12 @@ func (m *Matcher) Redact(s string) (string, []string) {
 	for i := 0; i < len(s); i++ {
 		b := s[i]
 		for state != 0 {
-			if _, ok := m.nodes[state].next[b]; ok {
+			if _, ok := m.nodes[state].nextState(b); ok {
 				break
 			}
 			state = m.nodes[state].fail
 		}
-		if nxt, ok := m.nodes[state].next[b]; ok {
+		if nxt, ok := m.nodes[state].nextState(b); ok {
 			state = nxt
 		}
 		for _, pat := range m.nodes[state].out {
@@ -179,7 +230,7 @@ func (m *Matcher) Redact(s string) (string, []string) {
 		return s, nil
 	}
 
-	// Resolve overlaps: earliest start, longest length, lexicographical key tie-breaker.
+	// Resolve overlaps: earliest start, longest span, lexicographical key.
 	sort.Slice(spans, func(i, j int) bool {
 		if spans[i].start != spans[j].start {
 			return spans[i].start < spans[j].start
@@ -213,4 +264,45 @@ func (m *Matcher) Redact(s string) (string, []string) {
 	}
 	sort.Strings(keys)
 	return b.String(), keys
+}
+
+// === Helpers =================================================================
+
+// nextState performs a binary search on n's sorted outgoing byte transitions.
+func (n *acNode) nextState(b byte) (int, bool) {
+	lo, hi := 0, len(n.edges)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		eb := n.edges[mid].b
+		if eb == b {
+			return int(n.edges[mid].next), true
+		}
+		if eb < b {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return 0, false
+}
+
+// setEdge inserts or updates transition b -> nxt while maintaining sorted byte
+// order on n.edges.
+func (n *acNode) setEdge(b byte, nxt int) {
+	lo, hi := 0, len(n.edges)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if n.edges[mid].b < b {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(n.edges) && n.edges[lo].b == b {
+		n.edges[lo].next = int32(nxt)
+		return
+	}
+	n.edges = append(n.edges, acEdge{})
+	copy(n.edges[lo+1:], n.edges[lo:])
+	n.edges[lo] = acEdge{b: b, next: int32(nxt)}
 }

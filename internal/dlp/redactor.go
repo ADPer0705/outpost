@@ -6,58 +6,30 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/core"
+	"github.com/ADPer0705/outpost/internal/inspector"
 	"github.com/ADPer0705/outpost/internal/secrets"
 )
 
-const (
-	defaultMaxResponseBytes = 512 * 1024 // 512 KiB
-	defaultEntropyThreshold = 4.5
-	minHighEntropyTokenLen  = 24
-	entropyTrimCutset       = "\"',;()[]{}"
-)
+// === Redactor ================================================================
 
-type regexRule struct {
-	kind        string
-	re          *regexp.Regexp
-	replacement string
-}
-
-var credentialRegexes = []regexRule{
-	{kind: "pem_key", re: regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`), replacement: "[REDACTED:pem_key]"},
-	{kind: "aws_key", re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), replacement: "[REDACTED:aws_key]"},
-	{kind: "github_token", re: regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{22,})\b`), replacement: "[REDACTED:github_token]"},
-	{kind: "api_key", re: regexp.MustCompile(`\bsk-(?:canary-|proj-|live-|test-)?[A-Za-z0-9_-]{14,}\b`), replacement: "[REDACTED:api_key]"},
-	{kind: "slack_token", re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), replacement: "[REDACTED:slack_token]"},
-	{kind: "google_key", re: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`), replacement: "[REDACTED:google_key]"},
-	{kind: "jwt", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`), replacement: "[REDACTED:jwt]"},
-	{kind: "outpost_token", re: regexp.MustCompile(`\bop_live_[0-9a-fA-F]{32,}\b`), replacement: "[REDACTED:outpost_token]"},
-	{kind: "uri_secret", re: regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:)([^/\s@]+)(@)`)},
-}
-
-var hexOnlyRe = regexp.MustCompile(`^[0-9a-fA-F]+$`)
-var uuidRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-
-// Redactor enforces outbound response size ceilings and redacts vault secrets,
-// standard credential patterns, and high-entropy strings.
+// Redactor enforces outbound response size ceilings, blocks high-confidence
+// secrets sent to untrusted upstreams or exfiltration sinks, and redacts
+// vault secrets, standard credential patterns, and high-entropy strings.
 //
-// In the proxy, Redactor implements `interceptor.Interceptor` on the response
-// path of `interceptor.Pipeline` (`internal/daemon`) and supplies
-// [Redactor.RedactText] as a reason scrubber to `internal/hitl` and
+// In the proxy, Redactor implements `interceptor.Interceptor` inside
+// `interceptor.Pipeline` (`internal/daemon`) and supplies [Redactor.RedactText]
+// as a reason scrubber to `internal/hitl`, `internal/daemon`, and
 // `internal/multiplexer`.
 //
 // Redactor is safe for concurrent use: it reads dynamic settings via
-// `getConfig()` on each response and guards its immutable *[Matcher] pointer
-// with a `sync.RWMutex`.
+// `getConfig()` on each call and guards its immutable *[Matcher] pointer with a
+// `sync.RWMutex`.
 type Redactor struct {
 	getConfig func() *config.Config
 
@@ -88,7 +60,7 @@ func NewRedactor(getConfig func() *config.Config, vault *secrets.Vault) (*Redact
 // Aho-Corasick [Matcher], and atomically swaps it onto r.
 //
 // In the proxy, `internal/daemon` calls ReloadFromVault on config/SIGHUP reload
-// so newly added or rotated vault secrets are redacted without restarting.
+// so newly added or rotated vault secrets are enforced without restarting.
 //
 // A nil receiver or nil vault is a no-op returning nil. If `vault.Snapshot()`
 // fails, the existing matcher remains active and the error is returned.
@@ -107,6 +79,35 @@ func (r *Redactor) ReloadFromVault(vault *secrets.Vault) error {
 	return nil
 }
 
+// RedactText applies vault Aho-Corasick, structural credential regex, bounded
+// Base64, and high-entropy token redaction to a plain string.
+//
+// In the proxy, `internal/daemon` passes RedactText as a scrubber callback to
+// `internal/hitl` and `internal/multiplexer` so error and denial reasons do not
+// expose secrets to clients or audit logs.
+//
+// RedactText is safe to call on a nil receiver or empty string, honors
+// `DLPConfig.Enabled` (default true), and reads `EntropyThreshold` from
+// `getConfig()` when available (falling back to 4.5 bits/char).
+func (r *Redactor) RedactText(s string) string {
+	if r == nil || s == "" {
+		return s
+	}
+	dlpCfg := r.dlpConfig()
+	if !config.BoolVal(dlpCfg.Enabled, true) {
+		return s
+	}
+	r.mu.RLock()
+	m := r.matcher
+	r.mu.RUnlock()
+
+	hits := make(map[string]struct{})
+	out, _ := redactString(s, m, r.entropyThreshold(dlpCfg), hits)
+	return out
+}
+
+// dlpConfig returns the latest [config.DLPConfig] from getConfig, or the zero
+// config when r or getConfig is nil.
 func (r *Redactor) dlpConfig() config.DLPConfig {
 	if r == nil || r.getConfig == nil {
 		return config.DLPConfig{}
@@ -117,6 +118,8 @@ func (r *Redactor) dlpConfig() config.DLPConfig {
 	return config.DLPConfig{}
 }
 
+// entropyThreshold returns the configured Shannon entropy cutoff or the 4.5
+// bits/char default.
 func (r *Redactor) entropyThreshold(dlpCfg config.DLPConfig) float64 {
 	if dlpCfg.EntropyThreshold > 0 {
 		return dlpCfg.EntropyThreshold
@@ -124,41 +127,86 @@ func (r *Redactor) entropyThreshold(dlpCfg config.DLPConfig) float64 {
 	return defaultEntropyThreshold
 }
 
+// === Interceptor =============================================================
+
 // Name returns the interceptor identifier `"dlp"`.
 //
 // In the proxy, `interceptor.Pipeline` uses Name for logging, audit
-// attribution, and diagnostics.
-//
-// This value is constant and does not allocate.
+// attribution, and diagnostics. This value is constant and does not allocate.
 func (r *Redactor) Name() string { return "dlp" }
 
-// OnRequest is a pass-through that always returns [core.ActionAllow].
+// OnRequest inspects unwrapped `tools/call` arguments headed to untrusted
+// upstreams or marked exfiltration sinks (`ExfilSink`) and blocks
+// high-confidence outbound secrets (vault entries, `op_live_` tokens, or PEM
+// private keys) with [core.ActionDeny] and [core.ErrCodeTaintExfil].
 //
-// In the proxy, DLP inspects outbound tool responses rather than inbound
-// requests, so this satisfies `interceptor.Interceptor` on the forward pipeline pass.
-//
-// Inbound argument inspection and secret-reference checks are handled by
-// `internal/inspector` and `internal/taint`.
-func (r *Redactor) OnRequest(_ context.Context, _ *core.CallContext) core.Decision {
+// Unlike [Redactor.OnResponse], high-entropy unknown strings are not blocked on
+// requests to prevent false positives on code, hashes, or URLs. Disabled DLP
+// config, trusted non-sink upstreams, non-`tools/call` methods, or empty
+// arguments pass through with [core.ActionAllow].
+func (r *Redactor) OnRequest(_ context.Context, call *core.CallContext) core.Decision {
+	if r == nil || call == nil || call.Method != "tools/call" || len(call.Arguments) == 0 {
+		return core.Decision{Action: core.ActionAllow}
+	}
+	if call.UpstreamTrust != core.TrustUntrusted && !call.ExfilSink {
+		return core.Decision{Action: core.ActionAllow}
+	}
+	if !config.BoolVal(r.dlpConfig().Enabled, true) {
+		return core.Decision{Action: core.ActionAllow}
+	}
+
+	r.mu.RLock()
+	m := r.matcher
+	r.mu.RUnlock()
+
+	leaves := inspector.UnwrapArguments(call.Arguments)
+	if len(leaves) == 0 {
+		if kind, ok := detectHighConfidenceSecret(string(call.Arguments), m); ok {
+			return core.Decision{
+				Action: core.ActionDeny,
+				Code:   core.ErrCodeTaintExfil,
+				Reason: fmt.Sprintf("DLP blocked outbound %s secret in tool arguments", kind),
+			}
+		}
+		return core.Decision{Action: core.ActionAllow}
+	}
+	for _, leaf := range leaves {
+		for _, variant := range leaf.Variants {
+			if kind, ok := detectHighConfidenceSecret(variant, m); ok {
+				return core.Decision{
+					Action: core.ActionDeny,
+					Code:   core.ErrCodeTaintExfil,
+					Reason: fmt.Sprintf(
+						"DLP blocked outbound %s secret in tool arguments",
+						kind,
+					),
+				}
+			}
+		}
+	}
 	return core.Decision{Action: core.ActionAllow}
 }
 
 // OnResponse enforces `MaxResponseBytes` and recursively redacts vault
-// secrets, credential regexes, and high-entropy tokens in `resp.Result` and
-// `resp.Error` (`Message` and `Data`).
+// secrets, credential regexes, bounded Base64 blobs, and high-entropy tokens
+// in `resp.Result` and `resp.Error` (`Message` and `Data`).
 //
-// In the proxy, OnResponse runs in the reverse pass of `interceptor.Pipeline`
-// after `internal/sanitizer` and before `internal/session` and `internal/taint`,
-// allowing downstream interceptors to observe `call.DynamicSensitivity` and
-// `call.Labels["dlp_redacted"]`.
+// In the proxy, OnResponse runs on the reverse pass of `interceptor.Pipeline`
+// after `internal/sanitizer` and before `internal/session` and
+// `internal/taint`, letting downstream interceptors inspect
+// `call.DynamicSensitivity` and `call.Labels["dlp_redacted"]`.
 //
-// Oversized payloads return [core.ActionDeny] with [core.ErrCodeResponseBlocked]
+// Oversized payloads return [core.ActionDeny], [core.ErrCodeResponseBlocked]
 // (-32004). Disabled config, nil receiver/response, or empty payloads pass
 // through with [core.ActionAllow]; malformed or multi-value JSON payloads fall
 // back to raw-text redaction (re-encoded as a JSON string, returning
 // [core.ActionMutate] when redacted). JSON numbers are preserved via
 // `UseNumber` and HTML escaping is disabled when re-encoding.
-func (r *Redactor) OnResponse(_ context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
+func (r *Redactor) OnResponse(
+	_ context.Context,
+	call *core.CallContext,
+	resp *core.JSONRPCMessage,
+) core.Decision {
 	if r == nil || resp == nil || (len(resp.Result) == 0 && resp.Error == nil) {
 		return core.Decision{Action: core.ActionAllow}
 	}
@@ -179,7 +227,10 @@ func (r *Redactor) OnResponse(_ context.Context, call *core.CallContext, resp *c
 		return core.Decision{
 			Action: core.ActionDeny,
 			Code:   core.ErrCodeResponseBlocked,
-			Reason: fmt.Sprintf("response size %d exceeds max_response_bytes (%d)", totalBytes, maxBytes),
+			Reason: fmt.Sprintf(
+				"response size %d exceeds max_response_bytes (%d)",
+				totalBytes, maxBytes,
+			),
 		}
 	}
 
@@ -234,30 +285,17 @@ func (r *Redactor) OnResponse(_ context.Context, call *core.CallContext, resp *c
 	}
 }
 
-// RedactText applies vault Aho-Corasick, credential regex, and high-entropy
-// token redaction to a plain string.
-//
-// In the proxy, `internal/daemon` passes RedactText as a scrubber callback to
-// `internal/hitl` and `internal/multiplexer` so error and denial reasons do not
-// expose secrets to clients or audit logs.
-//
-// RedactText is safe to call on a nil receiver or empty string and reads
-// `EntropyThreshold` from `getConfig()` when available (falling back to 4.5
-// bits/char).
-func (r *Redactor) RedactText(s string) string {
-	if r == nil || s == "" {
-		return s
-	}
-	r.mu.RLock()
-	m := r.matcher
-	r.mu.RUnlock()
+// === JSON redaction ==========================================================
 
-	hits := make(map[string]struct{})
-	out, _ := redactString(s, m, r.entropyThreshold(r.dlpConfig()), hits)
-	return out
-}
-
-func redactRawJSON(raw json.RawMessage, m *Matcher, threshold float64, hits map[string]struct{}) (json.RawMessage, bool) {
+// redactRawJSON decodes raw JSON (preserving numbers) and recursively scrubs
+// strings and keys, falling back to plain-text scrubbing for malformed or
+// multi-value payloads.
+func redactRawJSON(
+	raw json.RawMessage,
+	m *Matcher,
+	threshold float64,
+	hits map[string]struct{},
+) (json.RawMessage, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var val any
@@ -283,7 +321,14 @@ func redactRawJSON(raw json.RawMessage, m *Matcher, threshold float64, hits map[
 	return json.RawMessage(bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})), true
 }
 
-func scrubMalformedJSON(raw json.RawMessage, m *Matcher, threshold float64, hits map[string]struct{}) (json.RawMessage, bool) {
+// scrubMalformedJSON scrubs non-JSON or multi-value raw bytes as text and
+// re-encodes the redacted result as a JSON string when secrets matched.
+func scrubMalformedJSON(
+	raw json.RawMessage,
+	m *Matcher,
+	threshold float64,
+	hits map[string]struct{},
+) (json.RawMessage, bool) {
 	scrubbed, ok := redactString(string(raw), m, threshold, hits)
 	if !ok {
 		return raw, false
@@ -297,7 +342,14 @@ func scrubMalformedJSON(raw json.RawMessage, m *Matcher, threshold float64, hits
 	return json.RawMessage(bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})), true
 }
 
-func redactJSONValue(v any, m *Matcher, threshold float64, hits map[string]struct{}) (any, bool) {
+// redactJSONValue traverses parsed JSON nodes deterministically and scrubs both
+// object keys (resolving collisions suffixes safely) and scalar strings.
+func redactJSONValue(
+	v any,
+	m *Matcher,
+	threshold float64,
+	hits map[string]struct{},
+) (any, bool) {
 	switch x := v.(type) {
 	case string:
 		return redactString(x, m, threshold, hits)
@@ -360,224 +412,4 @@ func redactJSONValue(v any, m *Matcher, threshold float64, hits map[string]struc
 	default:
 		return v, false
 	}
-}
-
-func redactString(s string, m *Matcher, entropyThresh float64, hits map[string]struct{}) (string, bool) {
-	orig := s
-	if m != nil {
-		red, keys := m.Redact(s)
-		if len(keys) > 0 {
-			s = red
-			for _, k := range keys {
-				hits["vault:"+k] = struct{}{}
-			}
-		}
-	}
-
-	for _, rule := range credentialRegexes {
-		if rule.kind == "uri_secret" {
-			s = redactURISecrets(s, rule, hits)
-			continue
-		}
-		next := rule.re.ReplaceAllString(s, rule.replacement)
-		if next != s {
-			s = next
-			hits["regex:"+rule.kind] = struct{}{}
-		}
-	}
-
-	s = redactHighEntropyTokens(s, entropyThresh, hits)
-	return s, s != orig
-}
-
-func redactURISecrets(s string, rule regexRule, hits map[string]struct{}) string {
-	matches := rule.re.FindAllStringSubmatchIndex(s, -1)
-	if len(matches) == 0 {
-		return s
-	}
-	var b strings.Builder
-	cursor := 0
-	changed := false
-	for _, idx := range matches {
-		pwStart, pwEnd := idx[4], idx[5]
-		pw := s[pwStart:pwEnd]
-		if strings.HasPrefix(pw, "[REDACTED:") && strings.HasSuffix(pw, "]") {
-			continue
-		}
-		if !changed {
-			b.Grow(len(s))
-		}
-		b.WriteString(s[cursor:pwStart])
-		b.WriteString("[REDACTED:uri_secret]")
-		cursor = pwEnd
-		hits["regex:"+rule.kind] = struct{}{}
-		changed = true
-	}
-	if !changed {
-		return s
-	}
-	b.WriteString(s[cursor:])
-	return b.String()
-}
-
-func redactHighEntropyTokens(s string, threshold float64, hits map[string]struct{}) string {
-	if len(s) < minHighEntropyTokenLen {
-		return s
-	}
-	var b strings.Builder
-	cursor := 0
-	changed := false
-
-	i := 0
-	for i < len(s) {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		if unicode.IsSpace(r) {
-			i += size
-			continue
-		}
-		tokStart := i
-		i += size
-		for i < len(s) {
-			r, size = utf8.DecodeRuneInString(s[i:])
-			if unicode.IsSpace(r) {
-				break
-			}
-			i += size
-		}
-		tokEnd := i
-		tok := s[tokStart:tokEnd]
-
-		if strings.HasPrefix(strings.Trim(tok, "\"',;(){}"), "[REDACTED:") {
-			continue
-		}
-		leftTrimmed := strings.TrimLeft(tok, entropyTrimCutset)
-		lead := len(tok) - len(leftTrimmed)
-		trimmed := strings.TrimRight(leftTrimmed, entropyTrimCutset)
-		if len(trimmed) < minHighEntropyTokenLen {
-			continue
-		}
-		if strings.Contains(trimmed, "://") || strings.HasPrefix(trimmed, "/") {
-			if sub, ok := redactStructuredToken(trimmed, threshold, hits); ok {
-				if !changed {
-					b.Grow(len(s))
-				}
-				b.WriteString(s[cursor : tokStart+lead])
-				b.WriteString(sub)
-				cursor = tokStart + lead + len(trimmed)
-				changed = true
-			}
-			continue
-		}
-		if uuidRe.MatchString(trimmed) || hexOnlyRe.MatchString(trimmed) {
-			continue
-		}
-		if !hasMixedClasses(trimmed) {
-			continue
-		}
-		if shannonEntropy(trimmed) > threshold {
-			if !changed {
-				b.Grow(len(s))
-			}
-			b.WriteString(s[cursor : tokStart+lead])
-			b.WriteString("[REDACTED:high_entropy]")
-			cursor = tokStart + lead + len(trimmed)
-			hits["high_entropy"] = struct{}{}
-			changed = true
-		}
-	}
-	if !changed {
-		return s
-	}
-	b.WriteString(s[cursor:])
-	return b.String()
-}
-
-func redactStructuredToken(tok string, threshold float64, hits map[string]struct{}) (string, bool) {
-	pos := 0
-	if schemeIdx := strings.Index(tok, "://"); schemeIdx >= 0 {
-		rest := tok[schemeIdx+3:]
-		delimOffset := strings.IndexAny(rest, "/?#")
-		if delimOffset < 0 {
-			return tok, false
-		}
-		pos = schemeIdx + 3 + delimOffset
-	}
-
-	var b strings.Builder
-	changed := false
-	cursor := 0
-	for pos < len(tok) {
-		if isStructuredDelim(tok[pos]) {
-			pos++
-			continue
-		}
-		segStart := pos
-		for pos < len(tok) && !isStructuredDelim(tok[pos]) {
-			pos++
-		}
-		seg := tok[segStart:pos]
-		if strings.HasPrefix(seg, "[REDACTED:") && strings.HasSuffix(seg, "]") {
-			continue
-		}
-		if len(seg) < minHighEntropyTokenLen || uuidRe.MatchString(seg) || hexOnlyRe.MatchString(seg) || !hasMixedClasses(seg) {
-			continue
-		}
-		if shannonEntropy(seg) > threshold {
-			if !changed {
-				b.Grow(len(tok))
-			}
-			b.WriteString(tok[cursor:segStart])
-			b.WriteString("[REDACTED:high_entropy]")
-			cursor = pos
-			hits["high_entropy"] = struct{}{}
-			changed = true
-		}
-	}
-	if !changed {
-		return tok, false
-	}
-	b.WriteString(tok[cursor:])
-	return b.String(), true
-}
-
-func isStructuredDelim(c byte) bool {
-	return c == '/' || c == '?' || c == '&' || c == '=' || c == '#'
-}
-
-func hasMixedClasses(s string) bool {
-	var hasLower, hasUpper, hasDigit int
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z':
-			hasLower = 1
-		case r >= 'A' && r <= 'Z':
-			hasUpper = 1
-		case r >= '0' && r <= '9':
-			hasDigit = 1
-		}
-		if hasLower+hasUpper+hasDigit >= 2 {
-			return true
-		}
-	}
-	return false
-}
-
-func shannonEntropy(s string) float64 {
-	if len(s) == 0 {
-		return 0
-	}
-	var counts [256]int
-	for i := 0; i < len(s); i++ {
-		counts[s[i]]++
-	}
-	n := float64(len(s))
-	var h float64
-	for _, c := range counts {
-		if c == 0 {
-			continue
-		}
-		p := float64(c) / n
-		h -= p * math.Log2(p)
-	}
-	return h
 }
