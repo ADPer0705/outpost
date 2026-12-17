@@ -4,11 +4,12 @@
 // # How metadata is populated
 //
 // [Version] and [Commit] are package-level strings with compile-time defaults
-// ("2.0.0" and "unknown"). During a release or local build, the linker
-// overwrites them after the commit is made via -ldflags:
+// ("2.1.0" and "unknown"). During a release or local build, the linker
+// overwrites them via -ldflags:
 //
-//	go build -ldflags "-X github.com/ADPer0705/outpost/internal/version.Version=2.0.1 \
-//	                   -X github.com/ADPer0705/outpost/internal/version.Commit=$(git rev-parse --short HEAD)"
+//	PKG=github.com/ADPer0705/outpost/internal/version
+//	COMMIT=$(git rev-parse --short HEAD)
+//	go build -ldflags "-X $PKG.Version=2.1.0 -X $PKG.Commit=$COMMIT"
 //
 // The repository Makefile automates this for `make build` and `make install`
 // by reading `git rev-parse --short HEAD` at build time.
