@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"fmt"
+
 	"github.com/ADPer0705/outpost/internal/version"
 	"github.com/spf13/cobra"
 )
+
+// === Commands ================================================================
 
 // newVersionCmd builds `outpost version`, reporting [version.String] in human
 // mode or `{"version": ..., "commit": ...}` when [GlobalOpts].JSON is true.
@@ -20,8 +24,8 @@ func newVersionCmd() *cobra.Command {
 					"commit":  version.Commit,
 				})
 			}
-			cmd.Println(version.String())
-			return nil
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), version.String())
+			return err
 		},
 	}
 }
