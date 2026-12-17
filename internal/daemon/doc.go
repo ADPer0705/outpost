@@ -3,16 +3,17 @@
 // # Architecture role
 //
 // [Daemon] is Outpost's runtime composition root, launched by `internal/cli`
-// (`outpost serve`) via [New] and [Daemon.Run], and implementing
-// [control.Controller] so local operator commands interact with live gateway
-// state over the Unix control socket (`admin.sock`):
+// (`outpost serve`) via [New] and [Daemon.Run]. Source files are split between
+// lifecycle and pipeline wiring (`daemon.go`) and the [control.Controller]
+// administration plane (`controller.go`):
 //   - Configuration & secrets: loads `outpost.yaml` ([config.Load]), enforces
-//     [preflight.CheckConfig] when `security.strict_audit_boot` is enabled, and
-//     opens the AES-256-GCM vault ([secrets.OpenVault]).
+//     [preflight.CheckConfig] when `security.strict_audit_boot` is enabled
+//     (honoring `security.accepted_risks` waivers), and opens the AES-256-GCM
+//     vault ([secrets.OpenVault]).
 //   - Cryptography & storage: initializes optional Ed25519 audit signing
-//     ([audit.LoadOrCreateSigner], [audit.NewSignedLogger]) and HMAC-signed TOFU
-//     pins ([tofu.OpenStore] using an HKDF subkey).
-//   - ML & security subsystems: starts optional ONNX sidecar detectors
+//     ([audit.LoadOrCreateSigner], [audit.NewSignedLogger]) and HMAC-signed
+//     TOFU pins ([tofu.OpenStore] using an HKDF subkey).
+//   - ML & security subsystems: starts the pure-Go in-process semantic detector
 //     ([detector.NewService]), DLP vault/pattern redaction ([dlp.NewRedactor]),
 //     two-tier taint tracking ([taint.Store]), session IFC/risk FSM
 //     ([session.Manager] wired with `taintStore.ResetSession` on reset), HITL
@@ -27,7 +28,9 @@
 //
 // # Lifecycle & hot reload
 //
-// [Daemon.Run] handles `SIGINT`/`SIGTERM` cancellation and `SIGHUP` reloads.
+// [Daemon.Run] binds the TCP listener before launching eager upstreams or
+// emitting the `listening` event, handles `SIGINT`/`SIGTERM` cancellation and
+// `SIGHUP` reloads, and performs idempotent cleanup via [Daemon.Close].
 // [Daemon.Reload] reloads configuration and vault secrets live across
 // [dlp.Redactor], [hitl.Gate], [broker.Manager], [discovery.Guard]
 // (`InvalidateAll`), `Daemon.cfg`, and [supervisor.Supervisor] without dropping
