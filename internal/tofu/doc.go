@@ -27,33 +27,37 @@
 // formatting changes do not cause false rug-pull alarms. It then computes a
 // SHA-256 `CanonicalHash` and an HMAC-SHA256 `HMAC` using `hmacKey`.
 //
-// On disk, [Store] signs all records with a whole-store `StoreHMAC` covering
-// key, `Upstream`, `Tool`, `HMAC`, `CanonicalHash`, `Status`, `PendingHMAC`,
-// `PendingHash`, `QuarantineReason`, `Tier`, `ExfilSink`, and `LyingHint`
-// (sorted by key, NUL-delimited). On [OpenStore], if `StoreHMAC` fails
-// constant-time verification, every loaded record is quarantined in memory
-// without overwriting the tampered disk file, preserving forensic evidence.
+// On disk, [Store] validates schema version `1` and signs all records with a
+// whole-store `StoreHMAC` covering key, `Upstream`, `Tool`, `HMAC`,
+// `CanonicalHash`, `Status`, `PendingHMAC`, `PendingHash`, `QuarantineReason`,
+// `Tier`, `ExfilSink`, and `LyingHint` (sorted by key, NUL-delimited). On
+// [OpenStore], if `StoreHMAC` fails constant-time verification, [Store] marks
+// itself tampered ([Store.IsTampered]) and quarantines every loaded record in
+// memory without overwriting the disk file, preserving forensic evidence.
 //
 // # Lifecycle and quarantine workflow
 //
 //   - First sight: Pins as [StatusTrusted], or as [StatusQuarantined] when
-//     `pinNewAsQuarantined` is true (returning [ErrQuarantined]).
+//     `pinNewAsQuarantined` is true (returning [ErrQuarantined]). Any existing
+//     pin whose status is not [StatusTrusted] fails closed as quarantined.
 //   - Rug-pull detection: Any mutation to a trusted tool's canonical envelope
 //     transitions the pin to [StatusQuarantined], records `PendingHMAC` /
 //     `PendingHash`, and returns [ErrRugPull].
 //   - Operator resolution: [Store.Approve] promotes any pending mutated
 //     definition and restores [StatusTrusted]; [Store.Revoke] manually
-//     quarantines a pin; [Store.Reset] deletes pins for one upstream or all
-//     upstreams.
+//     quarantines a pin; [Store.Reset] deletes pins for one upstream or clears
+//     all pins and any tampered state when `upstream` is empty.
 //
 // # Concurrency and contributor notes
 //
-// [Store] protects `records` with a `sync.RWMutex` and persists updates
-// atomically via `os.CreateTemp` (`0o600`), `fsync`, and `os.Rename`. Passing
-// an empty `path` runs [Store] in memory-only mode (useful for tests and
+// [Store] protects `records` with a `sync.RWMutex`, serializes disk access
+// with `flock`, and persists updates atomically via `os.CreateTemp` (`0o600`),
+// file `fsync`, `os.Rename`, and parent-directory `fsync`. Passing an empty or
+// whitespace-only `path` runs [Store] in memory-only mode (useful for tests and
 // benchmarks).
 //
-// All exported methods are nil-receiver safe, and persistence failures roll back
-// in-memory mutations for new pins, [Store.Approve], [Store.Revoke], and
-// [Store.Reset] (while keeping rug-pull quarantines fail-closed in memory).
+// All exported methods are nil-receiver safe. Persistence failures roll back
+// in-memory mutations for new pins, metadata updates, [Store.Approve],
+// [Store.Revoke], and [Store.Reset], while keeping rug-pull quarantines fail-
+// closed in memory.
 package tofu
