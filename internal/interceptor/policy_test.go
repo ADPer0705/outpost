@@ -9,32 +9,7 @@ import (
 	"github.com/ADPer0705/outpost/internal/core"
 )
 
-type stubInterceptor struct {
-	name string
-	req  func(ctx context.Context, call *core.CallContext) core.Decision
-	resp func(ctx context.Context, call *core.CallContext, msg *core.JSONRPCMessage) core.Decision
-	hits *[]string
-}
-
-func (s *stubInterceptor) Name() string { return s.name }
-func (s *stubInterceptor) OnRequest(ctx context.Context, call *core.CallContext) core.Decision {
-	if s.hits != nil {
-		*s.hits = append(*s.hits, "req:"+s.name)
-	}
-	if s.req != nil {
-		return s.req(ctx, call)
-	}
-	return core.Decision{Action: core.ActionAllow}
-}
-func (s *stubInterceptor) OnResponse(ctx context.Context, call *core.CallContext, msg *core.JSONRPCMessage) core.Decision {
-	if s.hits != nil {
-		*s.hits = append(*s.hits, "resp:"+s.name)
-	}
-	if s.resp != nil {
-		return s.resp(ctx, call, msg)
-	}
-	return core.Decision{Action: core.ActionAllow}
-}
+// === Policy Engine Tests =====================================================
 
 func TestEvaluatePolicy(t *testing.T) {
 	cfg := &config.Config{
@@ -51,11 +26,27 @@ func TestEvaluatePolicy(t *testing.T) {
 			"restricted": {
 				Default: "deny",
 				Rules: []config.PolicyRule{
+					{Upstream: "  ", Tools: []string{"*"}, Action: "allow"},
+					{Upstream: "fs", Tools: []string{"", "  "}, Action: "allow"},
 					{Upstream: "github", Tools: []string{"delete_*"}, Action: "deny"},
 					{Upstream: "github", Tools: []string{"create_*"}, Action: "ask"},
-					{Upstream: "github", Tools: []string{"*"}, Action: "allow", MaxTier: "TIER_1_WRITE"},
-					{Upstream: "broken", Tools: []string{"*"}, Action: "allow", MaxTier: "readonly"},
-					{Upstream: "fs", Tools: []string{"read_*", "list_*"}, Action: "  ALLOW  "},
+					{
+						Upstream: "github",
+						Tools:    []string{"*"},
+						Action:   "allow",
+						MaxTier:  "TIER_1_WRITE",
+					},
+					{
+						Upstream: "broken",
+						Tools:    []string{"*"},
+						Action:   "allow",
+						MaxTier:  "readonly",
+					},
+					{
+						Upstream: " fs ",
+						Tools:    []string{" read_* ", "list_*"},
+						Action:   "  ALLOW  ",
+					},
 					{Upstream: "fs", Tools: []string{"write_?"}, Action: "allow"},
 					{Upstream: "fs", Tools: []string{"weird"}, Action: "bogus"},
 				},
@@ -80,41 +71,86 @@ func TestEvaluatePolicy(t *testing.T) {
 	}{
 		{"agent-a", "github", "search_code", core.Tier0Read, true, "allow", ""},
 		{"agent-a", "github", "create_issue", core.Tier1Write, true, "ask", ""},
-		{"agent-a", "github", "run_script", core.Tier2Exec, false, "deny", "exceeds max_tier"},
+		{
+			"agent-a", "github", "run_script", core.Tier2Exec,
+			false, "deny", "exceeds max_tier",
+		},
+		{"agent-a", "github", "run_script", core.BlastRadius("1"), true, "allow", ""},
+		{
+			"agent-a", "github", "run_script", core.BlastRadius("2"),
+			false, "deny", "exceeds max_tier",
+		},
 		{"agent-a", "github", "delete_repo", core.Tier3Destructive, false, "deny", ""},
-		// Slash in tool name must NOT bypass `delete_*` and fall through to `*` allow!
-		{"agent-a", "github", "delete_repo/force", core.Tier0Read, false, "deny", "explicit deny"},
-		// Unrecognized non-empty compiledTier must fail closed under max_tier!
-		{"agent-a", "github", "search_code", core.BlastRadius("UNKNOWN_TIER"), false, "deny", "invalid compiled tier"},
-		{"agent-a", "broken", "read_item", core.Tier0Read, false, "deny", "invalid policy max_tier"},
+		// Slash in tool name must NOT bypass `delete_*` to fall through to `*`.
+		{
+			"agent-a", "github", "delete_repo/force", core.Tier0Read,
+			false, "deny", "explicit deny",
+		},
+		// Unrecognized non-empty compiledTier must fail closed under max_tier.
+		{
+			"agent-a", "github", "search_code", core.BlastRadius("UNKNOWN_TIER"),
+			false, "deny", "invalid compiled tier",
+		},
+		{
+			"agent-a", "broken", "read_item", core.Tier0Read,
+			false, "deny", "invalid policy max_tier",
+		},
 		{"agent-a", "fs", "read_file", core.Tier0Read, true, "allow", ""},
 		{"agent-a", "fs", "write_a", core.Tier0Read, true, "allow", ""},
 		{"agent-a", "fs", "write_ab", core.Tier0Read, false, "deny", ""},
-		{"agent-a", "fs", "weird", core.Tier0Read, false, "deny", ""},
+		{
+			"agent-a", "fs", "weird", core.Tier0Read,
+			false, "deny", "unrecognized policy rule action",
+		},
 		{"unknown", "fs", "read_file", core.Tier0Read, false, "deny", "unknown client"},
-		{"agent-empty", "fs", "read_file", core.Tier0Read, false, "deny", "no policy profile"},
-		{"agent-missing", "fs", "read_file", core.Tier0Read, false, "deny", "not defined"},
+		{
+			"agent-empty", "fs", "read_file", core.Tier0Read,
+			false, "deny", "no policy profile",
+		},
+		{
+			"agent-missing", "fs", "read_file", core.Tier0Read,
+			false, "deny", "not defined",
+		},
 		{"agent-ask-def", "any", "tool", core.Tier0Read, true, "ask", "default (ask)"},
 		{"agent-bad-def", "any", "tool", core.Tier0Read, false, "deny", "default (deny)"},
+		{"   ", "fs", "read_file", core.Tier0Read, false, "deny", "client ID is empty"},
+		{"agent-a", " ", "read_file", core.Tier0Read, false, "deny", "upstream name is empty"},
+		{"agent-a", "fs", "\t", core.Tier0Read, false, "deny", "tool name is empty"},
 	}
 
 	for _, tc := range cases {
 		res := EvaluatePolicyWithTier(cfg, tc.client, tc.upstream, tc.tool, tc.tier)
 		if res.Allowed != tc.wantAllow || res.Action != tc.wantAction {
-			t.Errorf("EvaluatePolicyWithTier(%s, %s, %s, %s) = (allowed=%v, action=%s, %s), want (%v, %s)",
-				tc.client, tc.upstream, tc.tool, tc.tier, res.Allowed, res.Action, res.Reason, tc.wantAllow, tc.wantAction)
+			t.Errorf(
+				"EvaluatePolicyWithTier(%q, %q, %q, %q) = "+
+					"(allowed=%v, action=%s, %s), want (%v, %s)",
+				tc.client, tc.upstream, tc.tool, tc.tier,
+				res.Allowed, res.Action, res.Reason, tc.wantAllow, tc.wantAction,
+			)
 		}
 		if tc.wantSub != "" && !strings.Contains(res.Reason, tc.wantSub) {
-			t.Errorf("EvaluatePolicyWithTier(%s, %s, %s) reason=%q, want substring %q",
-				tc.client, tc.upstream, tc.tool, res.Reason, tc.wantSub)
+			t.Errorf(
+				"EvaluatePolicyWithTier(%q, %q, %q) reason=%q, want %q",
+				tc.client, tc.upstream, tc.tool, res.Reason, tc.wantSub,
+			)
 		}
 	}
 
-	if res := EvaluatePolicy(nil, "agent-a", "github", "search_code"); res.Allowed || res.Action != "deny" {
+	if res := EvaluatePolicy(nil, "agent-a", "github", "search_code"); res.Allowed ||
+		res.Action != "deny" {
 		t.Fatalf("expected nil cfg to fail closed, got %+v", res)
 	}
-	if res := EvaluatePolicy(cfg, "agent-a", "github", "run_script"); !res.Allowed || res.Action != "allow" {
-		t.Fatalf("expected EvaluatePolicy (no compiledTier) to allow run_script, got %+v", res)
+	// EvaluatePolicy (dry-run, empty compiledTier) skips max_tier comparison.
+	if res := EvaluatePolicy(cfg, "agent-a", "github", "run_script"); !res.Allowed ||
+		res.Action != "allow" {
+		t.Fatalf("expected dry-run EvaluatePolicy to allow run_script, got %+v", res)
+	}
+	// EvaluatePolicyWithTier with empty compiledTier (e.g. no ToolGuard) also
+	// skips max_tier so tools/list discovery remains functional without guard.
+	if res := EvaluatePolicyWithTier(
+		cfg, "agent-a", "github", "run_script", "",
+	); !res.Allowed || res.Action != "allow" {
+		t.Fatalf("expected EvaluatePolicyWithTier empty tier allow, got %+v", res)
 	}
 }
 
@@ -124,7 +160,9 @@ func TestMatchGlob(t *testing.T) {
 		{"", ""},
 		{"a*b*c", "axxxbyyyc"},
 		{"a*b", "a/b"},
+		{"a*b", "abxb"},
 		{"?", "α"},
+		{"α?γ*", "αβγδε"},
 		{"foo_?", "foo_1"},
 		{"***", "abc"},
 	}
@@ -139,6 +177,7 @@ func TestMatchGlob(t *testing.T) {
 		{"?", ""},
 		{"?", "ab"},
 		{"a*b", "a/c"},
+		{"a*b*c", "axxxbyyy"},
 		{"delete_*", "read_file"},
 	}
 	for _, pair := range no {
@@ -158,6 +197,12 @@ func TestPolicyInterceptor(t *testing.T) {
 				Default: "deny",
 				Rules: []config.PolicyRule{
 					{Upstream: "gh", Tools: []string{"read_*"}, Action: "allow"},
+					{
+						Upstream: "gh",
+						Tools:    []string{"capped_*"},
+						Action:   "allow",
+						MaxTier:  "TIER_1_WRITE",
+					},
 					{Upstream: "gh", Tools: []string{"ask_*"}, Action: "ask"},
 				},
 			},
@@ -168,42 +213,94 @@ func TestPolicyInterceptor(t *testing.T) {
 	if pi.Name() != "policy" {
 		t.Fatalf("Name() = %q", pi.Name())
 	}
-	if dec := pi.OnResponse(context.Background(), &core.CallContext{}, &core.JSONRPCMessage{}); dec.Action != core.ActionAllow {
+	if dec := pi.OnResponse(
+		context.Background(),
+		&core.CallContext{},
+		&core.JSONRPCMessage{},
+	); dec.Action != core.ActionAllow {
 		t.Fatalf("OnResponse got %+v", dec)
 	}
 	if dec := pi.OnRequest(context.Background(), nil); dec.Action != core.ActionAllow {
 		t.Fatalf("nil call got %+v", dec)
 	}
-	if dec := pi.OnRequest(context.Background(), &core.CallContext{Method: "tools/list"}); dec.Action != core.ActionAllow {
+	if dec := pi.OnRequest(
+		context.Background(),
+		&core.CallContext{Method: "tools/list"},
+	); dec.Action != core.ActionAllow {
 		t.Fatalf("non tools/call got %+v", dec)
 	}
 
+	// Non-max_tier allow rule allows calls even when CompiledTier is empty.
 	decAllow := pi.OnRequest(context.Background(), &core.CallContext{
-		Method: "tools/call", ClientID: "c1", UpstreamName: "gh", ToolName: "read_repo",
+		Method:       "tools/call",
+		ClientID:     "c1",
+		UpstreamName: "gh",
+		ToolName:     "read_repo",
 	})
 	if decAllow.Action != core.ActionAllow {
 		t.Fatalf("expected ActionAllow, got %+v", decAllow)
 	}
 
+	// Runtime max_tier rule fails closed when CompiledTier is missing.
+	decMissingTier := pi.OnRequest(context.Background(), &core.CallContext{
+		Method:       "tools/call",
+		ClientID:     "c1",
+		UpstreamName: "gh",
+		ToolName:     "capped_edit",
+	})
+	if decMissingTier.Action != core.ActionDeny ||
+		decMissingTier.Code != core.ErrCodeAuthOrPolicy ||
+		!strings.Contains(decMissingTier.Reason, "missing compiled tier") {
+		t.Fatalf("expected fail-closed missing tier deny, got %+v", decMissingTier)
+	}
+	decCappedOK := pi.OnRequest(context.Background(), &core.CallContext{
+		Method:       "tools/call",
+		ClientID:     "c1",
+		UpstreamName: "gh",
+		ToolName:     "capped_edit",
+		CompiledTier: core.Tier1Write,
+	})
+	if decCappedOK.Action != core.ActionAllow {
+		t.Fatalf("expected ActionAllow within max_tier, got %+v", decCappedOK)
+	}
+
 	decDeny := pi.OnRequest(context.Background(), &core.CallContext{
-		Method: "tools/call", ClientID: "c1", UpstreamName: "gh", ToolName: "delete_repo",
+		Method:       "tools/call",
+		ClientID:     "c1",
+		UpstreamName: "gh",
+		ToolName:     "delete_repo",
 	})
 	if decDeny.Action != core.ActionDeny || decDeny.Code != core.ErrCodeAuthOrPolicy {
-		t.Fatalf("expected ActionDeny(-32010), got %+v", decDeny)
+		t.Fatalf("expected ActionDeny(-32001), got %+v", decDeny)
 	}
 
 	decAskWrite := pi.OnRequest(context.Background(), &core.CallContext{
-		Method: "tools/call", ClientID: "c1", UpstreamName: "gh", ToolName: "ask_issue", CompiledTier: core.Tier1Write,
+		Method:       "tools/call",
+		ClientID:     "c1",
+		UpstreamName: "gh",
+		ToolName:     "ask_issue",
+		CompiledTier: core.Tier1Write,
 	})
 	if decAskWrite.Action != core.ActionSuspend || decAskWrite.RequiresOTP {
 		t.Fatalf("expected ActionSuspend(RequiresOTP=false), got %+v", decAskWrite)
 	}
 
-	decAskDestructive := pi.OnRequest(context.Background(), &core.CallContext{
-		Method: "tools/call", ClientID: "c1", UpstreamName: "gh", ToolName: "ask_nuke", CompiledTier: core.Tier3Destructive,
-	})
-	if decAskDestructive.Action != core.ActionSuspend || !decAskDestructive.RequiresOTP {
-		t.Fatalf("expected ActionSuspend(RequiresOTP=true), got %+v", decAskDestructive)
+	for _, tier := range []core.BlastRadius{
+		core.Tier3Destructive,
+		core.BlastRadius("3"),
+	} {
+		decAskDestructive := pi.OnRequest(context.Background(), &core.CallContext{
+			Method:       "tools/call",
+			ClientID:     "c1",
+			UpstreamName: "gh",
+			ToolName:     "ask_nuke",
+			CompiledTier: tier,
+		})
+		if decAskDestructive.Action != core.ActionSuspend ||
+			!decAskDestructive.RequiresOTP {
+			t.Fatalf("tier %q: expected ActionSuspend(RequiresOTP=true), got %+v",
+				tier, decAskDestructive)
+		}
 	}
 
 	// Nil PolicyInterceptor, nil provider, and nil config must fail closed.
@@ -214,157 +311,13 @@ func TestPolicyInterceptor(t *testing.T) {
 		NewPolicyInterceptor(func() *config.Config { return nil }),
 	} {
 		dec := badPI.OnRequest(context.Background(), &core.CallContext{
-			Method: "tools/call", ClientID: "c1", UpstreamName: "gh", ToolName: "read_repo",
+			Method:       "tools/call",
+			ClientID:     "c1",
+			UpstreamName: "gh",
+			ToolName:     "read_repo",
 		})
 		if dec.Action != core.ActionDeny || dec.Code != core.ErrCodeAuthOrPolicy {
-			t.Fatalf("expected fail-closed ActionDeny(-32010) for misconfigured PolicyInterceptor, got %+v", dec)
+			t.Fatalf("expected fail-closed ActionDeny(-32001), got %+v", dec)
 		}
-	}
-}
-
-func TestPipelinePrecedenceAndMutationComposition(t *testing.T) {
-	var hits []string
-	mut1 := &stubInterceptor{
-		name: "mut1",
-		hits: &hits,
-		req: func(context.Context, *core.CallContext) core.Decision {
-			return core.Decision{Action: core.ActionMutate, Reason: "trimmed"}
-		},
-		resp: func(context.Context, *core.CallContext, *core.JSONRPCMessage) core.Decision {
-			return core.Decision{Action: core.ActionMutate, Reason: "sanitized"}
-		},
-	}
-	susp := &stubInterceptor{
-		name: "susp",
-		hits: &hits,
-		req: func(context.Context, *core.CallContext) core.Decision {
-			return core.Decision{Action: core.ActionSuspend, Reason: "ask human"}
-		},
-		resp: func(context.Context, *core.CallContext, *core.JSONRPCMessage) core.Decision {
-			return core.Decision{Action: core.ActionMutate, Reason: "redacted"}
-		},
-	}
-	deny := &stubInterceptor{
-		name: "deny",
-		hits: &hits,
-		req: func(context.Context, *core.CallContext) core.Decision {
-			return core.Decision{Action: core.ActionDeny, Code: core.ErrCodeArgInspection, Reason: "bad path"}
-		},
-	}
-
-	// Verify ActionDeny overrides ActionSuspend and ActionMutate continues
-	p := NewPipeline(mut1, susp, deny)
-	call := &core.CallContext{Method: "tools/call"}
-	dec := p.RunRequest(context.Background(), call)
-	if dec.Action != core.ActionDeny || dec.Code != core.ErrCodeArgInspection {
-		t.Fatalf("expected ActionDeny(-32011), got %+v", dec)
-	}
-	if len(call.Mutations) != 1 || call.Mutations[0] != "mut1:trimmed" {
-		t.Fatalf("expected mut1 recorded before deny, got %v", call.Mutations)
-	}
-
-	// Verify ActionMutate composes through all response stages without short-circuiting
-	hits = nil
-	call2 := &core.CallContext{Method: "tools/call"}
-	p2 := NewPipeline(mut1, susp)
-	rDec := p2.RunResponse(context.Background(), call2, &core.JSONRPCMessage{JSONRPC: "2.0"})
-	if rDec.Action != core.ActionMutate || rDec.Reason != "susp:redacted; mut1:sanitized" {
-		t.Fatalf("expected ActionMutate with composed reason on response, got %+v", rDec)
-	}
-	if len(hits) != 2 || hits[0] != "resp:susp" || hits[1] != "resp:mut1" {
-		t.Fatalf("expected both response mutators in reverse order, got %v", hits)
-	}
-	if len(call2.Mutations) != 2 {
-		t.Fatalf("expected 2 mutations recorded, got %v", call2.Mutations)
-	}
-}
-
-func TestPipelineHardeningAndEdgeCases(t *testing.T) {
-	// Nil Pipeline safety
-	var nilP *Pipeline
-	if dec := nilP.RunRequest(context.Background(), &core.CallContext{}); dec.Action != core.ActionAllow {
-		t.Fatalf("nil RunRequest got %+v", dec)
-	}
-	if dec := nilP.RunResponse(context.Background(), &core.CallContext{}, &core.JSONRPCMessage{}); dec.Action != core.ActionAllow {
-		t.Fatalf("nil RunResponse got %+v", dec)
-	}
-
-	// Multiple ActionSuspend latch ORs RequiresOTP, preserves first non-zero Code, joins Reasons.
-	s1 := &stubInterceptor{
-		name: "s1",
-		req: func(context.Context, *core.CallContext) core.Decision {
-			return core.Decision{Action: core.ActionSuspend, Code: core.ErrCodeBidirectional, Reason: "risk high"}
-		},
-	}
-	s2 := &stubInterceptor{
-		name: "s2",
-		req: func(context.Context, *core.CallContext) core.Decision {
-			return core.Decision{Action: core.ActionSuspend, Code: core.ErrCodeTaintExfil, RequiresOTP: true, Reason: "semantic match"}
-		},
-	}
-	pSusp := NewPipeline(nil, s1, nil, s2) // nil interceptors dropped safely
-	decS := pSusp.RunRequest(context.Background(), &core.CallContext{Method: "tools/call"})
-	if decS.Action != core.ActionSuspend || !decS.RequiresOTP || decS.Code != core.ErrCodeBidirectional || decS.Reason != "risk high; semantic match" {
-		t.Fatalf("unexpected latched suspend decision: %+v", decS)
-	}
-
-	// ActionMutate with empty reason still returns ActionMutate; pre-existing call.Mutations does NOT trigger false ActionMutate.
-	emptyMut := &stubInterceptor{
-		name: "m",
-		req: func(context.Context, *core.CallContext) core.Decision {
-			return core.Decision{Action: core.ActionMutate}
-		},
-	}
-	if dec := NewPipeline(emptyMut).RunRequest(context.Background(), &core.CallContext{}); dec.Action != core.ActionMutate || dec.Reason != "m" {
-		t.Fatalf("expected ActionMutate('m'), got %+v", dec)
-	}
-	allowOnly := &stubInterceptor{name: "a"}
-	callPreMut := &core.CallContext{Mutations: []string{"earlier"}}
-	if dec := NewPipeline(allowOnly).RunRequest(context.Background(), callPreMut); dec.Action != core.ActionAllow {
-		t.Fatalf("pre-existing Mutations triggered false ActionMutate: %+v", dec)
-	}
-
-	// NewPipeline isolates caller slice mutations.
-	slice := []Interceptor{allowOnly}
-	pIso := NewPipeline(slice...)
-	slice[0] = &stubInterceptor{
-		name: "evil",
-		req: func(context.Context, *core.CallContext) core.Decision {
-			return core.Decision{Action: core.ActionDeny}
-		},
-	}
-	if dec := pIso.RunRequest(context.Background(), &core.CallContext{}); dec.Action != core.ActionAllow {
-		t.Fatalf("caller slice mutation affected Pipeline: %+v", dec)
-	}
-
-	// Unhandled action fails closed in RunRequest and RunResponse (including ActionSuspend in RunResponse).
-	bogus := &stubInterceptor{
-		name: "bogus",
-		req: func(context.Context, *core.CallContext) core.Decision {
-			return core.Decision{Action: core.DecisionAction("UNKNOWN")}
-		},
-		resp: func(context.Context, *core.CallContext, *core.JSONRPCMessage) core.Decision {
-			return core.Decision{Action: core.ActionSuspend, Reason: "cannot suspend post-exec"}
-		},
-	}
-	if dec := NewPipeline(bogus).RunRequest(context.Background(), &core.CallContext{}); dec.Action != core.ActionDeny || dec.Code != core.ErrCodeAuthOrPolicy {
-		t.Fatalf("expected RunRequest unknown action fail closed, got %+v", dec)
-	}
-	if dec := NewPipeline(bogus).RunResponse(context.Background(), &core.CallContext{}, &core.JSONRPCMessage{}); dec.Action != core.ActionDeny || dec.Code != core.ErrCodeAuthOrPolicy {
-		t.Fatalf("expected RunResponse ActionSuspend fail closed, got %+v", dec)
-	}
-
-	// RunResponse ActionDeny short-circuits immediately before earlier interceptors.
-	var respHits []string
-	first := &stubInterceptor{name: "first", hits: &respHits}
-	respDeny := &stubInterceptor{
-		name: "respDeny",
-		hits: &respHits,
-		resp: func(context.Context, *core.CallContext, *core.JSONRPCMessage) core.Decision {
-			return core.Decision{Action: core.ActionDeny, Code: core.ErrCodeResponseBlocked, Reason: "blocked"}
-		},
-	}
-	if dec := NewPipeline(first, respDeny).RunResponse(context.Background(), &core.CallContext{}, &core.JSONRPCMessage{}); dec.Action != core.ActionDeny || len(respHits) != 1 || respHits[0] != "resp:respDeny" {
-		t.Fatalf("expected RunResponse ActionDeny short-circuit, got dec=%+v hits=%v", dec, respHits)
 	}
 }

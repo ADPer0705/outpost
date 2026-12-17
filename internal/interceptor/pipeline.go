@@ -9,6 +9,8 @@ import (
 	"github.com/ADPer0705/outpost/internal/core"
 )
 
+// === Contracts ===============================================================
+
 // Interceptor defines a pluggable pre-execution and post-execution security
 // stage evaluated by [Pipeline].
 //
@@ -23,7 +25,11 @@ type Interceptor interface {
 	OnRequest(ctx context.Context, call *core.CallContext) core.Decision
 	// OnResponse inspects or mutates an outbound upstream response in reverse
 	// pipeline order.
-	OnResponse(ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision
+	OnResponse(
+		ctx context.Context,
+		call *core.CallContext,
+		resp *core.JSONRPCMessage,
+	) core.Decision
 }
 
 // RequestCommitter is an optional interface implemented by interceptors that
@@ -40,6 +46,8 @@ type RequestCommitter interface {
 // pipeline stages so `SIGHUP` / `outpost reload` updates take effect live.
 type ConfigProvider func() *config.Config
 
+// === Pipeline ================================================================
+
 // Pipeline orchestrates an ordered slice of [Interceptor] stages in forward
 // order on requests ([Pipeline.RunRequest]) and reverse onion order on
 // responses ([Pipeline.RunResponse]).
@@ -52,9 +60,9 @@ type Pipeline struct {
 }
 
 // NewPipeline constructs a [Pipeline] executing interceptors in the provided
-// order on [Pipeline.RunRequest] and in reverse order on [Pipeline.RunResponse],
-// filtering out any nil entries and isolating the internal slice from caller
-// mutations.
+// order on [Pipeline.RunRequest] and in reverse order on
+// [Pipeline.RunResponse], filtering out any nil entries and isolating the
+// internal slice from caller mutations.
 //
 // Called by `internal/daemon.New` and unit tests across `discovery`, `ingress`,
 // and `multiplexer`.
@@ -99,10 +107,7 @@ func (p *Pipeline) RunRequest(ctx context.Context, call *core.CallContext) core.
 			return dec
 		case core.ActionMutate:
 			mutated = true
-			entry := ic.Name()
-			if dec.Reason != "" {
-				entry += ":" + dec.Reason
-			}
+			entry := formatMutation(ic, dec.Reason)
 			if call != nil {
 				call.Mutations = append(call.Mutations, entry)
 			}
@@ -122,7 +127,11 @@ func (p *Pipeline) RunRequest(ctx context.Context, call *core.CallContext) core.
 			return core.Decision{
 				Action: core.ActionDeny,
 				Code:   core.ErrCodeAuthOrPolicy,
-				Reason: fmt.Sprintf("unhandled interceptor action %q from %s", dec.Action, ic.Name()),
+				Reason: fmt.Sprintf(
+					"unhandled interceptor action %q from %s",
+					dec.Action,
+					stageName(ic),
+				),
 			}
 		}
 	}
@@ -133,7 +142,10 @@ func (p *Pipeline) RunRequest(ctx context.Context, call *core.CallContext) core.
 		return suspendDec
 	}
 	if mutated {
-		return core.Decision{Action: core.ActionMutate, Reason: strings.Join(mutatedMsgs, "; ")}
+		return core.Decision{
+			Action: core.ActionMutate,
+			Reason: strings.Join(mutatedMsgs, "; "),
+		}
 	}
 	return core.Decision{Action: core.ActionAllow}
 }
@@ -161,7 +173,11 @@ func (p *Pipeline) CommitRequest(call *core.CallContext) {
 //
 // Called by `internal/multiplexer` after an upstream returns a response.
 // Returns [core.ActionAllow] on a nil receiver.
-func (p *Pipeline) RunResponse(ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
+func (p *Pipeline) RunResponse(
+	ctx context.Context,
+	call *core.CallContext,
+	resp *core.JSONRPCMessage,
+) core.Decision {
 	if p == nil {
 		return core.Decision{Action: core.ActionAllow}
 	}
@@ -179,10 +195,7 @@ func (p *Pipeline) RunResponse(ctx context.Context, call *core.CallContext, resp
 			return dec
 		case core.ActionMutate:
 			mutated = true
-			entry := ic.Name()
-			if dec.Reason != "" {
-				entry += ":" + dec.Reason
-			}
+			entry := formatMutation(ic, dec.Reason)
 			if call != nil {
 				call.Mutations = append(call.Mutations, entry)
 			}
@@ -191,77 +204,43 @@ func (p *Pipeline) RunResponse(ctx context.Context, call *core.CallContext, resp
 			return core.Decision{
 				Action: core.ActionDeny,
 				Code:   core.ErrCodeAuthOrPolicy,
-				Reason: fmt.Sprintf("unhandled response interceptor action %q from %s", dec.Action, ic.Name()),
+				Reason: fmt.Sprintf(
+					"unhandled response interceptor action %q from %s",
+					dec.Action,
+					stageName(ic),
+				),
 			}
 		}
 	}
 	if mutated {
-		return core.Decision{Action: core.ActionMutate, Reason: strings.Join(mutatedMsgs, "; ")}
-	}
-	return core.Decision{Action: core.ActionAllow}
-}
-
-// PolicyInterceptor enforces per-client tool authorization rules and `max_tier`
-// limits on `tools/call` requests via [EvaluatePolicyWithTier].
-//
-// Constructed via [NewPolicyInterceptor] and placed second in [Pipeline] by
-// `internal/daemon` (after rate limiting and before argument inspection).
-type PolicyInterceptor struct {
-	getConfig ConfigProvider
-}
-
-// NewPolicyInterceptor returns a [PolicyInterceptor] that reads live policy
-// profiles and client mappings from getConfig on each request.
-//
-// Called by `internal/daemon.New` and multiplexer/ingress tests.
-func NewPolicyInterceptor(getConfig ConfigProvider) *PolicyInterceptor {
-	return &PolicyInterceptor{getConfig: getConfig}
-}
-
-// Name returns `"policy"`, the interceptor stage identifier.
-func (p *PolicyInterceptor) Name() string {
-	return "policy"
-}
-
-// OnRequest authorizes `tools/call` requests against the calling client's
-// [config.PolicyProfile] and compiled [core.BlastRadius], returning
-// [core.ActionDeny] ([core.ErrCodeAuthOrPolicy]) on denied calls or missing
-// policy config, [core.ActionSuspend] (`RequiresOTP` true for
-// [core.Tier3Destructive]) on `"ask"` rules, or [core.ActionAllow] on allowed
-// calls, nil calls, and non-`tools/call` methods.
-func (p *PolicyInterceptor) OnRequest(_ context.Context, call *core.CallContext) core.Decision {
-	if call == nil || call.Method != "tools/call" {
-		return core.Decision{Action: core.ActionAllow}
-	}
-	if p == nil || p.getConfig == nil {
 		return core.Decision{
-			Action: core.ActionDeny,
-			Reason: "policy interceptor misconfigured (failing closed)",
-			Code:   core.ErrCodeAuthOrPolicy,
-		}
-	}
-
-	cfg := p.getConfig()
-	res := EvaluatePolicyWithTier(cfg, call.ClientID, call.UpstreamName, call.ToolName, call.CompiledTier)
-	if !res.Allowed {
-		return core.Decision{
-			Action: core.ActionDeny,
-			Reason: res.Reason,
-			Code:   core.ErrCodeAuthOrPolicy,
-		}
-	}
-	if res.Action == "ask" {
-		return core.Decision{
-			Action:      core.ActionSuspend,
-			Reason:      res.Reason,
-			RequiresOTP: call.CompiledTier == core.Tier3Destructive,
+			Action: core.ActionMutate,
+			Reason: strings.Join(mutatedMsgs, "; "),
 		}
 	}
 	return core.Decision{Action: core.ActionAllow}
 }
 
-// OnResponse is a no-op for [PolicyInterceptor] and always returns
-// [core.ActionAllow].
-func (p *PolicyInterceptor) OnResponse(_ context.Context, _ *core.CallContext, _ *core.JSONRPCMessage) core.Decision {
-	return core.Decision{Action: core.ActionAllow}
+// === Helpers =================================================================
+
+// stageName returns ic.Name() trimmed of whitespace, falling back to "unknown"
+// when ic is nil or has an empty name.
+func stageName(ic Interceptor) string {
+	if ic == nil {
+		return "unknown"
+	}
+	if name := strings.TrimSpace(ic.Name()); name != "" {
+		return name
+	}
+	return "unknown"
+}
+
+// formatMutation builds the "<stage>" or "<stage>:<reason>" mutation log entry
+// recorded on [core.CallContext.Mutations] and joined into decision reasons.
+func formatMutation(ic Interceptor, reason string) string {
+	entry := stageName(ic)
+	if reason != "" {
+		entry += ":" + reason
+	}
+	return entry
 }

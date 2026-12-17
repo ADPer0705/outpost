@@ -13,10 +13,10 @@
 //     sessionFSM -> dlpRedactor -> sanitizer`).
 //   - `internal/multiplexer`: executes `Pipeline.RunRequest` before forwarding
 //     a tool call to an upstream (handing [core.ActionSuspend] off to
-//     `internal/hitl`), executes `Pipeline.RunResponse` in reverse order on the
-//     upstream reply, and calls [EvaluatePolicyWithTier] during `tools/list`
+//     `internal/hitl`), executes `Pipeline.RunResponse` in reverse order on
+//     upstream replies, and calls [EvaluatePolicyWithTier] during `tools/list`
 //     to hide denied tools from clients.
-//   - `internal/ingress`: reuses [ConfigProvider] for live HTTP server settings.
+//   - `internal/ingress`: reuses [ConfigProvider] for live HTTP server config.
 //   - `internal/cli`: `outpost policy check` calls [EvaluatePolicy] to dry-run
 //     client/upstream/tool authorization rules offline from `outpost.yaml`.
 //
@@ -28,10 +28,11 @@
 //   - Any unhandled action: fails closed immediately with [core.ActionDeny]
 //     ([core.ErrCodeAuthOrPolicy]).
 //   - [core.ActionSuspend]: latches the suspension (OR-ing `RequiresOTP`,
-//     preserving the first non-zero `Code`, and joining reasons) while continuing
-//     to run remaining deterministic validators so a later [core.ActionDeny]
+//     preserving the first non-zero `Code`, and joining reasons) while
+//     remaining deterministic validators run so a later [core.ActionDeny]
 //     always overrides an interactive HITL prompt.
-//   - [core.ActionMutate]: records `<name>` (or `<name>:<reason>`) and continues.
+//   - [core.ActionMutate]: records `<name>` (or `<name>:<reason>`) and
+//     continues.
 //   - [core.ActionAllow] (or empty action): passes through to the next stage.
 //
 // [Pipeline.RunResponse] evaluates interceptors in reverse registration order
@@ -46,9 +47,11 @@
 // [config.ClientConfig.PolicyProfile], scans `profile.Rules` in order using
 // rune-based `*`/`?` glob matching (where `*` matches `/` as well) on
 // `Upstream` and `Tools`, enforces optional `MaxTier` caps against the tool's
-// compiled [core.BlastRadius] (failing closed on nil config, missing/undefined
-// profiles, or invalid `max_tier`/`compiledTier` values), and falls back to
-// `profile.Default` (defaulting to `"deny"` when unrecognized).
-// [PolicyInterceptor] translates `"ask"` rules into [core.ActionSuspend],
-// setting `RequiresOTP` when `call.CompiledTier == core.Tier3Destructive`.
+// compiled [core.BlastRadius] (failing closed on nil config, empty targets,
+// missing/undefined profiles, or invalid `max_tier`/`compiledTier` values),
+// and falls back to `profile.Default` (defaulting to `"deny"` when
+// unrecognized). [PolicyInterceptor] translates `"ask"` rules into
+// [core.ActionSuspend] (setting `RequiresOTP` when compiled as
+// [core.Tier3Destructive]) and fails closed at runtime if a matched `max_tier`
+// rule lacks a compiled tier.
 package interceptor
