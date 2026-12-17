@@ -20,6 +20,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// =============================================================================
+// Controller contract & server types
+// =============================================================================
+
+// maxControlBodyBytes bounds JSON control-plane POST request payloads (64 KiB).
 const maxControlBodyBytes = 64 * 1024
 
 // Controller defines the daemon operations exposed by [Server] over the local
@@ -29,36 +34,36 @@ const maxControlBodyBytes = 64 * 1024
 // handlers invoke Controller methods from concurrent request goroutines,
 // implementations must be safe for concurrent use.
 type Controller interface {
-	// Status returns the daemon's current metadata and supervised upstream snapshots.
+	// Status returns daemon metadata and supervised upstream snapshots.
 	Status() DaemonStatus
-	// Upstreams returns current status snapshots for all configured upstreams.
+	// Upstreams returns status snapshots for all configured upstreams.
 	Upstreams() []UpstreamStatus
-	// StartUpstream starts the named upstream server, respecting ctx during launch.
+	// StartUpstream starts the named upstream, respecting ctx during launch.
 	StartUpstream(ctx context.Context, name string) error
 	// StopUpstream stops the named upstream server.
 	StopUpstream(name string) error
 	// RestartUpstream stops and restarts the named upstream server.
 	RestartUpstream(ctx context.Context, name string) error
-	// Reload reloads configuration and runtime secrets without dropping active listeners.
+	// Reload reloads config and runtime secrets without dropping listeners.
 	Reload() error
-	// SubscribeAudit returns up to lines recent buffered audit events, a live
-	// stream channel for subsequent events, and an idempotent unsubscribe callback.
+	// SubscribeAudit returns up to lines recent audit events, a live stream
+	// channel for subsequent events, and an idempotent unsubscribe callback.
 	SubscribeAudit(lines int) ([]audit.Event, <-chan audit.Event, func())
 	// ListTOFU returns all recorded TOFU tool pins, or nil/empty if disabled.
 	ListTOFU() []TOFUPin
-	// ApproveTOFU promotes a quarantined pin identified by qualifiedTool ("<upstream>__<tool>").
+	// ApproveTOFU promotes a quarantined pin ("<upstream>__<tool>").
 	ApproveTOFU(qualifiedTool string) error
-	// RevokeTOFU manually quarantines a pin identified by qualifiedTool ("<upstream>__<tool>").
+	// RevokeTOFU manually quarantines a pin ("<upstream>__<tool>").
 	RevokeTOFU(qualifiedTool string) error
-	// ResetTOFU deletes TOFU pins for upstream, or all pins when upstream is empty.
+	// ResetTOFU deletes TOFU pins for upstream, or all pins when empty.
 	ResetTOFU(upstream string) error
-	// ListApprovals returns currently suspended HITL tool calls awaiting an operator decision.
+	// ListApprovals returns suspended HITL tool calls awaiting approval.
 	ListApprovals() []PendingApprovalView
-	// DecideApproval resolves a pending HITL approval request by ID, verifying otp when required.
+	// DecideApproval resolves a pending HITL request by ID and optional OTP.
 	DecideApproval(id string, approve bool, otp, reason string) error
-	// ListSessions returns snapshots of active client sessions and their risk/taint state.
+	// ListSessions returns snapshots of active sessions and taint/risk state.
 	ListSessions() []SessionView
-	// ResetSession clears risk and taint state for the matching session ID or session key.
+	// ResetSession clears risk and taint state for session id or key.
 	ResetSession(id string) error
 }
 
@@ -79,6 +84,10 @@ type Server struct {
 	shutdownCh   chan struct{}
 	serveDone    chan struct{}
 }
+
+// =============================================================================
+// Server lifecycle
+// =============================================================================
 
 // NewServer constructs a [Server] bound to socketPath and backed by ctrl,
 // registering all `/v1/*` control plane HTTP handlers on an isolated
@@ -119,7 +128,7 @@ func NewServer(socketPath string, ctrl Controller) *Server {
 // ownership and `0o700` permissions, inspects any existing path with `os.Lstat`
 // so non-socket files or symlinks are never deleted, probes any existing socket
 // with a 200ms Unix dial to detect a live daemon, removes stale sockets, binds
-// `socketPath` with permissions `0o600`, enforces `SO_PEERCRED` peer UID checks,
+// `socketPath` with mode `0o600`, enforces `SO_PEERCRED` peer UID checks,
 // and serves HTTP requests in a background goroutine.
 //
 // Called by `internal/daemon.Daemon.Run`.
@@ -153,10 +162,14 @@ func (s *Server) Start() error {
 
 	if info, err := os.Lstat(s.socketPath); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
-			return fmt.Errorf("socket path %s already exists and is not a unix socket", s.socketPath)
+			return fmt.Errorf(
+				"socket path %s already exists and is not a unix socket",
+				s.socketPath,
+			)
 		}
-		// Check if another daemon is already listening on this socket.
-		if conn, dialErr := net.DialTimeout("unix", s.socketPath, 200*time.Millisecond); dialErr == nil {
+		// Avoid clobbering a live daemon already listening on this socket.
+		conn, dialErr := net.DialTimeout("unix", s.socketPath, 200*time.Millisecond)
+		if dialErr == nil {
 			_ = conn.Close()
 			return fmt.Errorf("another outpost daemon is already listening on %s", s.socketPath)
 		}
@@ -193,11 +206,11 @@ func (s *Server) Start() error {
 
 // Shutdown signals active streaming handlers (`GET /v1/audit/tail?follow=true`)
 // to exit, gracefully shuts down the HTTP server using ctx, waits for the
-// serve loop to finish (bounded by ctx), and removes the Unix socket file only
-// if this [Server] instance started and bound it.
+// serve loop to finish (bounded by ctx), and unlinks the Unix socket once if
+// this [Server] bound it.
 //
 // Called by `internal/daemon.Daemon.Run` during daemon shutdown. Safe to call
-// on a nil receiver or before [Server.Start] succeeds.
+// on a nil receiver, multiple times, or before [Server.Start] succeeds.
 func (s *Server) Shutdown(ctx context.Context) error {
 	if s == nil {
 		return nil
@@ -214,11 +227,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 	s.mu.Lock()
 	started := s.started
+	alreadyStopped := s.stopped
 	serveDone := s.serveDone
 	s.stopped = true
 	s.mu.Unlock()
 
-	if !started {
+	if !started || alreadyStopped {
 		return nil
 	}
 
@@ -233,6 +247,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return err
 }
 
+// =============================================================================
+// HTTP handlers
+// =============================================================================
+
+// handleStatus serves `GET /v1/status` with normalized [DaemonStatus] JSON.
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.ctrl.Status()
 	if st.Upstreams == nil {
@@ -241,6 +260,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+// handleUpstreams serves `GET /v1/upstreams` with non-nil slice JSON.
 func (s *Server) handleUpstreams(w http.ResponseWriter, r *http.Request) {
 	list := s.ctrl.Upstreams()
 	if list == nil {
@@ -249,8 +269,14 @@ func (s *Server) handleUpstreams(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// handleUpstreamAction serves `POST /v1/upstreams/{name}/{action}` for
+// `start`, `stop`, and `restart`.
 func (s *Server) handleUpstreamAction(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	if strings.TrimSpace(name) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "upstream name is required"})
+		return
+	}
 	action := r.PathValue("action")
 
 	var err error
@@ -270,9 +296,14 @@ func (s *Server) handleUpstreamAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "upstream": name, "action": action})
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":   "ok",
+		"upstream": name,
+		"action":   action,
+	})
 }
 
+// handleReload serves `POST /v1/reload` and returns HTTP 500 if reload fails.
 func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
 	if err := s.ctrl.Reload(); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -281,17 +312,41 @@ func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reloaded"})
 }
 
+// handleAuditTail serves `GET /v1/audit/tail` as an `application/x-ndjson`
+// historical tail and optional live follow stream.
 func (s *Server) handleAuditTail(w http.ResponseWriter, r *http.Request) {
 	lines := 20
 	if rawLines := r.URL.Query().Get("lines"); rawLines != "" {
 		parsed, err := strconv.Atoi(rawLines)
 		if err != nil || parsed < 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid lines parameter"})
+			writeJSON(
+				w,
+				http.StatusBadRequest,
+				map[string]string{"error": "invalid lines parameter"},
+			)
 			return
 		}
 		lines = parsed
 	}
-	follow := r.URL.Query().Get("follow") == "true" || r.URL.Query().Get("follow") == "1"
+	follow := false
+	if rawFollow := r.URL.Query().Get("follow"); rawFollow != "" {
+		parsed, err := strconv.ParseBool(rawFollow)
+		if err != nil {
+			writeJSON(
+				w,
+				http.StatusBadRequest,
+				map[string]string{"error": "invalid follow parameter"},
+			)
+			return
+		}
+		follow = parsed
+	}
+
+	select {
+	case <-s.shutdownCh:
+		return
+	default:
+	}
 
 	history, stream, unsub := s.ctrl.SubscribeAudit(lines)
 	if unsub != nil {
@@ -334,6 +389,7 @@ func (s *Server) handleAuditTail(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleListTOFU serves `GET /v1/tofu` with normalized `[]TOFUPin` JSON.
 func (s *Server) handleListTOFU(w http.ResponseWriter, r *http.Request) {
 	pins := s.ctrl.ListTOFU()
 	if pins == nil {
@@ -342,12 +398,15 @@ func (s *Server) handleListTOFU(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, pins)
 }
 
+// handleTOFUAction serves `POST /v1/tofu/{action}` (`approve`, `revoke`,
+// `reset`).
 func (s *Server) handleTOFUAction(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
 	switch action {
 	case "approve", "revoke", "reset":
 	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown tofu action: " + action})
+		msg := "unknown tofu action: " + action
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
 	}
 
@@ -381,6 +440,7 @@ func (s *Server) handleTOFUAction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "action": action})
 }
 
+// handleListApprovals serves `GET /v1/approvals` with normalized slice JSON.
 func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 	list := s.ctrl.ListApprovals()
 	if list == nil {
@@ -389,8 +449,13 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// handleDecideApproval serves `POST /v1/approvals/{id}/decide`.
 func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if strings.TrimSpace(id) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "approval id is required"})
+		return
+	}
 	var req ApprovalDecisionRequest
 	if status, msg := decodeJSONBody(w, r, &req, false); status != 0 {
 		writeJSON(w, status, map[string]string{"error": msg})
@@ -400,9 +465,14 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "decided", "id": id, "approve": req.Approve})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "decided",
+		"id":      id,
+		"approve": req.Approve,
+	})
 }
 
+// handleListSessions serves `GET /v1/sessions` with normalized slice JSON.
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	list := s.ctrl.ListSessions()
 	if list == nil {
@@ -411,8 +481,13 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// handleResetSession serves `POST /v1/sessions/{id}/reset`.
 func (s *Server) handleResetSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if strings.TrimSpace(id) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "session id is required"})
+		return
+	}
 	if err := s.ctrl.ResetSession(id); err != nil {
 		status := http.StatusNotFound
 		if strings.Contains(strings.ToLower(err.Error()), "unavailable") {
@@ -424,7 +499,24 @@ func (s *Server) handleResetSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reset", "session_id": id})
 }
 
-func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, allowEmpty bool) (int, string) {
+// =============================================================================
+// Request/response & socket helpers
+// =============================================================================
+
+// decodeJSONBody decodes one bounded JSON object from r.Body, returning an HTTP
+// status and message on nil/empty, malformed, trailing, or oversized payloads.
+func decodeJSONBody(
+	w http.ResponseWriter,
+	r *http.Request,
+	dst any,
+	allowEmpty bool,
+) (int, string) {
+	if r.Body == nil {
+		if allowEmpty {
+			return 0, ""
+		}
+		return http.StatusBadRequest, "invalid request body"
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxControlBodyBytes)
 	dec := json.NewDecoder(r.Body)
 	err := dec.Decode(dst)
@@ -449,6 +541,7 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, allowEmpty 
 	return http.StatusBadRequest, "invalid request body"
 }
 
+// writeJSON encodes payload as unescaped JSON with status onto w.
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -457,6 +550,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = enc.Encode(payload)
 }
 
+// validateSocketDir ensures dir is a UID-owned directory with 0o700 mode.
 func validateSocketDir(dir string) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -478,11 +572,15 @@ func validateSocketDir(dir string) error {
 	return nil
 }
 
+// peerCredListener wraps a Unix [net.Listener] to enforce `SO_PEERCRED` UID
+// equality on every accepted connection before handing it to `net/http`.
 type peerCredListener struct {
 	net.Listener
 	expectedUID uint32
 }
 
+// Accept accepts the next Unix connection matching expectedUID, closing any
+// unauthorized peer and continuing to accept valid clients.
 func (l *peerCredListener) Accept() (net.Conn, error) {
 	for {
 		conn, err := l.Listener.Accept()
@@ -497,6 +595,8 @@ func (l *peerCredListener) Accept() (net.Conn, error) {
 	}
 }
 
+// verifyPeerUID verifies via `SO_PEERCRED` that conn's peer UID matches
+// expectedUID.
 func verifyPeerUID(conn net.Conn, expectedUID uint32) error {
 	uc, ok := conn.(*net.UnixConn)
 	if !ok {

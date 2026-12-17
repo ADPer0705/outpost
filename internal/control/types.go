@@ -6,6 +6,10 @@ import (
 	"github.com/ADPer0705/outpost/internal/core"
 )
 
+// =============================================================================
+// Daemon & upstream views
+// =============================================================================
+
 // DaemonStatus summarizes the live state of a running Outpost proxy daemon and
 // all supervised upstream MCP servers.
 //
@@ -25,7 +29,8 @@ type DaemonStatus struct {
 //
 // Constructed by `internal/supervisor` (`Supervisor.Snapshot`), embedded in
 // [DaemonStatus], returned by [Controller.Upstreams] (`GET /v1/upstreams`),
-// and rendered by [Client.Upstreams] (`outpost upstream ls`) and `outpost status`.
+// and rendered by [Client.Upstreams] (`outpost upstream ls`) and
+// `outpost status`.
 type UpstreamStatus struct {
 	Name      string             `json:"name"`
 	Transport string             `json:"transport"`
@@ -38,6 +43,10 @@ type UpstreamStatus struct {
 	LastError     string     `json:"last_error,omitempty"`
 	LastHealthyAt *time.Time `json:"last_healthy_at,omitempty"`
 }
+
+// =============================================================================
+// Policy & TOFU types
+// =============================================================================
 
 // PolicyCheckResponse reports the outcome of evaluating a client's access
 // policy for a target upstream tool.
@@ -66,7 +75,7 @@ type TOFUPin struct {
 	Tool     string `json:"tool"`
 	// Status is the pin's trust state ("trusted" or "quarantined").
 	Status string `json:"status"`
-	// CanonicalHash is the hex SHA-256 digest of the canonicalized tool envelope.
+	// CanonicalHash is the hex SHA-256 digest of the canonicalized envelope.
 	CanonicalHash    string `json:"canonical_hash"`
 	Tier             string `json:"tier,omitempty"`
 	ExfilSink        bool   `json:"exfil_sink,omitempty"`
@@ -74,7 +83,8 @@ type TOFUPin struct {
 	QuarantineReason string `json:"quarantine_reason,omitempty"`
 }
 
-// TOFUActionRequest is the JSON request body accepted by `POST /v1/tofu/{action}`.
+// TOFUActionRequest is the JSON request body accepted by
+// `POST /v1/tofu/{action}`.
 //
 // Tool carries the qualified `"<upstream>__<tool>"` name for `approve` and
 // `revoke`; Upstream optionally scopes `reset` to a single upstream (empty
@@ -85,12 +95,16 @@ type TOFUActionRequest struct {
 	Upstream string `json:"upstream,omitempty"`
 }
 
+// =============================================================================
+// Approval & session types
+// =============================================================================
+
 // PendingApprovalView is the redacted control-plane snapshot of a suspended
 // Human-In-The-Loop (HITL) tool invocation awaiting operator approval.
 //
 // Constructed by `internal/hitl` (`Gate.WaitApproval` / `Gate.List`) and used
 // for desktop notifications, `GET /v1/approvals`, and [Client.ListApprovals]
-// (`outpost approvals ls`).
+// (`outpost approval ls`).
 type PendingApprovalView struct {
 	ID        string `json:"id"`
 	TraceID   string `json:"trace_id"`
@@ -98,7 +112,7 @@ type PendingApprovalView struct {
 	SessionID string `json:"session_id"`
 	Upstream  string `json:"upstream"`
 	Tool      string `json:"tool"`
-	// RedactedArgs holds DLP-scrubbed, truncated (max 1024 bytes) tool call arguments.
+	// RedactedArgs holds DLP-scrubbed, truncated (max 1024 B) arguments.
 	RedactedArgs string `json:"redacted_args,omitempty"`
 	Tier         string `json:"tier"`
 	Reason       string `json:"reason"`
@@ -111,7 +125,7 @@ type PendingApprovalView struct {
 
 // ApprovalDecisionRequest is the JSON request body for
 // `POST /v1/approvals/{id}/decide`, sent by [Client.DecideApproval] (`outpost
-// approve` and `outpost deny`).
+// approval allow` and `outpost approval deny`).
 type ApprovalDecisionRequest struct {
 	Approve bool   `json:"approve"`
 	OTP     string `json:"otp,omitempty"`
@@ -125,7 +139,7 @@ type ApprovalDecisionRequest struct {
 // snapshots, served by `GET /v1/sessions`, and consumed by
 // [Client.ListSessions] (`outpost session ls`).
 type SessionView struct {
-	// SessionKey is the composite internal key (for example "<clientID>:<sessionID>").
+	// SessionKey is the composite internal key ("<clientID>:<sessionID>").
 	SessionKey string `json:"session_key"`
 	ClientID   string `json:"client_id"`
 	// SessionID is the client-facing MCP session identifier.
