@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/ADPer0705/outpost/internal/config"
@@ -16,37 +18,32 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// openConfiguredVault loads [GlobalOpts].ConfigPath via [config.Load], expands
-// `Secrets.MasterKeyPath` and `Secrets.VaultPath` via [config.ExpandPath], and
-// opens the AES-256-GCM [secrets.Vault]. Used by [newSecretCmd] and
-// [newTOTPCmd].
-func openConfiguredVault() (*secrets.Vault, error) {
-	cfg, err := config.Load(GlobalOpts.ConfigPath)
-	if err != nil {
-		return nil, err
-	}
-	return secrets.OpenVault(
-		config.ExpandPath(cfg.Secrets.MasterKeyPath),
-		config.ExpandPath(cfg.Secrets.VaultPath),
-	)
-}
+// === Constants ===============================================================
+
+// maxSecretBytes bounds secret values read from CLI args, TTYs, and piped stdin
+// to 1 MiB so oversized inputs fail before encrypting into the vault.
+const maxSecretBytes = 1024 * 1024
+
+// === Commands ================================================================
 
 // newSecretCmd builds `outpost secret` (`set <name> [value]`, `ls`,
 // `rm <name>`), storing, listing, and deleting user entries in the AES-256-GCM
-// encrypted vault via [openConfiguredVault].
-//
-// `set` validates the secret name via [secrets.ValidateName] and rejects
-// [secrets.ReservedPrefix] keys (`__outpost_*`) before reading `cmd.InOrStdin()`,
-// masks terminal echo on interactive TTYs when `value` is omitted, and rejects
-// empty values. `ls` rejects positional arguments via [cobra.NoArgs].
-// Registered in [NewRootCmd].
+// encrypted vault via [openConfiguredVault]. Registered in [NewRootCmd].
 func newSecretCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "secret",
-		Short: "Manage encrypted secrets in the Outpost vault",
+		Use:     "secret",
+		GroupID: "access",
+		Short:   "Manage encrypted secrets in the Outpost vault",
 	}
+	cmd.AddCommand(newSecretSetCmd(), newSecretLsCmd(), newSecretRmCmd())
+	return cmd
+}
 
-	setCmd := &cobra.Command{
+// newSecretSetCmd builds `outpost secret set <name> [value]`, validating the
+// name before opening the vault and reading either the positional value or
+// stdin (masking TTY echo when interactive).
+func newSecretSetCmd() *cobra.Command {
+	return &cobra.Command{
 		Use:   "set <name> [value]",
 		Short: "Store an encrypted secret (reads from stdin if value is omitted)",
 		Args:  cobra.RangeArgs(1, 2),
@@ -56,38 +53,69 @@ func newSecretCmd() *cobra.Command {
 				return err
 			}
 
-			var val string
+			var (
+				val   string
+				vault *secrets.Vault
+				err   error
+			)
 			if len(args) == 2 {
-				cmd.PrintErrln("warning: passing secret values as CLI arguments exposes them in process listings and shell history; omit [value] to read from stdin")
 				val = args[1]
+				if val == "" {
+					return errors.New("secret value must not be empty")
+				}
+				if len(val) > maxSecretBytes {
+					return errors.New("secret value exceeds 1 MiB limit")
+				}
+				cmd.PrintErrln(
+					"warning: passing secret values as CLI arguments exposes them in " +
+						"process listings and shell history; omit [value] to read from stdin",
+				)
+				vault, err = openConfiguredVault()
+				if err != nil {
+					return err
+				}
 			} else {
-				var err error
+				vault, err = openConfiguredVault()
+				if err != nil {
+					return err
+				}
 				val, err = readSecretStdin(cmd)
 				if err != nil {
 					return err
 				}
-			}
-			if val == "" {
-				return errors.New("secret value must not be empty")
+				if val == "" {
+					return errors.New("secret value must not be empty")
+				}
 			}
 
-			vault, err := openConfiguredVault()
-			if err != nil {
-				return err
-			}
 			if err := vault.Set(name, val); err != nil {
 				return err
 			}
 
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "stored", "name": name, "ref": "secret://" + name})
+				return printJSONTo(cmd.OutOrStdout(), map[string]string{
+					"status": "stored",
+					"name":   name,
+					"ref":    secrets.SecretPrefix + name,
+				})
 			}
-			cmd.Printf("Stored secret %q (reference as secret://%s)\n", name, name)
-			return nil
+			_, err = fmt.Fprintf(
+				cmd.OutOrStdout(),
+				"Stored secret %q (reference as %s%s)\n",
+				name,
+				secrets.SecretPrefix,
+				name,
+			)
+			return err
 		},
 	}
+}
 
-	lsCmd := &cobra.Command{
+// newSecretLsCmd builds `outpost secret ls`, printing user-managed secret names
+// from the configured vault while hiding internal [secrets.ReservedPrefix]
+// entries.
+func newSecretLsCmd() *cobra.Command {
+	return &cobra.Command{
 		Use:   "ls",
 		Short: "List stored secret names",
 		Args:  cobra.NoArgs,
@@ -106,24 +134,24 @@ func newSecretCmd() *cobra.Command {
 					visible = append(visible, k)
 				}
 			}
+			slices.Sort(visible)
+
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]any{"secrets": visible})
 			}
-			if len(visible) == 0 {
-				cmd.Println("No secrets stored.")
-				return nil
-			}
-			for _, k := range visible {
-				cmd.Printf("%s\t(secret://%s)\n", k, k)
-			}
-			return nil
+			return printSecretsText(cmd.OutOrStdout(), visible)
 		},
 	}
+}
 
-	rmCmd := &cobra.Command{
-		Use:   "rm <name>",
-		Short: "Remove a secret from the vault",
-		Args:  cobra.ExactArgs(1),
+// newSecretRmCmd builds `outpost secret rm <name>`, validating that the target
+// is a non-reserved user key before deleting it from the configured vault.
+func newSecretRmCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "rm <name>",
+		Short:             "Remove a secret from the vault",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeSecretNames,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateUserSecretName(args[0]); err != nil {
 				return err
@@ -136,17 +164,36 @@ func newSecretCmd() *cobra.Command {
 				return err
 			}
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), map[string]string{"status": "deleted", "name": args[0]})
+				return printJSONTo(cmd.OutOrStdout(), map[string]string{
+					"status": "deleted",
+					"name":   args[0],
+				})
 			}
-			cmd.Printf("Deleted secret %q\n", args[0])
-			return nil
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted secret %q\n", args[0])
+			return err
 		},
 	}
-
-	cmd.AddCommand(setCmd, lsCmd, rmCmd)
-	return cmd
 }
 
+// === Helpers =================================================================
+
+// openConfiguredVault loads [GlobalOpts].ConfigPath via [config.Load], expands
+// trimmed Secrets.MasterKeyPath and Secrets.VaultPath via [config.ExpandPath],
+// and opens the AES-256-GCM [secrets.Vault]. Used by [newSecretCmd],
+// [newApprovalCmd], and shell completion helpers.
+func openConfiguredVault() (*secrets.Vault, error) {
+	cfg, err := config.Load(GlobalOpts.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	return secrets.OpenVault(
+		config.ExpandPath(strings.TrimSpace(cfg.Secrets.MasterKeyPath)),
+		config.ExpandPath(strings.TrimSpace(cfg.Secrets.VaultPath)),
+	)
+}
+
+// validateUserSecretName verifies that name matches [secrets.ValidateName] and
+// does not carry [secrets.ReservedPrefix] (`__outpost_*`).
 func validateUserSecretName(name string) error {
 	if err := secrets.ValidateName(name); err != nil {
 		return err
@@ -157,26 +204,37 @@ func validateUserSecretName(name string) error {
 	return nil
 }
 
-// readSecretStdin reads a single masked line when stdin is an interactive TTY
-// (restoring terminal echo even on SIGINT/SIGTERM) or up to 1 MiB from piped
-// stdin (preserving multiline secrets while stripping a single trailing newline).
+// readSecretStdin reads a single masked line up to [maxSecretBytes] when stdin
+// is an interactive TTY (restoring terminal echo even on SIGINT/SIGTERM) or up
+// to [maxSecretBytes] from piped stdin (preserving multiline secrets while
+// stripping a single trailing CRLF/LF).
 func readSecretStdin(cmd *cobra.Command) (string, error) {
 	in := cmd.InOrStdin()
-	if f, ok := in.(*os.File); ok {
+	if f, ok := in.(*os.File); ok && f != nil {
 		fd := int(f.Fd())
 		if termios, tErr := unix.IoctlGetTermios(fd, unix.TCGETS); tErr == nil {
 			masked := *termios
 			masked.Lflag &^= unix.ECHO
 			if setErr := unix.IoctlSetTermios(fd, unix.TCSETS, &masked); setErr == nil {
 				_, _ = fmt.Fprint(cmd.ErrOrStderr(), "Secret value: ")
-				sigCh := make(chan os.Signal, 2)
-				done := make(chan struct{})
-				signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-				go func() {
-					select {
-					case sig := <-sigCh:
+
+				var restoreOnce sync.Once
+				restore := func() {
+					restoreOnce.Do(func() {
 						_ = unix.IoctlSetTermios(fd, unix.TCSETS, termios)
 						_, _ = fmt.Fprintln(cmd.ErrOrStderr())
+					})
+				}
+
+				sigCh := make(chan os.Signal, 2)
+				done := make(chan struct{})
+				sigDone := make(chan struct{})
+				signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+				go func() {
+					defer close(sigDone)
+					select {
+					case sig := <-sigCh:
+						restore()
 						signal.Reset(sig)
 						if p, pErr := os.FindProcess(os.Getpid()); pErr == nil {
 							_ = p.Signal(sig)
@@ -185,29 +243,54 @@ func readSecretStdin(cmd *cobra.Command) (string, error) {
 					}
 				}()
 				defer func() {
-					close(done)
 					signal.Stop(sigCh)
-					_ = unix.IoctlSetTermios(fd, unix.TCSETS, termios)
-					_, _ = fmt.Fprintln(cmd.ErrOrStderr())
+					close(done)
+					<-sigDone
+					restore()
 				}()
 
-				reader := bufio.NewReader(in)
-				line, err := reader.ReadString('\n')
-				if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
-					return "", fmt.Errorf("read secret from stdin: %w", err)
-				}
-				return strings.TrimRight(line, "\r\n"), nil
+				return readMaskedTTYLine(in)
 			}
 		}
 	}
 
-	const maxPipeSecretBytes = 1024 * 1024
-	data, err := io.ReadAll(io.LimitReader(in, maxPipeSecretBytes+1))
+	data, err := io.ReadAll(io.LimitReader(in, maxSecretBytes+3))
 	if err != nil {
 		return "", fmt.Errorf("read secret from stdin: %w", err)
 	}
-	if len(data) > maxPipeSecretBytes {
+	val := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	if len(val) > maxSecretBytes {
 		return "", errors.New("secret value exceeds 1 MiB limit")
 	}
-	return strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r"), nil
+	return val, nil
+}
+
+// readMaskedTTYLine reads a single line from an interactive TTY up to
+// [maxSecretBytes], stripping a single trailing CRLF/LF.
+func readMaskedTTYLine(r io.Reader) (string, error) {
+	reader := bufio.NewReader(io.LimitReader(r, maxSecretBytes+3))
+	line, err := reader.ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
+		return "", fmt.Errorf("read secret from stdin: %w", err)
+	}
+	val := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	if len(val) > maxSecretBytes {
+		return "", errors.New("secret value exceeds 1 MiB limit")
+	}
+	return val, nil
+}
+
+// printSecretsText renders secret names in plain-text format for `outpost
+// secret ls`.
+func printSecretsText(w io.Writer, names []string) error {
+	if len(names) == 0 {
+		_, err := fmt.Fprintln(w, "No secrets stored.")
+		return err
+	}
+	for _, k := range names {
+		if _, err := fmt.Fprintf(w, "%s\t(%s%s)\n", k, secrets.SecretPrefix, k); err != nil {
+			return err
+		}
+	}
+	return nil
 }
