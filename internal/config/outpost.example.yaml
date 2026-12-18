@@ -77,7 +77,6 @@ policies:
 
 observability:
   audit_log: "~/.local/share/outpost/audit.jsonl"
-  otel_endpoint: "" # optional OTLP/HTTP trace endpoint
 
 security:
   strict_audit_boot: true
@@ -93,6 +92,9 @@ security:
     semantic_suspend_threshold: 0.80
     semantic_block_threshold: 0.88
     post_untrusted_sink_call_budget: 5
+  detector:
+    enabled: false # set true after running 'outpost model pull' (~30 MB potion-base-8M)
+    fail_mode: "escalate" # "escalate" | "closed" | "open"
   hitl:
     timeout: "120s"
     notify_desktop: false
