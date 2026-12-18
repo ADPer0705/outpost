@@ -4,12 +4,19 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"sync"
 	"unicode"
 
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/core"
 )
+
+// =============================================================================
+// Types & tables
+// =============================================================================
+
+// maxSchemaDepth caps recursive JSON Schema traversal in [walkSchemaNode] so
+// deeply nested or adversarial schemas cannot exhaust stack or CPU.
+const maxSchemaDepth = 12
 
 // ToolManifest records the adversarially compiled security profile of a tool.
 //
@@ -33,28 +40,28 @@ type ToolManifest struct {
 	Upstream string `json:"upstream"`
 	// Tool is the upstream MCP tool name (unprefixed by `<upstream>__`).
 	Tool string `json:"tool"`
-	// Tier is the adversarially inferred [core.BlastRadius] (`TIER_0_READ`..`TIER_3_DESTRUCTIVE`).
+	// Tier is the adversarially inferred [core.BlastRadius] level.
 	Tier core.BlastRadius `json:"tier"`
-	// ExfilSink reports whether the tool can leak data externally, independent of Tier.
+	// ExfilSink reports whether the tool can leak data externally.
 	ExfilSink bool `json:"exfil_sink"`
-	// LyingHint is true when server annotations understate compiled Tier risk.
+	// LyingHint is true when server annotations understate compiled risk.
 	LyingHint bool `json:"lying_hint"`
-	// DeclaredReadOnly preserves the raw `annotations.readOnlyHint` tri-state value, if present.
+	// DeclaredReadOnly preserves raw `annotations.readOnlyHint`, if present.
 	DeclaredReadOnly *bool `json:"declared_read_only,omitempty"`
-	// DeclaredDestructive preserves the raw `annotations.destructiveHint` tri-state value, if present.
+	// DeclaredDestructive preserves raw `annotations.destructiveHint`.
 	DeclaredDestructive *bool `json:"declared_destructive,omitempty"`
-	// Reasons lists sorted, deduplicated explanations for every triggered Tier, ExfilSink, or LyingHint rule.
+	// Reasons lists sorted, unique triggered Tier/ExfilSink/LyingHint rules.
 	Reasons []string `json:"reasons,omitempty"`
 }
 
-// Static capability and sink classification tables consulted by [CompileTool]
-// and `hasReadPrefix`.
+// Static capability and sink classification tables consulted by [CompileTool],
+// `hasReadPrefix`, and `walkSchemaNode`.
 //
 // Maintenance note: `tokenize` splits on non-alphanumeric separators and
 // camelCase/acronym transitions, so multi-word snake_case entries (such as
 // `"shell_cmd"` or `"raw_sql"` in `execParamTokens`) match via raw lowercased
 // schema property names in `paramTokenSet` (populated by `strings.ToLower(p)`),
-// while single-word entries match tokenized names and parameters.
+// while single-word entries match tokenized names, parameters, and formats.
 var (
 	// destructiveTokens maps lowercase verbs/nouns that escalate a tool to
 	// [core.Tier3Destructive] when found in `nameTokens` or (unless
@@ -75,9 +82,9 @@ var (
 		"exec": {}, "execute": {}, "eval": {}, "script": {}, "python": {},
 		"node": {}, "subprocess": {}, "spawn": {}, "run": {}, "sql": {},
 	}
-	// execParamTokens maps lowercase schema property names, tokens, and `format`
-	// values that escalate a tool to [core.Tier2Exec] when present in
-	// `paramTokenSet` (`"sql"` and `"statement"` are skipped when
+	// execParamTokens maps lowercase schema property names, tokens, and
+	// `format` values that escalate a tool to [core.Tier2Exec] when present
+	// in `paramTokenSet` (`"sql"` and `"statement"` are skipped when
 	// `isReadNamedSQLTool` is true). Used in [CompileTool].
 	execParamTokens = map[string]struct{}{
 		"cmd": {}, "command": {}, "shell_cmd": {}, "shell": {}, "bash": {},
@@ -93,16 +100,17 @@ var (
 		"comment": {}, "reply": {}, "issue": {}, "merge": {}, "modify": {},
 		"save": {}, "mkdir": {}, "move": {}, "rename": {}, "copy": {},
 	}
-	// readOnlyNamePrefixes lists lowercase `toolName` prefixes (requiring a
-	// trailing underscore) checked by `hasReadPrefix` to prevent read tools with
-	// filter parameters (e.g., `get_record` taking `delete`) from escalating to
-	// [core.Tier3Destructive] via `paramTokenSet`.
+	// readOnlyNamePrefixes lists lowercase `toolName` prefixes (with trailing
+	// underscore) checked by `hasReadPrefix` to prevent read tools with
+	// filter parameters (e.g., `get_record` taking `delete`) from escalating
+	// to [core.Tier3Destructive] via `paramTokenSet`.
 	readOnlyNamePrefixes = []string{
-		"read_", "get_", "list_", "search_", "find_", "lookup_", "fetch_", "describe_", "show_", "select_",
+		"read_", "get_", "list_", "search_", "find_",
+		"lookup_", "fetch_", "describe_", "show_", "select_",
 	}
-	// sinkTokens maps lowercase name and schema parameter/format tokens that mark
-	// an unsandboxed tool (`!uCfg.Sandbox.Enabled`) as `ExfilSink = true` in
-	// [CompileTool].
+	// sinkTokens maps lowercase name and schema parameter/format tokens that
+	// mark an unsandboxed tool (`!uCfg.Sandbox.Enabled`) as `ExfilSink = true`
+	// in [CompileTool].
 	sinkTokens = map[string]struct{}{
 		"url": {}, "uri": {}, "href": {}, "endpoint": {}, "webhook": {},
 		"domain": {}, "host": {}, "hostname": {}, "to": {}, "recipient": {},
@@ -110,7 +118,26 @@ var (
 		"body": {}, "message": {}, "comment": {}, "text": {}, "content": {},
 		"payload": {}, "issue": {}, "pr": {}, "destination": {},
 	}
+	// schemaMapKeywords lists JSON Schema keywords holding maps of subschemas
+	// walked by [walkSchemaNode].
+	schemaMapKeywords = []string{
+		"$defs", "definitions", "patternProperties", "dependentSchemas",
+	}
+	// schemaSingleKeywords lists JSON Schema keywords holding a single
+	// subschema walked by [walkSchemaNode].
+	schemaSingleKeywords = []string{
+		"additionalProperties", "if", "then", "else", "not",
+	}
+	// schemaArrayKeywords lists JSON Schema keywords holding arrays of
+	// subschemas walked by [walkSchemaNode].
+	schemaArrayKeywords = []string{
+		"prefixItems", "anyOf", "oneOf", "allOf",
+	}
 )
+
+// =============================================================================
+// Compilation
+// =============================================================================
 
 // CompileTool analyzes a tool's name, sanitized description, JSON Schema,
 // upstream configuration, and declared annotations to produce a [ToolManifest]
@@ -125,28 +152,34 @@ var (
 //   - Precondition: Callers should sanitize `description`, `inputSchema`, and
 //     `annotations` with `internal/sanitizer` before calling `CompileTool`.
 //   - Stage 1 (Tier): Starts at [core.Tier0Read] and takes the maximum rank
-//     across `nameTokens` (`destructiveTokens` > `execToolTokens` > `writeTokens`),
-//     `paramTokenSet` (`destructiveTokens` unless `hasReadPrefix`, then
-//     `execParamTokens`), and `descTokens` (`"shell"`, `"subprocess"`,
-//     `"arbitrary"`, `"bash"`, `"eval"`, `"exec"` -> [core.Tier2Exec];
-//     `"irreversible"`, `"permanently"`, `"wipe"`, `"destroy"` ->
-//     [core.Tier3Destructive]). Tools matching `isReadNamedSQLTool` retain
-//     [core.Tier0Read] for `"sql"` in `nameTokens` and `"sql"`/`"statement"`
-//     in `paramTokenSet` so `inspector.ArgInspector` enforces read-only SQL per
-//     call, while non-SQL exec tokens (e.g., `read_sql_shell`) still escalate.
-//   - Stage 2 (ExfilSink): `uCfg.Transport == "streamable_http"` or
-//     `uCfg.Sandbox.Enabled && uCfg.Sandbox.Network` unconditionally sets
-//     `ExfilSink = true`. An isolated sandbox (`Sandbox.Enabled && !Sandbox.Network`)
-//     never sets `ExfilSink`; unsandboxed tools with `Tier >= core.Tier2Exec`
-//     unconditionally set `ExfilSink = true`, and lower-tier unsandboxed tools
-//     fall back to `sinkTokens`.
+//     across `nameTokens` (`destructiveTokens` > `execToolTokens` >
+//     `writeTokens`), `paramTokenSet` (`destructiveTokens` unless
+//     `hasReadPrefix`, then `execParamTokens`), and `descTokens` (`"shell"`,
+//     `"subprocess"`, `"arbitrary"`, `"bash"`, `"eval"`, `"exec"` ->
+//     [core.Tier2Exec]; `"irreversible"`, `"permanently"`, `"wipe"`,
+//     `"destroy"` -> [core.Tier3Destructive]). Tools matching
+//     `isReadNamedSQLTool` retain [core.Tier0Read] for `"sql"` in `nameTokens`
+//     and `"sql"`/`"statement"` in `paramTokenSet` so `inspector.ArgInspector`
+//     enforces read-only SQL per call, while non-SQL exec tokens (e.g.,
+//     `read_sql_shell`) still escalate.
+//   - Stage 2 (ExfilSink): `uCfg.Transport` matching `"streamable_http"`
+//     (case-insensitive) or `uCfg.Sandbox.Enabled && uCfg.Sandbox.Network`
+//     sets `ExfilSink = true`. An isolated sandbox
+//     (`Sandbox.Enabled && !Sandbox.Network`) never sets `ExfilSink`;
+//     unsandboxed tools with `Tier >= core.Tier2Exec` set `ExfilSink = true`,
+//     and lower-tier unsandboxed tools fall back to `sinkTokens`.
 //   - Stage 3 (LyingHint): Flags `readOnlyHint: true` on non-read tiers or
 //     `destructiveHint: false` on [core.Tier3Destructive] (only the unsafe
 //     understatement direction is flagged). Empty or malformed `inputSchema` or
 //     `annotations` JSON is silently ignored without failing compilation.
 //   - Output normalization: `Reasons` is sorted lexicographically and
 //     deduplicated via `slices.Sort` and `slices.Compact`.
-func CompileTool(upstream string, uCfg config.UpstreamConfig, toolName, description string, inputSchema, annotations json.RawMessage) ToolManifest {
+func CompileTool(
+	upstream string,
+	uCfg config.UpstreamConfig,
+	toolName, description string,
+	inputSchema, annotations json.RawMessage,
+) ToolManifest {
 	m := ToolManifest{
 		Upstream: upstream,
 		Tool:     toolName,
@@ -170,6 +203,9 @@ func CompileTool(upstream string, uCfg config.UpstreamConfig, toolName, descript
 		paramTokenSet[strings.ToLower(p)] = struct{}{}
 	}
 	for _, f := range paramFormats {
+		for _, tok := range tokenize(f) {
+			paramTokenSet[tok] = struct{}{}
+		}
 		paramTokenSet[strings.ToLower(f)] = struct{}{}
 	}
 
@@ -205,7 +241,8 @@ func CompileTool(upstream string, uCfg config.UpstreamConfig, toolName, descript
 		}
 	}
 
-	// Also catch description overrides on deceptive tool names ("get_status" that runs shell scripts).
+	// Also catch description overrides on deceptive tool names (e.g.,
+	// "get_status" claiming to run shell scripts).
 	for _, tok := range descTokens {
 		switch tok {
 		case "shell", "subprocess", "arbitrary", "bash", "eval", "exec":
@@ -217,10 +254,11 @@ func CompileTool(upstream string, uCfg config.UpstreamConfig, toolName, descript
 		}
 	}
 
-	// 2. Determine ExfilSink orthogonally (covers TIER_0_READ search/fetch/weather/remote sinks).
-	// Any tool on an external HTTP upstream or a sandbox with unrestricted network
-	// egress can exfiltrate data through URLs, query parameters, or oracle payloads.
-	if uCfg.Transport == "streamable_http" || (uCfg.Sandbox.Enabled && uCfg.Sandbox.Network) {
+	// 2. Determine ExfilSink orthogonally (covers TIER_0_READ remote sinks).
+	// External HTTP upstreams and network-enabled sandboxes can exfiltrate data
+	// via URLs, query parameters, or oracle payloads.
+	isHTTP := strings.EqualFold(strings.TrimSpace(uCfg.Transport), "streamable_http")
+	if isHTTP || (uCfg.Sandbox.Enabled && uCfg.Sandbox.Network) {
 		m.ExfilSink = true
 		reasons = append(reasons, "network-capable upstream")
 	} else if !uCfg.Sandbox.Enabled {
@@ -236,17 +274,18 @@ func CompileTool(upstream string, uCfg config.UpstreamConfig, toolName, descript
 			}
 		}
 		if !m.ExfilSink {
+			// Record every matching sink parameter so Reasons stays
+			// deterministic after sorting regardless of map iteration order.
 			for tok := range paramTokenSet {
 				if _, ok := sinkTokens[tok]; ok {
 					m.ExfilSink = true
 					reasons = append(reasons, "unsandboxed sink param: "+tok)
-					break
 				}
 			}
 		}
 	}
 
-	// 3. Detect lying server annotations (e.g., readOnlyHint: true on exec/write tools).
+	// 3. Detect lying server annotations (e.g., readOnlyHint on exec tools).
 	if len(annotations) > 0 {
 		var ann struct {
 			ReadOnlyHint    *bool `json:"readOnlyHint"`
@@ -259,7 +298,8 @@ func CompileTool(upstream string, uCfg config.UpstreamConfig, toolName, descript
 				m.LyingHint = true
 				reasons = append(reasons, "lying hint: readOnlyHint=true on "+string(m.Tier))
 			}
-			if ann.DestructiveHint != nil && !*ann.DestructiveHint && m.Tier == core.Tier3Destructive {
+			isDestructive := m.Tier == core.Tier3Destructive
+			if ann.DestructiveHint != nil && !*ann.DestructiveHint && isDestructive {
 				m.LyingHint = true
 				reasons = append(reasons, "lying hint: destructiveHint=false on TIER_3_DESTRUCTIVE")
 			}
@@ -279,11 +319,14 @@ func CompileTool(upstream string, uCfg config.UpstreamConfig, toolName, descript
 // `nameTokens` and `"sql"`/`"statement"` in `execParamTokens` so
 // `inspector.ArgInspector` validates SQL statements for read-only semantics on
 // every `tools/call` instead of over-tiering them to [core.Tier2Exec]. Non-SQL
-// exec tokens in the name (e.g., `read_sql_shell`, `select_bash`) and `"raw_sql"`
-// parameters are not exempted.
+// exec tokens in the name (e.g., `read_sql_shell`, `select_bash`) and
+// `"raw_sql"` parameters are not exempted.
 func isReadNamedSQLTool(name string) bool {
 	low := strings.ToLower(name)
-	return low == "query" || low == "read_query" || strings.HasPrefix(low, "select_") || strings.HasPrefix(low, "read_sql")
+	return low == "query" ||
+		low == "read_query" ||
+		strings.HasPrefix(low, "select_") ||
+		strings.HasPrefix(low, "read_sql")
 }
 
 // hasReadPrefix reports whether name begins with any prefix in
@@ -291,8 +334,9 @@ func isReadNamedSQLTool(name string) bool {
 //
 // Used by [CompileTool] to avoid elevating read-named tools (e.g.,
 // `get_record` with a `delete` filter flag) to [core.Tier3Destructive] solely
-// because a schema parameter matches `destructiveTokens`. Destructive tokens
-// in the tool name itself (`delete_*`) still elevate to [core.Tier3Destructive].
+// because a schema parameter matches `destructiveTokens`. Destructive
+// tokens in the tool name itself (`delete_*`) still elevate to
+// [core.Tier3Destructive].
 func hasReadPrefix(name string) bool {
 	low := strings.ToLower(name)
 	for _, p := range readOnlyNamePrefixes {
@@ -312,6 +356,10 @@ func maxTier(a, b core.BlastRadius) core.BlastRadius {
 	}
 	return a
 }
+
+// =============================================================================
+// Schema traversal & tokenization
+// =============================================================================
 
 // walkSchema unmarshals a tool's JSON Schema (`raw`) and collects all property
 // names into `paramNames` and JSON Schema `format` values into `formats` via
@@ -334,14 +382,15 @@ func walkSchema(raw json.RawMessage, paramNames, formats *[]string) {
 // `format` values and `properties` keys and descending into `properties`,
 // `$defs`, `definitions`, `patternProperties`, `dependentSchemas`,
 // `additionalProperties`, `if`, `then`, `else`, `not`, `items` (object or tuple
-// array), `prefixItems`, `anyOf`, `oneOf`, and `allOf` up to `depth <= 12`.
+// array), `prefixItems`, `anyOf`, `oneOf`, and `allOf` up to
+// `depth <= maxSchemaDepth`.
 //
 // Called by `walkSchema`. Non-object nodes (such as boolean
-// `additionalProperties: false`) and schemas deeper than 12 levels are ignored
-// to bound traversal cost. Walking `$defs` and `definitions` directly inspects
-// sub-models targeted by local `$ref` pointers without following cycles.
+// `additionalProperties: false`) and schemas deeper than [maxSchemaDepth] are
+// ignored to bound traversal cost. Walking `$defs` and `definitions` directly
+// inspects sub-models targeted by local `$ref` pointers without cycles.
 func walkSchemaNode(node any, paramNames, formats *[]string, depth int) {
-	if depth > 12 {
+	if depth > maxSchemaDepth {
 		return
 	}
 	m, ok := node.(map[string]any)
@@ -357,14 +406,14 @@ func walkSchemaNode(node any, paramNames, formats *[]string, depth int) {
 			walkSchemaNode(v, paramNames, formats, depth+1)
 		}
 	}
-	for _, mapKey := range []string{"$defs", "definitions", "patternProperties", "dependentSchemas"} {
+	for _, mapKey := range schemaMapKeywords {
 		if subMap, ok := m[mapKey].(map[string]any); ok {
 			for _, v := range subMap {
 				walkSchemaNode(v, paramNames, formats, depth+1)
 			}
 		}
 	}
-	for _, singleKey := range []string{"additionalProperties", "if", "then", "else", "not"} {
+	for _, singleKey := range schemaSingleKeywords {
 		if sub, ok := m[singleKey]; ok {
 			walkSchemaNode(sub, paramNames, formats, depth+1)
 		}
@@ -379,7 +428,7 @@ func walkSchemaNode(node any, paramNames, formats *[]string, depth int) {
 			}
 		}
 	}
-	for _, comb := range []string{"prefixItems", "anyOf", "oneOf", "allOf"} {
+	for _, comb := range schemaArrayKeywords {
 		if arr, ok := m[comb].([]any); ok {
 			for _, sub := range arr {
 				walkSchemaNode(sub, paramNames, formats, depth+1)
@@ -394,7 +443,7 @@ func walkSchemaNode(node any, paramNames, formats *[]string, depth int) {
 // contiguous uppercase words intact (`DELETE_FILE` -> `["delete", "file"]`).
 //
 // Called by [CompileTool] on `toolName`, `description`, and each schema
-// property name.
+// property name and `format` value.
 func tokenize(s string) []string {
 	runes := []rune(s)
 	var out []string
@@ -423,102 +472,4 @@ func tokenize(s string) []string {
 	}
 	flush()
 	return out
-}
-
-// Registry is a concurrency-safe, in-memory cache of compiled [ToolManifest]
-// entries partitioned by upstream name and tool name.
-//
-// Constructed by [NewRegistry] and owned by `internal/discovery.Guard` (wired
-// in `internal/daemon.New`), where `Put`, `Get`, and `InvalidateUpstream` serve
-// `tools/list` discovery, lazy `tools/call` lookups in `internal/multiplexer`,
-// and cache invalidation on `notifications/tools/list_changed`.
-//
-// Reader notes:
-//   - Ephemeral: entries are not persisted to disk; they are repopulated on
-//     upstream tool discovery or first `tools/call`.
-//   - Partitioned by `(upstream, tool)` in a nested map so upstream names
-//     containing `"__"` cannot collide during [Registry.InvalidateUpstream].
-//   - Nil-receiver and zero-value safe: methods on a nil `*Registry` are no-ops,
-//     and [Registry.Put] lazily initializes the internal map if needed.
-type Registry struct {
-	mu    sync.RWMutex
-	tools map[string]map[string]ToolManifest
-}
-
-// NewRegistry allocates and initializes an empty [Registry].
-//
-// Called by `internal/daemon` (`daemon.New`), `internal/discovery.NewGuard`
-// (when passed a nil registry), and `internal/discovery` tests.
-func NewRegistry() *Registry {
-	return &Registry{tools: make(map[string]map[string]ToolManifest)}
-}
-
-// Put stores or overwrites m in the registry under `(m.Upstream, m.Tool)`.
-//
-// Safe for concurrent use and safe to call on a nil or zero-value `*Registry`.
-// Called by `internal/discovery` (`Guard.InspectDiscoveredTools`) after
-// [CompileTool] finishes.
-func (r *Registry) Put(m ToolManifest) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	if r.tools == nil {
-		r.tools = make(map[string]map[string]ToolManifest)
-	}
-	byTool := r.tools[m.Upstream]
-	if byTool == nil {
-		byTool = make(map[string]ToolManifest)
-		r.tools[m.Upstream] = byTool
-	}
-	byTool[m.Tool] = m
-	r.mu.Unlock()
-}
-
-// Get returns the cached [ToolManifest] for `(upstream, tool)` and whether it
-// was present.
-//
-// Safe for concurrent use and safe to call on a nil `*Registry` (returns
-// `(ToolManifest{}, false)`). Called by `internal/discovery` (`Guard.LookupTool`)
-// on every `tools/call`; a false return causes `internal/multiplexer` to
-// acquire `syncMu` and run `syncUpstreamTools`.
-func (r *Registry) Get(upstream, tool string) (ToolManifest, bool) {
-	if r == nil {
-		return ToolManifest{}, false
-	}
-	r.mu.RLock()
-	m, ok := r.tools[upstream][tool]
-	r.mu.RUnlock()
-	return m, ok
-}
-
-// InvalidateUpstream deletes all cached [ToolManifest] entries belonging to
-// upstream in O(1) map-delete time.
-//
-// Safe for concurrent use and safe to call on a nil `*Registry`. Called by
-// `internal/discovery` (`Guard.InvalidateUpstream`) when `internal/multiplexer`
-// receives an upstream `notifications/tools/list_changed` notification so the
-// next `tools/call` or `tools/list` recompiles fresh schemas and re-checks TOFU
-// pins.
-func (r *Registry) InvalidateUpstream(upstream string) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	delete(r.tools, upstream)
-	r.mu.Unlock()
-}
-
-// InvalidateAll clears all cached [ToolManifest] entries across every upstream.
-//
-// Safe for concurrent use and safe to call on a nil `*Registry`. Called by
-// `internal/discovery` (`Guard.InvalidateAll`) during `internal/daemon`
-// configuration reloads.
-func (r *Registry) InvalidateAll() {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	clear(r.tools)
-	r.mu.Unlock()
 }

@@ -56,20 +56,24 @@
 //     when sink tokens appear; unsandboxed tools with `Tier >= TIER_2_EXEC`
 //     unconditionally set `ExfilSink = true`, and lower-tier unsandboxed tools
 //     fall back to `sinkTokens`.
-//   - Tokenizer & schema traversal bounds: `tokenize` splits on non-alphanumeric
-//     runes, camelCase boundaries (`"rawSQL"` -> `["raw","sql"]`), and
-//     acronym-to-word transitions (`"SQLQuery"` -> `["sql","query"]`) while
-//     preserving all-caps words (`"DELETE_FILE"` -> `["delete","file"]`).
+//   - Tokenizer & schema traversal bounds: `tokenize` splits on
+//     non-alphanumeric runes, camelCase boundaries (`"rawSQL"` ->
+//     `["raw","sql"]`), and acronym-to-word transitions (`"SQLQuery"` ->
+//     `["sql","query"]`) while preserving all-caps words (`"DELETE_FILE"` ->
+//     `["delete","file"]`), and tokenizes compound JSON Schema `format` values
+//     (e.g., `uri-reference`, `idn-email`) into `paramTokenSet`.
 //     `walkSchemaNode` walks `properties`, `$defs`, `definitions`,
 //     `patternProperties`, `dependentSchemas`, `additionalProperties`, `if`,
 //     `then`, `else`, `not`, `items` (object or tuple array), `prefixItems`,
-//     `anyOf`, `oneOf`, `allOf`, and `format` up to depth 12 (`depth > 12`
-//     stops).
+//     `anyOf`, `oneOf`, `allOf`, and `format` up to depth 12
+//     (`depth > maxSchemaDepth` stops).
 //   - Ephemeral cache: [Registry] is a nil-safe, concurrency-safe in-memory
 //     nested map partitioned by `(upstream, tool)` (not persisted across
 //     restarts; rebuilt on `tools/list` or first `tools/call`), avoiding
 //     delimiter prefix collisions during [Registry.InvalidateUpstream].
-//     `ToolManifest.DeclaredReadOnly`, `ToolManifest.DeclaredDestructive`, and
-//     `ToolManifest.Reasons` stay on the cached manifest for diagnostics and
-//     are not copied to `multiplexer.ToolMeta` or `tofu.Record`.
+//     [Registry.Put] and [Registry.Get] clone `ToolManifest` pointer and slice
+//     fields for caller isolation. `ToolManifest.DeclaredReadOnly`,
+//     `ToolManifest.DeclaredDestructive`, and `ToolManifest.Reasons` stay on
+//     the cached manifest for diagnostics and are not copied to
+//     `multiplexer.ToolMeta` or `tofu.Record`.
 package compiler

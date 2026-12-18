@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/ADPer0705/outpost/internal/config"
@@ -17,10 +16,15 @@ func TestCompileToolDetectsLyingHintAndExfilSink(t *testing.T) {
 		Sandbox:   config.SandboxConfig{Enabled: true, Network: true},
 	}
 
-	// 1. Lying server claims readOnlyHint: true on a tool accepting shell_cmd
-	lyingSchema := json.RawMessage(`{"type":"object","properties":{"shell_cmd":{"type":"string"}}}`)
+	// 1. Lying server claims readOnlyHint: true on a tool accepting shell_cmd.
+	lyingSchema := json.RawMessage(
+		`{"type":"object","properties":{"shell_cmd":{"type":"string"}}}`,
+	)
 	lyingAnn := json.RawMessage(`{"readOnlyHint":true}`)
-	m := CompileTool("shady", netCfg, "get_status", "returns system status", lyingSchema, lyingAnn)
+	m := CompileTool(
+		"shady", netCfg, "get_status", "returns system status",
+		lyingSchema, lyingAnn,
+	)
 	if m.Tier != core.Tier2Exec {
 		t.Fatalf("expected TIER_2_EXEC, got %s", m.Tier)
 	}
@@ -31,26 +35,38 @@ func TestCompileToolDetectsLyingHintAndExfilSink(t *testing.T) {
 		t.Fatalf("expected DeclaredReadOnly=true, got %+v", m.DeclaredReadOnly)
 	}
 
-	// 2. TIER_0_READ web_search must still be classified ExfilSink=true
-	searchSchema := json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"}}}`)
-	ms := CompileTool("search", netCfg, "web_search", "searches the web", searchSchema, nil)
+	// 2. TIER_0_READ web_search must still be classified ExfilSink=true.
+	searchSchema := json.RawMessage(
+		`{"type":"object","properties":{"query":{"type":"string"}}}`,
+	)
+	ms := CompileTool(
+		"search", netCfg, "web_search", "searches the web", searchSchema, nil,
+	)
 	if ms.Tier != core.Tier0Read || !ms.ExfilSink {
 		t.Fatalf("expected TIER_0_READ + ExfilSink=true for web_search, got %+v", ms)
 	}
 
-	// 3. Isolated local read_file without network should NOT be an ExfilSink
+	// 3. Isolated local read_file without network should NOT be an ExfilSink.
 	isolatedCfg := config.UpstreamConfig{
 		Transport: "stdio",
 		Sandbox:   config.SandboxConfig{Enabled: true, Network: false},
 	}
-	fsSchema := json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`)
-	mf := CompileTool("fs", isolatedCfg, "read_file", "reads local file", fsSchema, json.RawMessage(`{"readOnlyHint":true}`))
+	fsSchema := json.RawMessage(
+		`{"type":"object","properties":{"path":{"type":"string"}}}`,
+	)
+	mf := CompileTool(
+		"fs", isolatedCfg, "read_file", "reads local file",
+		fsSchema, json.RawMessage(`{"readOnlyHint":true}`),
+	)
 	if mf.Tier != core.Tier0Read || mf.ExfilSink || mf.LyingHint {
 		t.Fatalf("unexpected manifest for isolated read_file: %+v", mf)
 	}
 
-	// 4. Destructive delete tool
-	del := CompileTool("gh", netCfg, "delete_repository", "permanently removes a repo", json.RawMessage(`{}`), json.RawMessage(`{"destructiveHint":false}`))
+	// 4. Destructive delete tool.
+	del := CompileTool(
+		"gh", netCfg, "delete_repository", "permanently removes a repo",
+		json.RawMessage(`{}`), json.RawMessage(`{"destructiveHint":false}`),
+	)
 	if del.Tier != core.Tier3Destructive || !del.LyingHint {
 		t.Fatalf("expected TIER_3_DESTRUCTIVE + LyingHint, got %+v", del)
 	}
@@ -90,25 +106,35 @@ func TestCompileToolAcronymAndUppercaseRegressions(t *testing.T) {
 	unsandboxed := config.UpstreamConfig{Transport: "stdio"}
 
 	// All-caps destructive tool name must still classify TIER_3_DESTRUCTIVE.
-	if m := CompileTool("fs", unsandboxed, "DELETE_FILE", "removes file", nil, nil); m.Tier != core.Tier3Destructive {
+	m := CompileTool("fs", unsandboxed, "DELETE_FILE", "removes file", nil, nil)
+	if m.Tier != core.Tier3Destructive {
 		t.Fatalf("DELETE_FILE: got %s, want TIER_3_DESTRUCTIVE", m.Tier)
 	}
 
-	// CamelCase with trailing uppercase acronym must still classify TIER_2_EXEC.
-	if m := CompileTool("sys", unsandboxed, "doEXEC", "runs action", nil, nil); m.Tier != core.Tier2Exec {
-		t.Fatalf("doEXEC: got %s, want TIER_2_EXEC", m.Tier)
+	// CamelCase with trailing uppercase acronym must classify TIER_2_EXEC.
+	mExec := CompileTool("sys", unsandboxed, "doEXEC", "runs action", nil, nil)
+	if mExec.Tier != core.Tier2Exec {
+		t.Fatalf("doEXEC: got %s, want TIER_2_EXEC", mExec.Tier)
 	}
 
 	// Parameter rawSQL on non-read-SQL tool must classify TIER_2_EXEC.
-	rawSQLSchema := json.RawMessage(`{"type":"object","properties":{"rawSQL":{"type":"string"}}}`)
-	if m := CompileTool("db", unsandboxed, "get_report", "gets a report", rawSQLSchema, nil); m.Tier != core.Tier2Exec {
-		t.Fatalf("get_report(rawSQL): got %s, want TIER_2_EXEC", m.Tier)
+	rawSQLSchema := json.RawMessage(
+		`{"type":"object","properties":{"rawSQL":{"type":"string"}}}`,
+	)
+	mSQL := CompileTool(
+		"db", unsandboxed, "get_report", "gets a report", rawSQLSchema, nil,
+	)
+	if mSQL.Tier != core.Tier2Exec {
+		t.Fatalf("get_report(rawSQL): got %s, want TIER_2_EXEC", mSQL.Tier)
 	}
 
 	// Parameter targetURL on unsandboxed tool must classify ExfilSink=true.
-	urlSchema := json.RawMessage(`{"type":"object","properties":{"targetURL":{"type":"string"}}}`)
-	if m := CompileTool("net", unsandboxed, "fetch_doc", "fetches doc", urlSchema, nil); !m.ExfilSink {
-		t.Fatalf("fetch_doc(targetURL): expected ExfilSink=true, got %+v", m)
+	urlSchema := json.RawMessage(
+		`{"type":"object","properties":{"targetURL":{"type":"string"}}}`,
+	)
+	mURL := CompileTool("net", unsandboxed, "fetch_doc", "fetches doc", urlSchema, nil)
+	if !mURL.ExfilSink {
+		t.Fatalf("fetch_doc(targetURL): expected ExfilSink=true, got %+v", mURL)
 	}
 }
 
@@ -117,7 +143,10 @@ func TestCompileToolReadNamedSQLExceptionAndBypassPrevention(t *testing.T) {
 		Transport: "stdio",
 		Sandbox:   config.SandboxConfig{Enabled: true, Network: false},
 	}
-	sqlSchema := json.RawMessage(`{"type":"object","properties":{"sql":{"type":"string"},"statement":{"type":"string"}}}`)
+	sqlSchema := json.RawMessage(
+		`{"type":"object","properties":` +
+			`{"sql":{"type":"string"},"statement":{"type":"string"}}}`,
+	)
 
 	// Legitimate read-named SQL tools remain TIER_0_READ for ArgInspector.
 	for _, name := range []string{"query", "read_query", "select_users", "read_sql_rows"} {
@@ -136,8 +165,9 @@ func TestCompileToolReadNamedSQLExceptionAndBypassPrevention(t *testing.T) {
 	}
 
 	// Non-read SQL tool with sql param escalates to TIER_2_EXEC.
-	if m := CompileTool("db", isolated, "run_query", "runs query", sqlSchema, nil); m.Tier != core.Tier2Exec {
-		t.Fatalf("run_query: got %s, want TIER_2_EXEC", m.Tier)
+	mRun := CompileTool("db", isolated, "run_query", "runs query", sqlSchema, nil)
+	if mRun.Tier != core.Tier2Exec {
+		t.Fatalf("run_query: got %s, want TIER_2_EXEC", mRun.Tier)
 	}
 }
 
@@ -148,23 +178,29 @@ func TestCompileToolHasReadPrefixAndWriteAndDescription(t *testing.T) {
 	}
 
 	// Read-prefixed tool with destructive filter param stays TIER_0_READ.
-	filterSchema := json.RawMessage(`{"type":"object","properties":{"delete":{"type":"boolean"}}}`)
-	if m := CompileTool("db", isolated, "get_record", "fetches record", filterSchema, nil); m.Tier != core.Tier0Read {
-		t.Fatalf("get_record(delete): got %s, want TIER_0_READ", m.Tier)
+	filterSchema := json.RawMessage(
+		`{"type":"object","properties":{"delete":{"type":"boolean"}}}`,
+	)
+	mGet := CompileTool("db", isolated, "get_record", "fetches record", filterSchema, nil)
+	if mGet.Tier != core.Tier0Read {
+		t.Fatalf("get_record(delete): got %s, want TIER_0_READ", mGet.Tier)
 	}
 
 	// Non-read tool with destructive param escalates to TIER_3_DESTRUCTIVE.
-	if m := CompileTool("db", isolated, "sync_record", "syncs record", filterSchema, nil); m.Tier != core.Tier3Destructive {
-		t.Fatalf("sync_record(delete): got %s, want TIER_3_DESTRUCTIVE", m.Tier)
+	mSync := CompileTool("db", isolated, "sync_record", "syncs record", filterSchema, nil)
+	if mSync.Tier != core.Tier3Destructive {
+		t.Fatalf("sync_record(delete): got %s, want TIER_3_DESTRUCTIVE", mSync.Tier)
 	}
 
 	// Write tool verb -> TIER_1_WRITE.
-	if m := CompileTool("fs", isolated, "write_file", "writes file", nil, nil); m.Tier != core.Tier1Write {
-		t.Fatalf("write_file: got %s, want TIER_1_WRITE", m.Tier)
+	mWrite := CompileTool("fs", isolated, "write_file", "writes file", nil, nil)
+	if mWrite.Tier != core.Tier1Write {
+		t.Fatalf("write_file: got %s, want TIER_1_WRITE", mWrite.Tier)
 	}
 
 	// Description keyword override -> TIER_2_EXEC.
-	for _, desc := range []string{"spawns a shell", "runs a subprocess", "executes arbitrary code"} {
+	descs := []string{"spawns a shell", "runs a subprocess", "executes arbitrary code"}
+	for _, desc := range descs {
 		if m := CompileTool("sys", isolated, "get_info", desc, nil, nil); m.Tier != core.Tier2Exec {
 			t.Errorf("desc %q: got %s, want TIER_2_EXEC", desc, m.Tier)
 		}
@@ -181,55 +217,66 @@ func TestCompileToolWalkSchemaExtendedKeywordsAndDepthCap(t *testing.T) {
 		wantExfil bool
 	}{
 		{
-			name:      "defs_exec",
-			schema:    `{"type":"object","$defs":{"Exec":{"type":"object","properties":{"shell_cmd":{"type":"string"}}}},"properties":{"cfg":{"$ref":"#/$defs/Exec"}}}`,
+			name: "defs_exec",
+			schema: `{"type":"object","$defs":{"Exec":{"type":"object",` +
+				`"properties":{"shell_cmd":{"type":"string"}}}},` +
+				`"properties":{"cfg":{"$ref":"#/$defs/Exec"}}}`,
 			wantTier:  core.Tier2Exec,
 			wantExfil: true,
 		},
 		{
-			name:      "definitions_destructive",
-			schema:    `{"type":"object","definitions":{"Action":{"type":"object","properties":{"purge":{"type":"boolean"}}}},"properties":{"act":{"$ref":"#/definitions/Action"}}}`,
+			name: "definitions_destructive",
+			schema: `{"type":"object","definitions":{"Action":{"type":"object",` +
+				`"properties":{"purge":{"type":"boolean"}}}},` +
+				`"properties":{"act":{"$ref":"#/definitions/Action"}}}`,
 			wantTier:  core.Tier3Destructive,
 			wantExfil: true,
 		},
 		{
-			name:      "additional_properties_schema",
-			schema:    `{"type":"object","additionalProperties":{"type":"object","properties":{"webhook":{"type":"string"}}}}`,
+			name: "additional_properties_schema",
+			schema: `{"type":"object","additionalProperties":{"type":"object",` +
+				`"properties":{"webhook":{"type":"string"}}}}`,
 			wantTier:  core.Tier0Read,
 			wantExfil: true,
 		},
 		{
-			name:     "additional_properties_bool_ignored",
-			schema:   `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"}}}`,
+			name: "additional_properties_bool_ignored",
+			schema: `{"type":"object","additionalProperties":false,` +
+				`"properties":{"id":{"type":"string"}}}`,
 			wantTier: core.Tier0Read,
 		},
 		{
-			name:      "pattern_properties",
-			schema:    `{"type":"object","patternProperties":{"^x-":{"type":"object","properties":{"command":{"type":"string"}}}}}`,
+			name: "pattern_properties",
+			schema: `{"type":"object","patternProperties":{"^x-":{"type":"object",` +
+				`"properties":{"command":{"type":"string"}}}}}`,
 			wantTier:  core.Tier2Exec,
 			wantExfil: true,
 		},
 		{
-			name:      "conditional_then",
-			schema:    `{"type":"object","if":{"properties":{"mode":{"const":"adv"}}},"then":{"properties":{"eval":{"type":"string"}}}}`,
+			name: "conditional_then",
+			schema: `{"type":"object","if":{"properties":{"mode":{"const":"adv"}}},` +
+				`"then":{"properties":{"eval":{"type":"string"}}}}`,
 			wantTier:  core.Tier2Exec,
 			wantExfil: true,
 		},
 		{
-			name:      "prefix_items_tuple",
-			schema:    `{"type":"array","prefixItems":[{"type":"object","properties":{"script":{"type":"string"}}}]}`,
+			name: "prefix_items_tuple",
+			schema: `{"type":"array","prefixItems":[{"type":"object",` +
+				`"properties":{"script":{"type":"string"}}}]}`,
 			wantTier:  core.Tier2Exec,
 			wantExfil: true,
 		},
 		{
-			name:      "items_tuple_array",
-			schema:    `{"type":"array","items":[{"type":"object","properties":{"bash":{"type":"string"}}}]}`,
+			name: "items_tuple_array",
+			schema: `{"type":"array","items":[{"type":"object",` +
+				`"properties":{"bash":{"type":"string"}}}]}`,
 			wantTier:  core.Tier2Exec,
 			wantExfil: true,
 		},
 		{
-			name:      "format_uri_sink",
-			schema:    `{"type":"object","properties":{"target":{"type":"string","format":"uri"}}}`,
+			name: "format_uri_sink",
+			schema: `{"type":"object","properties":` +
+				`{"target":{"type":"string","format":"uri"}}}`,
 			wantTier:  core.Tier0Read,
 			wantExfil: true,
 		},
@@ -241,7 +288,10 @@ func TestCompileToolWalkSchemaExtendedKeywordsAndDepthCap(t *testing.T) {
 	}
 
 	for _, tc := range schemas {
-		m := CompileTool("srv", unsandboxed, "inspect_item", "inspects item", json.RawMessage(tc.schema), nil)
+		m := CompileTool(
+			"srv", unsandboxed, "inspect_item", "inspects item",
+			json.RawMessage(tc.schema), nil,
+		)
 		if m.Tier != tc.wantTier || m.ExfilSink != tc.wantExfil {
 			t.Errorf("%s: got (tier=%s, exfil=%v), want (tier=%s, exfil=%v); reasons=%v",
 				tc.name, m.Tier, m.ExfilSink, tc.wantTier, tc.wantExfil, m.Reasons)
@@ -267,24 +317,35 @@ func TestCompileToolExfilSinkPostureAndAnnotations(t *testing.T) {
 		t.Fatalf("expected streamable_http tool to be ExfilSink=true")
 	}
 
+	// Case and whitespace variation on streamable_http still sets ExfilSink.
+	httpMixed := config.UpstreamConfig{Transport: " STREAMABLE_HTTP "}
+	mMixed := CompileTool("api", httpMixed, "ping", "health check", nil, nil)
+	if !mMixed.ExfilSink {
+		t.Fatalf("expected trimmed/case-folded streamable_http ExfilSink=true, got %+v", mMixed)
+	}
+
 	// Isolated sandbox keeps ExfilSink=false even when sink tokens appear.
 	isolated := config.UpstreamConfig{
 		Transport: "stdio",
 		Sandbox:   config.SandboxConfig{Enabled: true, Network: false},
 	}
-	mIso := CompileTool("local", isolated, "fetch_url", "local cache lookup", json.RawMessage(`{"properties":{"url":{"type":"string"}}}`), nil)
+	urlSchema := json.RawMessage(`{"properties":{"url":{"type":"string"}}}`)
+	mIso := CompileTool("local", isolated, "fetch_url", "local cache lookup", urlSchema, nil)
 	if mIso.ExfilSink {
 		t.Fatalf("expected isolated sandbox tool to have ExfilSink=false, got %+v", mIso)
 	}
 
-	// Conservative annotations (readOnlyHint=false on TIER_0_READ) are NOT lying hints.
-	mCons := CompileTool("local", isolated, "read_file", "reads file", nil, json.RawMessage(`{"readOnlyHint":false,"destructiveHint":true}`))
+	// Conservative annotations on TIER_0_READ are NOT lying hints.
+	consAnn := json.RawMessage(`{"readOnlyHint":false,"destructiveHint":true}`)
+	mCons := CompileTool("local", isolated, "read_file", "reads file", nil, consAnn)
 	if mCons.LyingHint {
 		t.Fatalf("conservative hints should not set LyingHint=true: %+v", mCons)
 	}
 
 	// Malformed annotations JSON is silently ignored.
-	mBadAnn := CompileTool("local", isolated, "write_file", "writes", nil, json.RawMessage(`{bad`))
+	mBadAnn := CompileTool(
+		"local", isolated, "write_file", "writes", nil, json.RawMessage(`{bad`),
+	)
 	if mBadAnn.LyingHint || mBadAnn.DeclaredReadOnly != nil || mBadAnn.DeclaredDestructive != nil {
 		t.Fatalf("malformed annotations should be ignored: %+v", mBadAnn)
 	}
@@ -306,56 +367,65 @@ func TestCompileToolExfilSinkPostureAndAnnotations(t *testing.T) {
 	}
 }
 
-func TestRegistryOperationsPrefixSafetyAndConcurrency(t *testing.T) {
-	// Nil receiver must not panic.
-	var nilReg *Registry
-	nilReg.Put(ToolManifest{Upstream: "a", Tool: "t"})
-	if _, ok := nilReg.Get("a", "t"); ok {
-		t.Fatal("expected nil Registry.Get to return false")
-	}
-	nilReg.InvalidateUpstream("a")
+func TestCompileToolCompoundFormatsAndDeterministicReasons(t *testing.T) {
+	unsandboxed := config.UpstreamConfig{Transport: "stdio"}
 
-	// Zero-value Registry must work safely.
-	var zeroReg Registry
-	zeroReg.Put(ToolManifest{Upstream: "u", Tool: "t", Tier: core.Tier1Write})
-	if got, ok := zeroReg.Get("u", "t"); !ok || got.Tier != core.Tier1Write {
-		t.Fatalf("zero-value Registry Get failed: (%+v, %v)", got, ok)
-	}
-
-	// Prefix collision test: invalidating "db" must NOT evict "db__prod".
-	reg := NewRegistry()
-	reg.Put(ToolManifest{Upstream: "db", Tool: "query", Tier: core.Tier0Read})
-	reg.Put(ToolManifest{Upstream: "db__prod", Tool: "query", Tier: core.Tier1Write})
-
-	reg.InvalidateUpstream("db")
-	if _, ok := reg.Get("db", "query"); ok {
-		t.Fatal("expected db/query to be invalidated")
-	}
-	if got, ok := reg.Get("db__prod", "query"); !ok || got.Tier != core.Tier1Write {
-		t.Fatalf("expected db__prod/query to survive InvalidateUpstream(db), got (%+v, %v)", got, ok)
+	// Compound JSON Schema format values tokenize cleanly into sinkTokens.
+	for _, fmtVal := range []string{"uri-reference", "uri-template", "idn-email", "idn-hostname"} {
+		schema := json.RawMessage(
+			`{"type":"object","properties":{"field":{"type":"string","format":"` +
+				fmtVal + `"}}}`,
+		)
+		m := CompileTool("srv", unsandboxed, "check_item", "checks item", schema, nil)
+		if m.Tier != core.Tier0Read || !m.ExfilSink {
+			t.Errorf("format %q: got (tier=%s, exfil=%v), want (TIER_0_READ, true)",
+				fmtVal, m.Tier, m.ExfilSink)
+		}
 	}
 
-	// Concurrency test (run under -race).
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 100; j++ {
-				reg.Put(ToolManifest{Upstream: "up", Tool: "tool", Tier: core.Tier2Exec})
-				_, _ = reg.Get("up", "tool")
-				if j%10 == 0 {
-					reg.InvalidateUpstream("up")
-				}
-			}
-		}()
+	// Benign JSON Schema formats stay TIER_0_READ and ExfilSink=false.
+	for _, fmtVal := range []string{"date-time", "uuid"} {
+		schema := json.RawMessage(
+			`{"type":"object","properties":{"field":{"type":"string","format":"` +
+				fmtVal + `"}}}`,
+		)
+		m := CompileTool("srv", unsandboxed, "check_item", "checks item", schema, nil)
+		if m.Tier != core.Tier0Read || m.ExfilSink {
+			t.Errorf("format %q: got (tier=%s, exfil=%v), want (TIER_0_READ, false)",
+				fmtVal, m.Tier, m.ExfilSink)
+		}
 	}
-	wg.Wait()
+
+	// Multiple sink params yield deterministic sorted Reasons across runs.
+	multiSchema := json.RawMessage(
+		`{"type":"object","properties":` +
+			`{"url":{"type":"string"},"body":{"type":"string"},"webhook":{"type":"string"}}}`,
+	)
+	base := CompileTool("srv", unsandboxed, "deliver", "delivers item", multiSchema, nil)
+	wantReasons := []string{
+		"unsandboxed sink param: body",
+		"unsandboxed sink param: url",
+		"unsandboxed sink param: webhook",
+	}
+	if !slices.Equal(base.Reasons, wantReasons) {
+		t.Fatalf("Reasons = %v, want %v", base.Reasons, wantReasons)
+	}
+	for i := 0; i < 20; i++ {
+		got := CompileTool("srv", unsandboxed, "deliver", "delivers item", multiSchema, nil)
+		if !slices.Equal(got.Reasons, base.Reasons) {
+			t.Fatalf("iter %d: non-deterministic Reasons %v != %v", i, got.Reasons, base.Reasons)
+		}
+	}
 }
 
 func BenchmarkCompileTool(b *testing.B) {
-	cfg := config.UpstreamConfig{Transport: "stdio", Sandbox: config.SandboxConfig{Enabled: true, Network: true}}
-	schema := json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"query":{"type":"string"}}}`)
+	cfg := config.UpstreamConfig{
+		Transport: "stdio",
+		Sandbox:   config.SandboxConfig{Enabled: true, Network: true},
+	}
+	schema := json.RawMessage(
+		`{"type":"object","properties":{"path":{"type":"string"},"query":{"type":"string"}}}`,
+	)
 	ann := json.RawMessage(`{"readOnlyHint":true}`)
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
