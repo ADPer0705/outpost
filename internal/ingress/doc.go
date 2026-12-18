@@ -19,24 +19,25 @@
 // [HTTPHandler.Register] mounts three endpoints:
 //   - `GET /healthz`: unauthenticated liveness check returning `{"ok":true}`.
 //   - `GET /mcp`: validates `Host`/`Origin` ([ValidateHostAndOrigin]) and
-//     rejects with `405 Method Not Allowed` (`Allow: POST`) since Outpost serves
-//     Streamable HTTP synchronously over `POST`.
+//     rejects with `405 Method Not Allowed` (`Allow: POST`) since Outpost
+//     serves Streamable HTTP synchronously over `POST`.
 //   - `POST /mcp`: enforces checks in strict order:
 //     1. Host & Origin DNS-rebinding check (`403 Forbidden`).
-//     2. Constant-time SHA-256 `Authorization: Bearer <token>` authentication
-//        against configured client hashes (`401 Unauthorized` with
-//        `WWW-Authenticate: Bearer realm="outpost"`), stripping the
-//        `Authorization` header before forwarding.
+//     2. Single `Authorization: Bearer <token>` authentication (rejecting
+//     duplicate headers with `401`) using constant-time SHA-256 matching
+//     against configured client hashes (`401 Unauthorized` with
+//     `WWW-Authenticate: Bearer realm="outpost"`), stripping the header.
 //     3. Hard `MaxBodyBytes` request limit (default 4 MiB, returning
-//        `413 Request Entity Too Large` rather than silent truncation).
+//     `413 Request Entity Too Large` rather than silent truncation).
 //     4. Single-frame scalar-ID JSON-RPC 2.0 validation via
-//        [ParseStrictJSONRPC] (`400 Bad Request`), rejecting batch arrays.
+//     [ParseStrictJSONRPC] (`400 Bad Request`), rejecting batch arrays.
 //     5. Optional `Mcp-Method` header consistency verification (`400`).
-//     6. Client-bound `Mcp-Session-Id` minting (`initialize`, 30-minute idle TTL)
-//        and cross-client binding verification (`404 Not Found` on mismatch,
-//        `400` when `require_session_id` is true and missing).
+//     6. Single client-bound `Mcp-Session-Id` minting (`initialize`, 30m idle
+//     TTL, blocked while quarantined via [HTTPHandler.SetQuarantineCheck]),
+//     duplicate header rejection (`400`), and cross-client binding checks
+//     (`404` on mismatch, `400` if `require_session_id` is true).
 //     7. W3C `Traceparent` propagation and `X-Idempotency-Key` forwarding;
-//        JSON-RPC notifications returning nil yield `202 Accepted`.
+//     JSON-RPC notifications returning nil yield `202 Accepted`.
 //
 // # Concurrency and contributor notes
 //

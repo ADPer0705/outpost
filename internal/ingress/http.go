@@ -21,6 +21,11 @@ import (
 	"golang.org/x/time/rate"
 )
 
+// =============================================================================
+// Constants & types
+// =============================================================================
+
+// Ingress body size limits, session bounds, and `initialize` rate limits.
 const (
 	defaultMaxIngressBodyBytes = 4 * 1024 * 1024 // 4 MiB
 	sessionIdleTTL             = 30 * time.Minute
@@ -31,6 +36,8 @@ const (
 	maxInitLimiters            = 1024
 )
 
+// activeSession records ownership and last activity timestamp for a minted
+// `Mcp-Session-Id`.
 type activeSession struct {
 	clientID string
 	lastSeen time.Time
@@ -54,9 +61,16 @@ type HTTPHandler struct {
 	isClientQuarantined func(clientID string) bool
 }
 
-// NewHTTPHandler constructs an [HTTPHandler] using getConfig for live hot-reloaded
-// server/auth settings and mux to process validated MCP JSON-RPC requests.
-func NewHTTPHandler(getConfig interceptor.ConfigProvider, mux *multiplexer.Multiplexer) *HTTPHandler {
+// =============================================================================
+// Construction & routing
+// =============================================================================
+
+// NewHTTPHandler constructs an [HTTPHandler] using getConfig for live
+// hot-reloaded server/auth settings and mux to process validated MCP requests.
+func NewHTTPHandler(
+	getConfig interceptor.ConfigProvider,
+	mux *multiplexer.Multiplexer,
+) *HTTPHandler {
 	return &HTTPHandler{
 		getConfig:    getConfig,
 		mux:          mux,
@@ -96,7 +110,10 @@ func (h *HTTPHandler) Register(serveMux *http.ServeMux) {
 			http.Error(w, "ingress configuration unavailable", http.StatusInternalServerError)
 			return
 		}
-		if err := ValidateHostAndOrigin(r, cfg.Server.Listen, cfg.Server.AllowedHosts, cfg.Server.AllowedOrigins); err != nil {
+		err := ValidateHostAndOrigin(
+			r, cfg.Server.Listen, cfg.Server.AllowedHosts, cfg.Server.AllowedOrigins,
+		)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
@@ -107,6 +124,8 @@ func (h *HTTPHandler) Register(serveMux *http.ServeMux) {
 	serveMux.HandleFunc("POST /mcp", h.handleMCP)
 }
 
+// configSnapshot returns the current runtime configuration or nil if
+// unavailable.
 func (h *HTTPHandler) configSnapshot() *config.Config {
 	if h == nil || h.getConfig == nil {
 		return nil
@@ -114,25 +133,42 @@ func (h *HTTPHandler) configSnapshot() *config.Config {
 	return h.getConfig()
 }
 
+// handleMCP processes `POST /mcp` through Host/Origin checks, bearer auth,
+// hard body limits, strict JSON-RPC validation, session enforcement, and
+// multiplexer dispatch.
 func (h *HTTPHandler) handleMCP(w http.ResponseWriter, r *http.Request) {
 	cfg := h.configSnapshot()
 	if cfg == nil || h.mux == nil {
-		writeJSONRPC(w, http.StatusInternalServerError, strictErr(nil, core.ErrCodeInternal, "ingress handler unavailable"))
+		writeJSONRPC(
+			w, http.StatusInternalServerError,
+			strictErr(nil, core.ErrCodeInternal, "ingress handler unavailable"),
+		)
 		return
 	}
 
-	if err := ValidateHostAndOrigin(r, cfg.Server.Listen, cfg.Server.AllowedHosts, cfg.Server.AllowedOrigins); err != nil {
+	err := ValidateHostAndOrigin(
+		r, cfg.Server.Listen, cfg.Server.AllowedHosts, cfg.Server.AllowedOrigins,
+	)
+	if err != nil {
 		writeJSONRPC(w, http.StatusForbidden, strictErr(nil, core.ErrCodeAuthOrPolicy, err.Error()))
 		return
 	}
 
-	clientID, ok := h.authenticate(cfg, r.Header.Get("Authorization"))
+	authVals := r.Header.Values("Authorization")
+	var clientID string
+	var ok bool
+	if len(authVals) == 1 {
+		clientID, ok = h.authenticate(cfg, authVals[0])
+	}
 	if !ok {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="outpost"`)
 		writeJSONRPC(w, http.StatusUnauthorized, &core.JSONRPCMessage{
 			JSONRPC: "2.0",
 			ID:      json.RawMessage("null"),
-			Error:   &core.JSONRPCError{Code: core.ErrCodeAuthOrPolicy, Message: "unauthorized: invalid or missing bearer token"},
+			Error: &core.JSONRPCError{
+				Code:    core.ErrCodeAuthOrPolicy,
+				Message: "unauthorized: invalid or missing bearer token",
+			},
 		})
 		return
 	}
@@ -148,10 +184,17 @@ func (h *HTTPHandler) handleMCP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			writeJSONRPC(w, http.StatusRequestEntityTooLarge, strictErr(nil, core.ErrCodeInvalidRequest, fmt.Sprintf("request body exceeds %d bytes", maxBytes)))
+			msg := fmt.Sprintf("request body exceeds %d bytes", maxBytes)
+			writeJSONRPC(
+				w, http.StatusRequestEntityTooLarge,
+				strictErr(nil, core.ErrCodeInvalidRequest, msg),
+			)
 			return
 		}
-		writeJSONRPC(w, http.StatusBadRequest, strictErr(nil, core.ErrCodeParse, "failed to read request body"))
+		writeJSONRPC(
+			w, http.StatusBadRequest,
+			strictErr(nil, core.ErrCodeParse, "failed to read request body"),
+		)
 		return
 	}
 
@@ -161,25 +204,53 @@ func (h *HTTPHandler) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Header consistency check (body remains authoritative; inspect all values).
+	// Header consistency check (body remains authoritative; inspect all).
 	for _, hdrMethod := range r.Header.Values("Mcp-Method") {
 		if hdrMethod != "" && msg.Method != hdrMethod {
-			writeJSONRPC(w, http.StatusBadRequest, strictErr(safeID(msg.ID), core.ErrCodeInvalidRequest, "Mcp-Method header mismatch with JSON-RPC body"))
+			writeJSONRPC(
+				w, http.StatusBadRequest,
+				strictErr(
+					safeID(msg.ID), core.ErrCodeInvalidRequest,
+					"Mcp-Method header mismatch with JSON-RPC body",
+				),
+			)
 			return
 		}
 	}
 
-	// Strip inbound Authorization so downstream/upstream layers never access client credentials.
+	// Strip Authorization so downstream/upstream layers never see tokens.
 	r.Header.Del("Authorization")
 
-	sessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
+	sessVals := r.Header.Values("Mcp-Session-Id")
+	if len(sessVals) > 1 {
+		writeJSONRPC(
+			w, http.StatusBadRequest,
+			strictErr(
+				safeID(msg.ID), core.ErrCodeInvalidRequest, "duplicate Mcp-Session-Id header",
+			),
+		)
+		return
+	}
+	var sessionID string
+	if len(sessVals) == 1 {
+		sessionID = strings.TrimSpace(sessVals[0])
+	}
+
 	if msg.Method == "initialize" {
 		if h.hasQuarantinedClient(clientID) {
-			writeJSONRPC(w, http.StatusForbidden, strictErr(safeID(msg.ID), core.ErrCodeAuthOrPolicy, "client has a quarantined session; run 'outpost session reset' before initializing a new session"))
+			qMsg := "client has a quarantined session; run 'outpost session reset' " +
+				"before initializing a new session"
+			writeJSONRPC(
+				w, http.StatusForbidden,
+				strictErr(safeID(msg.ID), core.ErrCodeAuthOrPolicy, qMsg),
+			)
 			return
 		}
 		if !h.allowInitialize(clientID) {
-			writeJSONRPC(w, http.StatusTooManyRequests, strictErr(safeID(msg.ID), core.ErrCodeRateOrLoop, "initialize rate limit exceeded"))
+			writeJSONRPC(
+				w, http.StatusTooManyRequests,
+				strictErr(safeID(msg.ID), core.ErrCodeRateOrLoop, "initialize rate limit exceeded"),
+			)
 			return
 		}
 		if sessionID != "" && h.validateSession(sessionID, clientID) {
@@ -188,19 +259,34 @@ func (h *HTTPHandler) handleMCP(w http.ResponseWriter, r *http.Request) {
 			var minted bool
 			sessionID, minted = h.mintSession(clientID)
 			if !minted {
-				writeJSONRPC(w, http.StatusTooManyRequests, strictErr(safeID(msg.ID), core.ErrCodeRateOrLoop, "too many active sessions"))
+				writeJSONRPC(
+					w, http.StatusTooManyRequests,
+					strictErr(safeID(msg.ID), core.ErrCodeRateOrLoop, "too many active sessions"),
+				)
 				return
 			}
 			w.Header().Set("Mcp-Session-Id", sessionID)
 		}
 	} else if sessionID != "" {
 		if !h.validateSession(sessionID, clientID) {
-			writeJSONRPC(w, http.StatusNotFound, strictErr(safeID(msg.ID), core.ErrCodeAuthOrPolicy, "unknown or unauthorized Mcp-Session-Id"))
+			writeJSONRPC(
+				w, http.StatusNotFound,
+				strictErr(
+					safeID(msg.ID), core.ErrCodeAuthOrPolicy,
+					"unknown or unauthorized Mcp-Session-Id",
+				),
+			)
 			return
 		}
 	} else {
 		if cfg.Server.RequireSessionID {
-			writeJSONRPC(w, http.StatusBadRequest, strictErr(safeID(msg.ID), core.ErrCodeInvalidRequest, "missing required Mcp-Session-Id header"))
+			writeJSONRPC(
+				w, http.StatusBadRequest,
+				strictErr(
+					safeID(msg.ID), core.ErrCodeInvalidRequest,
+					"missing required Mcp-Session-Id header",
+				),
+			)
 			return
 		}
 		sessionID = "default:" + clientID
@@ -235,6 +321,11 @@ func (h *HTTPHandler) handleMCP(w http.ResponseWriter, r *http.Request) {
 	writeJSONRPC(w, http.StatusOK, resp)
 }
 
+// =============================================================================
+// Session & rate management
+// =============================================================================
+
+// nowTime returns the current timestamp using h.now when configured.
 func (h *HTTPHandler) nowTime() time.Time {
 	if h != nil && h.now != nil {
 		return h.now()
@@ -242,6 +333,8 @@ func (h *HTTPHandler) nowTime() time.Time {
 	return time.Now()
 }
 
+// hasQuarantinedClient safely invokes the configured quarantine callback for
+// clientID.
 func (h *HTTPHandler) hasQuarantinedClient(clientID string) bool {
 	h.sessMu.Lock()
 	fn := h.isClientQuarantined
@@ -249,6 +342,8 @@ func (h *HTTPHandler) hasQuarantinedClient(clientID string) bool {
 	return fn != nil && fn(clientID)
 }
 
+// allowInitialize enforces a per-client token-bucket burst limit on
+// `initialize` calls.
 func (h *HTTPHandler) allowInitialize(clientID string) bool {
 	now := h.nowTime()
 	h.sessMu.Lock()
@@ -270,6 +365,8 @@ func (h *HTTPHandler) allowInitialize(clientID string) bool {
 	return lim.AllowN(now, 1)
 }
 
+// mintSession allocates a random `Mcp-Session-Id` bound to clientID after
+// reaping expired sessions and enforcing per-client/global capacity limits.
 func (h *HTTPHandler) mintSession(clientID string) (string, bool) {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
@@ -297,7 +394,9 @@ func (h *HTTPHandler) mintSession(clientID string) (string, bool) {
 			continue
 		}
 		clientCount++
-		if clientOldestKey == "" || s.lastSeen.Before(clientOldestTime) {
+		earlier := s.lastSeen.Before(clientOldestTime)
+		tie := s.lastSeen.Equal(clientOldestTime) && k < clientOldestKey
+		if clientOldestKey == "" || earlier || tie {
 			clientOldestKey = k
 			clientOldestTime = s.lastSeen
 		}
@@ -319,6 +418,8 @@ func (h *HTTPHandler) mintSession(clientID string) (string, bool) {
 	return sid, true
 }
 
+// validateSession verifies that sessionID exists, belongs to clientID, and has
+// not expired past [sessionIdleTTL], refreshing its lastSeen timestamp.
 func (h *HTTPHandler) validateSession(sessionID, clientID string) bool {
 	now := h.nowTime()
 	h.sessMu.Lock()
@@ -334,6 +435,12 @@ func (h *HTTPHandler) validateSession(sessionID, clientID string) bool {
 	return true
 }
 
+// =============================================================================
+// Auth, tracing & responses
+// =============================================================================
+
+// parseOrMintTrace preserves a valid W3C Traceparent trace ID with a fresh span
+// ID, or mints a new sampled trace when hdr is missing or invalid.
 func parseOrMintTrace(hdr string) (traceID, spanID, traceParent string) {
 	spanID = randomHex(8)
 	parts := strings.Split(strings.TrimSpace(hdr), "-")
@@ -354,6 +461,7 @@ func parseOrMintTrace(hdr string) (traceID, spanID, traceParent string) {
 	return traceID, spanID, traceParent
 }
 
+// isAllZero reports whether every byte in s is ASCII `'0'`.
 func isAllZero(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] != '0' {
@@ -363,20 +471,25 @@ func isAllZero(s string) bool {
 	return true
 }
 
+// randomHex generates n random bytes formatted as lowercase hex.
 func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
 
+// isHex reports whether s decodes cleanly as even-length hexadecimal bytes.
 func isHex(s string) bool {
 	_, err := hex.DecodeString(s)
 	return err == nil
 }
 
+// authenticate verifies a `Bearer <token>` header against configured client
+// SHA-256 hashes in constant time without early exit.
 func (h *HTTPHandler) authenticate(cfg *config.Config, authHeader string) (string, bool) {
 	const prefix = "Bearer "
-	if cfg == nil || len(authHeader) < len(prefix) || !strings.EqualFold(authHeader[:len(prefix)], prefix) {
+	if cfg == nil || len(authHeader) < len(prefix) ||
+		!strings.EqualFold(authHeader[:len(prefix)], prefix) {
 		return "", false
 	}
 	token := strings.TrimSpace(authHeader[len(prefix):])
@@ -398,6 +511,8 @@ func (h *HTTPHandler) authenticate(cfg *config.Config, authHeader string) (strin
 	return matchedID, matched
 }
 
+// writeJSONRPC writes msg as `application/json` without escaping `<`, `>`, or
+// `&` using HTTP status code status.
 func writeJSONRPC(w http.ResponseWriter, status int, msg *core.JSONRPCMessage) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

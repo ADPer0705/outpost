@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// =============================================================================
+// Host & Origin validation
+// =============================================================================
+
 // ValidateHostAndOrigin guards against DNS rebinding and cross-origin browser
 // requests on MCP HTTP ingress endpoints.
 //
@@ -15,11 +19,15 @@ import (
 //   - `r.Host` is non-empty and matches either an entry in allowedHosts
 //     (case-insensitive) or a loopback host (`localhost`, `127.0.0.1`, `::1`)
 //     whose port matches listenAddr's port whenever listenAddr specifies one
-//     (except omitting the port is allowed when listenAddr uses port 80 or 443);
+//     (except omitting the port is allowed when listenAddr uses 80 or 443);
 //   - any supplied `Origin` header matches an exact case-insensitive entry (or
 //     `"*"`) in allowedOrigins. Requests omitting `Origin` (e.g., CLI/native
 //     MCP clients) are allowed.
-func ValidateHostAndOrigin(r *http.Request, listenAddr string, allowedHosts, allowedOrigins []string) error {
+func ValidateHostAndOrigin(
+	r *http.Request,
+	listenAddr string,
+	allowedHosts, allowedOrigins []string,
+) error {
 	if r == nil {
 		return fmt.Errorf("missing HTTP request")
 	}
@@ -45,6 +53,8 @@ func ValidateHostAndOrigin(r *http.Request, listenAddr string, allowedHosts, all
 	return nil
 }
 
+// isAllowedHost reports whether host matches extraAllowed (case-insensitive) or
+// resolves to a loopback address on the port bound by listenAddr.
 func isAllowedHost(host, listenAddr string, extraAllowed []string) bool {
 	for _, h := range extraAllowed {
 		if strings.EqualFold(host, strings.TrimSpace(h)) {
@@ -78,6 +88,7 @@ func isAllowedHost(host, listenAddr string, extraAllowed []string) bool {
 	return true
 }
 
+// isAllowedOrigin reports whether origin matches an entry in allowed or `"*"`.
 func isAllowedOrigin(origin string, allowed []string) bool {
 	for _, a := range allowed {
 		a = strings.TrimSpace(a)

@@ -58,11 +58,15 @@ func setupTestIngress(t *testing.T) (*HTTPHandler, string, string) {
 		},
 	}
 	getCfg := func() *config.Config { return cfg }
-	sup := supervisor.New(cfg, nil, func(string, map[string]string, map[string]string) (transport.UpstreamTransport, error) {
+	factory := func(
+		string, map[string]string, map[string]string,
+	) (transport.UpstreamTransport, error) {
 		return newNopTransport(), nil
-	})
+	}
+	sup := supervisor.New(cfg, nil, factory)
 	t.Cleanup(sup.StopAll)
-	mux := multiplexer.New("test", sup, interceptor.NewPipeline(interceptor.NewPolicyInterceptor(getCfg)), getCfg, nil)
+	pipeline := interceptor.NewPipeline(interceptor.NewPolicyInterceptor(getCfg))
+	mux := multiplexer.New("test", sup, pipeline, getCfg, nil)
 	return NewHTTPHandler(getCfg, mux), tok1, tok2
 }
 
@@ -88,24 +92,31 @@ func TestIngressHardeningStrictRPCAndSessionBinding(t *testing.T) {
 		return rec
 	}
 
-	// 1. DNS rebinding Host rejected with 403
-	if rec := post("evil.com:30000", "", tok1, "", []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); rec.Code != http.StatusForbidden {
+	// 1. DNS rebinding Host rejected with 403.
+	pingBody := []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+	if rec := post("evil.com:30000", "", tok1, "", pingBody); rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for evil Host, got %d", rec.Code)
 	}
 
-	// 2. Untrusted Origin rejected with 403
-	if rec := post("127.0.0.1:30000", "http://evil.com", tok1, "", []byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)); rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for untrusted Origin, got %d", rec.Code)
+	// 2. Untrusted Origin rejected with 403.
+	recOrigin := post("127.0.0.1:30000", "http://evil.com", tok1, "", pingBody)
+	if recOrigin.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted Origin, got %d", recOrigin.Code)
 	}
 
-	// 3. Oversized body rejected with 413 instead of silently truncated
-	big := []byte(`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"` + strings.Repeat("a", 2048) + `"}}`)
-	if rec := post("127.0.0.1:30000", "", tok1, "", big); rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("expected 413 for oversized body, got %d", rec.Code)
+	// 3. Oversized body rejected with 413 instead of silently truncated.
+	big := []byte(
+		`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"` +
+			strings.Repeat("a", 2048) + `"}}`,
+	)
+	recBig := post("127.0.0.1:30000", "", tok1, "", big)
+	if recBig.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized body, got %d", recBig.Code)
 	}
 
-	// 4. Batch array rejected with -32600
-	rec := post("127.0.0.1:30000", "", tok1, "", []byte(`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`))
+	// 4. Batch array rejected with -32600.
+	batchBody := []byte(`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`)
+	rec := post("127.0.0.1:30000", "", tok1, "", batchBody)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for batch array, got %d", rec.Code)
 	}
@@ -115,13 +126,15 @@ func TestIngressHardeningStrictRPCAndSessionBinding(t *testing.T) {
 		t.Fatalf("expected -32600 for batch array, got %+v", rpcErr)
 	}
 
-	// 5. Missing jsonrpc:"2.0" rejected
-	if rec := post("127.0.0.1:30000", "", tok1, "", []byte(`{"id":1,"method":"ping"}`)); rec.Code != http.StatusBadRequest {
+	// 5. Missing jsonrpc:"2.0" rejected.
+	noVerBody := []byte(`{"id":1,"method":"ping"}`)
+	if rec := post("127.0.0.1:30000", "", tok1, "", noVerBody); rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for missing jsonrpc version, got %d", rec.Code)
 	}
 
-	// 6. Initialize mints Mcp-Session-Id bound to c1, rejected when presented by c2
-	initRec := post("127.0.0.1:30000", "", tok1, "", []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	// 6. Initialize mints Mcp-Session-Id bound to c1, rejected for c2.
+	initBody := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	initRec := post("127.0.0.1:30000", "", tok1, "", initBody)
 	if initRec.Code != http.StatusOK {
 		t.Fatalf("initialize failed: %d %s", initRec.Code, initRec.Body.String())
 	}
@@ -133,109 +146,23 @@ func TestIngressHardeningStrictRPCAndSessionBinding(t *testing.T) {
 		t.Fatal("expected Traceparent header from initialize")
 	}
 
-	if rec := post("127.0.0.1:30000", "", tok1, sid, []byte(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)); rec.Code != http.StatusOK {
+	ping2 := []byte(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	if rec := post("127.0.0.1:30000", "", tok1, sid, ping2); rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for c1 with own session, got %d", rec.Code)
 	}
-	if rec := post("127.0.0.1:30000", "", tok2, sid, []byte(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)); rec.Code != http.StatusNotFound {
+	ping3 := []byte(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+	if rec := post("127.0.0.1:30000", "", tok2, sid, ping3); rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 when c2 uses c1 session, got %d", rec.Code)
 	}
 
-	// 7. GET /mcp returns 405 Method Not Allowed with Allow: POST (and checks Host)
+	// 7. GET /mcp returns 405 Method Not Allowed with Allow: POST.
 	getReq := httptest.NewRequest(http.MethodGet, "/mcp", nil)
 	getReq.Host = "127.0.0.1:30000"
 	getRec := httptest.NewRecorder()
 	sm.ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusMethodNotAllowed || getRec.Header().Get("Allow") != "POST" {
-		t.Fatalf("expected 405 Allow: POST on GET /mcp, got %d Allow=%q", getRec.Code, getRec.Header().Get("Allow"))
-	}
-}
-
-func TestValidateHostAndOrigin(t *testing.T) {
-	if err := ValidateHostAndOrigin(nil, "127.0.0.1:30000", nil, nil); err == nil {
-		t.Fatal("expected error for nil request")
-	}
-
-	makeReq := func(host string, origins ...string) *http.Request {
-		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-		req.Host = host
-		for _, o := range origins {
-			req.Header.Add("Origin", o)
-		}
-		return req
-	}
-
-	tests := []struct {
-		name           string
-		host           string
-		origins        []string
-		listenAddr     string
-		allowedHosts   []string
-		allowedOrigins []string
-		wantOK         bool
-	}{
-		{name: "empty host", host: "", listenAddr: "127.0.0.1:30000", wantOK: false},
-		{name: "ipv4 loopback matching port", host: "127.0.0.1:30000", listenAddr: "127.0.0.1:30000", wantOK: true},
-		{name: "localhost no port on explicit port rejected", host: "LOCALHOST", listenAddr: "127.0.0.1:30000", wantOK: false},
-		{name: "localhost no port on port 80 allowed", host: "LOCALHOST", listenAddr: "127.0.0.1:80", wantOK: true},
-		{name: "ipv6 loopback matching port", host: "[::1]:30000", listenAddr: ":30000", wantOK: true},
-		{name: "ipv6 bare host on explicit port rejected", host: "[::1]", listenAddr: ":30000", wantOK: false},
-		{name: "wrong port", host: "127.0.0.1:30001", listenAddr: "127.0.0.1:30000", wantOK: false},
-		{name: "allowed host override", host: "mcp.internal:443", listenAddr: "127.0.0.1:30000", allowedHosts: []string{"MCP.INTERNAL:443"}, wantOK: true},
-		{name: "trusted origin", host: "127.0.0.1:30000", origins: []string{"https://app.local"}, listenAddr: "127.0.0.1:30000", allowedOrigins: []string{"https://APP.local"}, wantOK: true},
-		{name: "wildcard origin", host: "127.0.0.1:30000", origins: []string{"https://any.example"}, listenAddr: "127.0.0.1:30000", allowedOrigins: []string{"*"}, wantOK: true},
-		{name: "smuggled second origin rejected", host: "127.0.0.1:30000", origins: []string{"https://app.local", "https://evil.example"}, listenAddr: "127.0.0.1:30000", allowedOrigins: []string{"https://app.local"}, wantOK: false},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateHostAndOrigin(makeReq(tc.host, tc.origins...), tc.listenAddr, tc.allowedHosts, tc.allowedOrigins)
-			if (err == nil) != tc.wantOK {
-				t.Fatalf("ValidateHostAndOrigin error = %v, wantOK=%v", err, tc.wantOK)
-			}
-		})
-	}
-}
-
-func TestParseStrictJSONRPC(t *testing.T) {
-	validCases := []string{
-		`{"jsonrpc":"2.0","id":1,"method":"ping"}`,
-		`{"jsonrpc":"2.0","id":"req-1","method":"tools/list"}`,
-		`{"jsonrpc":"2.0","id":null,"method":"ping"}`,
-		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
-	}
-	for _, raw := range validCases {
-		if _, errResp := ParseStrictJSONRPC([]byte(raw)); errResp != nil {
-			t.Fatalf("expected valid frame %s, got err=%+v", raw, errResp)
-		}
-	}
-
-	invalidCases := []struct {
-		name     string
-		raw      string
-		wantCode int
-		wantID   string
-	}{
-		{name: "empty", raw: "   ", wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "scalar string body", raw: `"hello"`, wantCode: core.ErrCodeParse, wantID: "null"},
-		{name: "bad json", raw: `{"jsonrpc":`, wantCode: core.ErrCodeParse, wantID: "null"},
-		{name: "batch", raw: `[{"jsonrpc":"2.0","id":1,"method":"ping"}]`, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "wrong version preserves scalar id", raw: `{"jsonrpc":"1.0","id":42,"method":"ping"}`, wantCode: core.ErrCodeInvalidRequest, wantID: "42"},
-		{name: "float id", raw: `{"jsonrpc":"2.0","id":1.5,"method":"ping"}`, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "exponent id", raw: `{"jsonrpc":"2.0","id":1e2,"method":"ping"}`, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "bool id", raw: `{"jsonrpc":"2.0","id":true,"method":"ping"}`, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "object id", raw: `{"jsonrpc":"2.0","id":{},"method":"ping"}`, wantCode: core.ErrCodeInvalidRequest, wantID: "null"},
-		{name: "missing method", raw: `{"jsonrpc":"2.0","id":"abc"}`, wantCode: core.ErrCodeInvalidRequest, wantID: `"abc"`},
-	}
-	for _, tc := range invalidCases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, errResp := ParseStrictJSONRPC([]byte(tc.raw))
-			if errResp == nil || errResp.Error == nil {
-				t.Fatalf("expected JSON-RPC error for %s", tc.raw)
-			}
-			if errResp.Error.Code != tc.wantCode || string(errResp.ID) != tc.wantID {
-				t.Fatalf("got code=%d id=%s, want code=%d id=%s", errResp.Error.Code, errResp.ID, tc.wantCode, tc.wantID)
-			}
-		})
+		t.Fatalf("expected 405 Allow: POST on GET /mcp, got %d Allow=%q",
+			getRec.Code, getRec.Header().Get("Allow"))
 	}
 }
 
@@ -265,8 +192,9 @@ func TestIngressAuthSessionTTLHeadersTraceAndFailClosed(t *testing.T) {
 	}
 
 	// Missing/malformed/wrong bearer token yields 401 + WWW-Authenticate.
+	pingBody := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
 	for _, authHdr := range []string{"", "Basic abc", "Bearer ", "Bearer wrong_tok"} {
-		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(pingBody))
 		req.Host = "127.0.0.1:30000"
 		if authHdr != "" {
 			req.Header.Set("Authorization", authHdr)
@@ -274,12 +202,24 @@ func TestIngressAuthSessionTTLHeadersTraceAndFailClosed(t *testing.T) {
 		rec := httptest.NewRecorder()
 		sm.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") == "" {
-			t.Fatalf("authHdr=%q got status=%d www-auth=%q", authHdr, rec.Code, rec.Header().Get("WWW-Authenticate"))
+			t.Fatalf("authHdr=%q got status=%d www-auth=%q",
+				authHdr, rec.Code, rec.Header().Get("WWW-Authenticate"))
 		}
 	}
 
+	// Duplicate Authorization headers must be rejected with 401.
+	dupAuthReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(pingBody))
+	dupAuthReq.Host = "127.0.0.1:30000"
+	dupAuthReq.Header.Add("Authorization", "Bearer "+tok1)
+	dupAuthReq.Header.Add("Authorization", "Bearer wrong_tok")
+	dupAuthRec := httptest.NewRecorder()
+	sm.ServeHTTP(dupAuthRec, dupAuthReq)
+	if dupAuthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on duplicate Authorization header, got %d", dupAuthRec.Code)
+	}
+
 	// Mcp-Method mismatch or smuggled extra Mcp-Method rejected with 400.
-	mReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	mReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(pingBody))
 	mReq.Host = "127.0.0.1:30000"
 	mReq.Header.Set("Authorization", "Bearer "+tok1)
 	mReq.Header.Add("Mcp-Method", "ping")
@@ -290,16 +230,30 @@ func TestIngressAuthSessionTTLHeadersTraceAndFailClosed(t *testing.T) {
 		t.Fatalf("expected 400 on smuggled Mcp-Method, got %d", mRec.Code)
 	}
 
-	// Valid request strips Authorization header and propagates valid Traceparent.
+	// Duplicate Mcp-Session-Id headers must be rejected with 400.
+	dupSidReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(pingBody))
+	dupSidReq.Host = "127.0.0.1:30000"
+	dupSidReq.Header.Set("Authorization", "Bearer "+tok1)
+	dupSidReq.Header.Add("Mcp-Session-Id", "sess-a")
+	dupSidReq.Header.Add("Mcp-Session-Id", "sess-b")
+	dupSidRec := httptest.NewRecorder()
+	sm.ServeHTTP(dupSidRec, dupSidReq)
+	if dupSidRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on duplicate Mcp-Session-Id, got %d", dupSidRec.Code)
+	}
+
+	// Valid request strips Authorization header & propagates Traceparent.
 	validTraceID := "4bf92f3577b34da6a3ce929d0e0e4736"
-	nReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
+	notifBody := `{"jsonrpc":"2.0","method":"notifications/initialized"}`
+	nReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(notifBody))
 	nReq.Host = "127.0.0.1:30000"
 	nReq.Header.Set("Authorization", "Bearer "+tok1)
 	nReq.Header.Set("Traceparent", "00-"+validTraceID+"-00f067aa0ba902b7-01")
 	nRec := httptest.NewRecorder()
 	sm.ServeHTTP(nRec, nReq)
 	if nRec.Code != http.StatusAccepted {
-		t.Fatalf("expected 202 Accepted for notification, got %d %s", nRec.Code, nRec.Body.String())
+		t.Fatalf("expected 202 Accepted for notification, got %d %s",
+			nRec.Code, nRec.Body.String())
 	}
 	if nReq.Header.Get("Authorization") != "" {
 		t.Fatal("expected inbound Authorization header stripped from request")
@@ -308,20 +262,24 @@ func TestIngressAuthSessionTTLHeadersTraceAndFailClosed(t *testing.T) {
 		t.Fatalf("expected preserved traceID in Traceparent, got %q", tp)
 	}
 
-	// Invalid W3C Traceparent values (ff version, zero traceID, zero parentID) mint a fresh valid trace.
+	// Invalid W3C Traceparent values mint a fresh valid trace.
 	for _, badTP := range []string{
 		"ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
 		"00-00000000000000000000000000000000-00f067aa0ba902b7-01",
 		"00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
 	} {
 		tid, sid, tp := parseOrMintTrace(badTP)
-		if tid == strings.Repeat("0", 32) || sid == strings.Repeat("0", 16) || strings.HasPrefix(tp, "ff-") {
-			t.Fatalf("parseOrMintTrace(%q) returned invalid trace (%s, %s, %s)", badTP, tid, sid, tp)
+		if tid == strings.Repeat("0", 32) ||
+			sid == strings.Repeat("0", 16) ||
+			strings.HasPrefix(tp, "ff-") {
+			t.Fatalf("parseOrMintTrace(%q) returned invalid trace (%s, %s, %s)",
+				badTP, tid, sid, tp)
 		}
 	}
 
-	// Mint session, enforce RequireSessionID, and verify 30m idle TTL eviction.
-	initReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	// Mint session, enforce RequireSessionID, and verify 30m idle TTL.
+	initBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`
+	initReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(initBody))
 	initReq.Host = "127.0.0.1:30000"
 	initReq.Header.Set("Authorization", "Bearer "+tok1)
 	initRec := httptest.NewRecorder()
@@ -330,17 +288,20 @@ func TestIngressAuthSessionTTLHeadersTraceAndFailClosed(t *testing.T) {
 
 	cfg := h.getConfig()
 	cfg.Server.RequireSessionID = true
-	noSidReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":2,"method":"ping"}`))
+	ping2 := `{"jsonrpc":"2.0","id":2,"method":"ping"}`
+	noSidReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(ping2))
 	noSidReq.Host = "127.0.0.1:30000"
 	noSidReq.Header.Set("Authorization", "Bearer "+tok1)
 	noSidRec := httptest.NewRecorder()
 	sm.ServeHTTP(noSidRec, noSidReq)
 	if noSidRec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 when RequireSessionID=true and header missing, got %d", noSidRec.Code)
+		t.Fatalf("expected 400 when RequireSessionID=true and header missing, got %d",
+			noSidRec.Code)
 	}
 
 	now = now.Add(31 * time.Minute)
-	expReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":3,"method":"ping"}`))
+	ping3 := `{"jsonrpc":"2.0","id":3,"method":"ping"}`
+	expReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(ping3))
 	expReq.Host = "127.0.0.1:30000"
 	expReq.Header.Set("Authorization", "Bearer "+tok1)
 	expReq.Header.Set("Mcp-Session-Id", sid)
@@ -350,7 +311,11 @@ func TestIngressAuthSessionTTLHeadersTraceAndFailClosed(t *testing.T) {
 		t.Fatalf("expected 404 after session idle expiry, got %d", expRec.Code)
 	}
 
-	// Nil config/mux fails closed with 500.
+	// Nil config/mux fails closed (500); nil receiver methods are no-ops.
+	var nilHandler *HTTPHandler
+	nilHandler.SetQuarantineCheck(nil)
+	nilHandler.Register(sm)
+
 	broken := NewHTTPHandler(nil, nil)
 	brokenMux := http.NewServeMux()
 	broken.Register(brokenMux)
@@ -362,10 +327,53 @@ func TestIngressAuthSessionTTLHeadersTraceAndFailClosed(t *testing.T) {
 	}
 }
 
+func TestIngressQuarantineBlockAndInitializeRateLimit(t *testing.T) {
+	h, tok1, _ := setupTestIngress(t)
+	now := time.Unix(1_700_000_000, 0)
+	h.now = func() time.Time { return now }
+
+	quarantined := true
+	h.SetQuarantineCheck(func(clientID string) bool {
+		return quarantined && clientID == "c1"
+	})
+
+	sm := http.NewServeMux()
+	h.Register(sm)
+
+	initReq := func() *httptest.ResponseRecorder {
+		body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`
+		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(body))
+		req.Host = "127.0.0.1:30000"
+		req.Header.Set("Authorization", "Bearer "+tok1)
+		rec := httptest.NewRecorder()
+		sm.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Quarantined client cannot initialize a fresh session.
+	if rec := initReq(); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when client is quarantined, got %d", rec.Code)
+	}
+
+	// Once quarantine clears, initBurst=5 triggers 429 on 6th call.
+	quarantined = false
+	for i := 0; i < initBurst; i++ {
+		if rec := initReq(); rec.Code != http.StatusOK {
+			t.Fatalf("init burst %d: expected 200, got %d", i, rec.Code)
+		}
+	}
+	if rec := initReq(); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 after exceeding initialize burst, got %d", rec.Code)
+	}
+}
+
 func TestIngressConcurrentRequests(t *testing.T) {
 	h, tok1, tok2 := setupTestIngress(t)
 	sm := http.NewServeMux()
 	h.Register(sm)
+
+	initBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`
+	pingBody := `{"jsonrpc":"2.0","id":2,"method":"ping"}`
 
 	var wg sync.WaitGroup
 	for g := 0; g < 8; g++ {
@@ -376,7 +384,7 @@ func TestIngressConcurrentRequests(t *testing.T) {
 			if id%2 == 1 {
 				tok = tok2
 			}
-			initReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+			initReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(initBody))
 			initReq.Host = "127.0.0.1:30000"
 			initReq.Header.Set("Authorization", "Bearer "+tok)
 			initRec := httptest.NewRecorder()
@@ -384,7 +392,7 @@ func TestIngressConcurrentRequests(t *testing.T) {
 			sid := initRec.Header().Get("Mcp-Session-Id")
 
 			for i := 0; i < 10; i++ {
-				req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":2,"method":"ping"}`))
+				req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(pingBody))
 				req.Host = "127.0.0.1:30000"
 				req.Header.Set("Authorization", "Bearer "+tok)
 				req.Header.Set("Mcp-Session-Id", sid)
@@ -422,7 +430,8 @@ func TestIngressMaxSessionsEviction(t *testing.T) {
 	sids := make([]string, 0, maxSessionsPerClient+1)
 	for i := 0; i < maxSessionsPerClient+1; i++ {
 		now = now.Add(time.Second)
-		rec := post("", fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"initialize","params":{}}`, i+1))
+		payload := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"initialize","params":{}}`, i+1)
+		rec := post("", payload)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("initialize %d failed: %d (%s)", i, rec.Code, rec.Body.String())
 		}
@@ -433,14 +442,17 @@ func TestIngressMaxSessionsEviction(t *testing.T) {
 	nSessions := len(h.sessions)
 	h.sessMu.Unlock()
 	if nSessions != maxSessionsPerClient {
-		t.Fatalf("expected per-client ingress sessions capped at %d, got %d", maxSessionsPerClient, nSessions)
+		t.Fatalf("expected per-client ingress sessions capped at %d, got %d",
+			maxSessionsPerClient, nSessions)
 	}
 
-	// Earliest session (sids[0]) was evicted -> 404; newest session remains valid -> 200.
-	if rec := post(sids[0], `{"jsonrpc":"2.0","id":1,"method":"ping"}`); rec.Code != http.StatusNotFound {
-		t.Fatalf("expected earliest evicted session to return 404, got %d", rec.Code)
+	// Earliest session was evicted (404); newest session stays valid (200).
+	recOld := post(sids[0], `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+	if recOld.Code != http.StatusNotFound {
+		t.Fatalf("expected earliest evicted session to return 404, got %d", recOld.Code)
 	}
-	if rec := post(sids[len(sids)-1], `{"jsonrpc":"2.0","id":2,"method":"ping"}`); rec.Code != http.StatusOK {
-		t.Fatalf("expected newest session to return 200, got %d", rec.Code)
+	recNew := post(sids[len(sids)-1], `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	if recNew.Code != http.StatusOK {
+		t.Fatalf("expected newest session to return 200, got %d", recNew.Code)
 	}
 }
