@@ -9,7 +9,17 @@ import (
 	"github.com/ADPer0705/outpost/internal/core"
 )
 
+// =============================================================================
+// Constants
+// =============================================================================
+
+// maxClausesPerCall caps the number of clauses extracted and embedded per tool
+// call or response so large payloads cannot stall the sidecar embedder.
 const maxClausesPerCall = 64
+
+// =============================================================================
+// Clause segmentation & similarity
+// =============================================================================
 
 // SplitClauses segments text on sentence boundaries into 4..36-word clauses
 // (sliding by 24 words for long sentences, capped at 64 clauses) so a single
@@ -54,8 +64,8 @@ func SplitClauses(s string) []string {
 }
 
 // AsymmetricMaxSim returns the maximum pairwise cosine similarity across all
-// query clause vectors and stored document clause vectors (`max_{q,d} cos(q, d)`),
-// returning 0 when vectors are empty, mismatched in length, or contain NaN/Inf.
+// query and stored document clause vectors (`max_{q,d} cos(q, d)`), returning 0
+// when vectors are empty, mismatched in length, or contain NaN/Inf.
 //
 // Used in Tier-2 semantic exfiltration detection on `ExfilSink` tool calls.
 func AsymmetricMaxSim(queries, docs [][]float32) float64 {
@@ -71,6 +81,8 @@ func AsymmetricMaxSim(queries, docs [][]float32) float64 {
 	return best
 }
 
+// cosine computes the cosine similarity between two equal-length vectors,
+// returning 0 on zero-norm, empty, mismatched, or non-finite inputs.
 func cosine(a, b []float32) float64 {
 	if len(a) == 0 || len(a) != len(b) {
 		return 0
@@ -93,7 +105,21 @@ func cosine(a, b []float32) float64 {
 	return sim
 }
 
-func evaluateSemanticMaxSim(ctx context.Context, emb SemanticEmbedder, outboundTexts []string, docVecs [][]float32, tCfg config.TaintConfig, requiresOTP bool) core.Decision {
+// =============================================================================
+// Tier-2 evaluation
+// =============================================================================
+
+// evaluateSemanticMaxSim deduplicates outbound query clauses, embeds them via
+// emb, and checks [AsymmetricMaxSim] against stored document clause vectors
+// using finite suspend/block thresholds (defaulting to 0.80 and 0.88).
+func evaluateSemanticMaxSim(
+	ctx context.Context,
+	emb SemanticEmbedder,
+	outboundTexts []string,
+	docVecs [][]float32,
+	tCfg config.TaintConfig,
+	requiresOTP bool,
+) core.Decision {
 	var queryClauses []string
 	seenClauses := make(map[string]struct{})
 	for _, txt := range outboundTexts {
@@ -121,11 +147,11 @@ func evaluateSemanticMaxSim(ctx context.Context, emb SemanticEmbedder, outboundT
 	}
 
 	suspendThresh := tCfg.SemanticSuspendThreshold
-	if suspendThresh <= 0 {
+	if suspendThresh <= 0 || math.IsNaN(suspendThresh) || math.IsInf(suspendThresh, 0) {
 		suspendThresh = 0.80
 	}
 	blockThresh := tCfg.SemanticBlockThreshold
-	if blockThresh <= 0 {
+	if blockThresh <= 0 || math.IsNaN(blockThresh) || math.IsInf(blockThresh, 0) {
 		blockThresh = 0.88
 	}
 
@@ -141,7 +167,7 @@ func evaluateSemanticMaxSim(ctx context.Context, emb SemanticEmbedder, outboundT
 		return core.Decision{
 			Action:      core.ActionSuspend,
 			RequiresOTP: requiresOTP,
-			Reason:      "tier-2 semantic similarity to confidential session data requires approval",
+			Reason:      "tier-2 semantic similarity to confidential data requires approval",
 		}
 	}
 	return core.Decision{Action: core.ActionAllow}

@@ -5,14 +5,16 @@
 //
 // # Architecture role
 //
-// [Store] implements `interceptor.Interceptor` inside `interceptor.Pipeline` and
-// coordinates with surrounding security and session stages:
+// [Store] implements `interceptor.Interceptor` inside `interceptor.Pipeline`
+// and coordinates with surrounding security and session stages:
 //   - `internal/daemon`: constructs [Store] via [NewStore], attaches
-//     `detector.Service` as [SemanticEmbedder] via [Store.SetEmbedder], registers
-//     [Store.ResetSession] as the reset callback on `session.Manager`, and wires
-//     [Store] into the onion pipeline:
-//   - Request pass (forward): `rateLimit -> policy -> argInspector -> taint -> sessionFSM`
-//   - Response pass (reverse): `sanitizer -> dlpRedactor -> sessionFSM -> taint -> rateLimit`
+//     `detector.Service` as [SemanticEmbedder] via [Store.SetEmbedder],
+//     registers [Store.ResetSession] as the reset callback on
+//     `session.Manager`, and wires [Store] into the onion pipeline:
+//   - Request pass (forward): `rateLimit -> policy -> argInspector -> taint ->
+//     sessionFSM -> dlpRedactor`
+//   - Response pass (reverse): `sanitizer -> dlpRedactor -> sessionFSM ->
+//     taint -> rateLimit`
 //   - `internal/inspector`: [Store.OnRequest] calls [inspector.UnwrapArguments]
 //     to extract raw and recursively decoded argument variants (URL, Base64,
 //     Hex, HTML entities, nested JSON) before matching.
@@ -29,25 +31,26 @@
 // Ingestion ([Store.OnResponse]): extracts text via [ExtractJSONText] (skipping
 // error or empty responses), strips DLP `[REDACTED:...]` placeholders so
 // redaction markers do not pollute fingerprints, extracts structured secrets
-// via [ExtractEntities], and—when effective sensitivity (`max(UpstreamSensitivity,
-// DynamicSensitivity)`) is at least [core.SensitivityConfidential]—ingests
-// Winnowing shingles ([ExtractShingles], 5-word and stride-4 24-byte windows
-// with window `w=4`, monotonic sensitivity tracking) and optional Tier-2
-// clause embeddings ([SplitClauses]).
+// via [ExtractEntities], and—when effective sensitivity (`max(
+// UpstreamSensitivity, DynamicSensitivity)`) is at least
+// [core.SensitivityConfidential]—ingests Winnowing shingles
+// ([ExtractShingles], 5-word and stride-4 24-byte windows with window `w=4`,
+// monotonic sensitivity tracking) and optional Tier-2 clause embeddings
+// ([SplitClauses]).
 //
 // Egress ([Store.OnRequest]): evaluates `tools/call` requests whenever
 // `call.ExfilSink` is true or `call.CompiledTier >= core.Tier1Write`:
-//  1. Tier-1 entities, Base64, and Salami buffers (`< 1 ms`): matches normalized,
-//     separator-stripped compact (`>= 10` chars), and unpadded standard/URL
-//     Base64 (`RawStdEncoding` / `RawURLEncoding`) variants of tracked entities
-//     against precomputed argument variants and per-upstream cumulative Salami
-//     drip buffers (`64 KiB` UTF-8-bounded). Cumulative buffers are checked
-//     against candidate increments without mutating state in [Store.OnRequest],
-//     and committed via [Store.CommitRequest] only after all request checks and
-//     any HITL approval succeed so denied attempts never poison subsequent
-//     benign calls.
+//  1. Tier-1 entities, Base64, and Salami buffers (`< 1 ms`): matches
+//     normalized, separator-stripped compact (`>= 10` chars), and unpadded
+//     standard/URL Base64 (`RawStdEncoding` / `RawURLEncoding`) variants of
+//     tracked entities against precomputed argument variants and per-upstream
+//     cumulative Salami drip buffers (`64 KiB` UTF-8-bounded). Cumulative
+//     buffers are checked against candidate increments without mutating state
+//     in [Store.OnRequest], and committed via [Store.CommitRequest] only after
+//     all request checks and any HITL approval succeed so denied attempts
+//     never poison subsequent benign calls.
 //  2. Tier-1 Winnowing shingle containment: blocks on `>= 2` matching
-//     fingerprints, or `>= 1` fingerprint sourced from [core.SensitivitySecret].
+//     fingerprints, or `>= 1` fingerprint from [core.SensitivitySecret].
 //  3. Tier-2 clause-window [AsymmetricMaxSim]: runs only on `ExfilSink` calls
 //     when [SemanticEmbedder] is configured and healthy (deduplicating query
 //     clauses across variants before the 64-clause cap); cosine similarity

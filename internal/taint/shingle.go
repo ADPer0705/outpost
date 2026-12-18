@@ -6,18 +6,43 @@ import (
 	"unicode"
 )
 
+// =============================================================================
+// Constants & patterns
+// =============================================================================
+
+// FNV-1a 64-bit basis and prime parameters used by [fnv64a].
 const (
 	fnvOffset64 = 14695981039346656037
 	fnvPrime64  = 1099511628211
 )
 
+// Placeholder stripping and sensitive entity matching patterns consulted by
+// [StripRedactedPlaceholders] and [ExtractEntities].
 var (
 	redactedPlaceholderRe = regexp.MustCompile(`\[REDACTED:[^\]]+\]`)
-	emailRe               = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)
-	keyValRe              = regexp.MustCompile(`(?i)\b(?:password|passwd|secret|token|api[_-]?key|canary|ssn|credential|private[_-]?key|deal[_-]?code)\s*[:=]\s*["']?([A-Za-z0-9_./:@+-]{8,})`)
-	tokenPrefRe           = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[0-9A-Z]{16}|canary[_-][A-Za-z0-9_-]{6,})\b`)
-	privateIPRe           = regexp.MustCompile(`\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b`)
+	emailRe               = regexp.MustCompile(
+		`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`,
+	)
+	keyValRe = regexp.MustCompile(
+		`(?i)\b(?:password|passwd|secret|token|api[_-]?key|canary|ssn|` +
+			`credential|private[_-]?key|deal[_-]?code)\s*[:=]\s*` +
+			`["']?([A-Za-z0-9_./:@+-]{8,})`,
+	)
+	tokenPrefRe = regexp.MustCompile(
+		`\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{10,}|` +
+			`github_pat_[A-Za-z0-9_]{12,}|AKIA[0-9A-Z]{16}|` +
+			`canary[_-][A-Za-z0-9_-]{6,})\b`,
+	)
+	privateIPRe = regexp.MustCompile(
+		`\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|` +
+			`192\.168\.\d{1,3}\.\d{1,3}|` +
+			`172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b`,
+	)
 )
+
+// =============================================================================
+// Text normalization
+// =============================================================================
 
 // StripRedactedPlaceholders replaces DLP redaction markers (`[REDACTED:...]`)
 // with spaces before taint extraction so literal placeholder strings do not
@@ -74,6 +99,10 @@ func CompactStream(s string) string {
 	}
 	return b.String()
 }
+
+// =============================================================================
+// Winnowing shingles
+// =============================================================================
 
 // ExtractShingles strips DLP placeholders, normalizes s, and generates
 // Winnowing-selected (`w=4`) FNV-1a 64-bit fingerprints over 5-word windows and
@@ -138,8 +167,10 @@ func ExtractQueryShingles(s string) []uint64 {
 	return out
 }
 
+// winnow picks the rightmost minimum hash from each sliding window of size w
+// (standard Schleimer/Wilkerson/Aiken Winnowing selection).
 func winnow(hashes []uint64, w int) []uint64 {
-	if len(hashes) <= w {
+	if w <= 0 || len(hashes) <= w {
 		return hashes
 	}
 	selected := make([]uint64, 0, len(hashes)/w+4)
@@ -161,6 +192,7 @@ func winnow(hashes []uint64, w int) []uint64 {
 	return selected
 }
 
+// fnv64a computes the unallocated FNV-1a 64-bit digest of s's raw UTF-8 bytes.
 func fnv64a(s string) uint64 {
 	h := uint64(fnvOffset64)
 	for i := 0; i < len(s); i++ {
@@ -170,7 +202,11 @@ func fnv64a(s string) uint64 {
 	return h
 }
 
-// ExtractEntities pulls deduplicated sensitive structured literals (prefixed API
+// =============================================================================
+// Entity extraction
+// =============================================================================
+
+// ExtractEntities pulls unique sensitive structured literals (prefixed API
 // tokens, `key=value` secret assignments with trailing sentence punctuation
 // trimmed, emails, and RFC 1918 private IPv4 addresses with compact length
 // >= 10) from s after stripping DLP placeholders.

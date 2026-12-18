@@ -15,12 +15,19 @@ import (
 	"github.com/ADPer0705/outpost/internal/inspector"
 )
 
+// =============================================================================
+// Constants & types
+// =============================================================================
+
+// Per-session capacity limits, buffer caps, traversal depth bound, and idle
+// session expiration enforced by [Store].
 const (
 	maxEntitiesPerSession = 512
 	maxShinglesPerSession = 4096
 	maxSinkBufferBytes    = 64 * 1024
 	maxSemanticVectors    = 256
 	maxSessions           = 1024
+	maxJSONTextDepth      = 16
 	defaultSessionIdleTTL = 30 * time.Minute
 )
 
@@ -29,12 +36,14 @@ const (
 //
 // Attached to [Store] via [Store.SetEmbedder].
 type SemanticEmbedder interface {
-	// EmbedClauses computes L2-normalized embedding vectors for each clause in clauses.
+	// EmbedClauses computes L2-normalized embedding vectors for clauses.
 	EmbedClauses(ctx context.Context, clauses []string) ([][]float32, error)
-	// Healthy reports whether the underlying embedding backend is ready to serve requests.
+	// Healthy reports whether the embedding backend can serve requests.
 	Healthy() bool
 }
 
+// taintEntity stores precomputed normalized, separator-stripped, and Base64
+// representations of a tracked confidential literal.
 type taintEntity struct {
 	norm    string
 	compact string
@@ -42,6 +51,8 @@ type taintEntity struct {
 	b64URL  string
 }
 
+// sessionState holds bounded Tier-1 entities/shingles/Salami buffers and Tier-2
+// semantic clause vectors accumulated for one client session.
 type sessionState struct {
 	lastSeen     time.Time
 	entities     map[string]taintEntity
@@ -53,15 +64,17 @@ type sessionState struct {
 	compactSink  map[string]string
 }
 
+// precomputedVariant caches raw, normalized, and compacted forms of one
+// outbound argument variant for lock-free matching inside [Store.OnRequest].
 type precomputedVariant struct {
 	raw     string
 	norm    string
 	compact string
 }
 
-// Store implements `interceptor.Interceptor` to track Tier-1 deterministic entities,
-// Winnowing shingles, and Salami drip buffers alongside Tier-2 semantic clause
-// vectors across conversation turns for each client session.
+// Store implements `interceptor.Interceptor` for Tier-1 entities, Winnowing
+// shingles, Salami drip buffers, and Tier-2 semantic clause vectors across
+// conversation turns for each client session.
 //
 // Constructed by `internal/daemon` (`daemon.New`) via [NewStore] and safe for
 // concurrent use and nil-receiver calls.
@@ -75,6 +88,10 @@ type Store struct {
 	sessions map[string]*sessionState
 }
 
+// =============================================================================
+// Construction & configuration
+// =============================================================================
+
 // NewStore returns a [Store] that reads dynamic [config.TaintConfig] settings
 // from getConfig on each request and response.
 //
@@ -87,6 +104,7 @@ func NewStore(getConfig func() *config.Config) *Store {
 	}
 }
 
+// nowFn returns the current timestamp using s.now when configured.
 func (s *Store) nowFn() time.Time {
 	if s != nil && s.now != nil {
 		return s.now()
@@ -94,6 +112,7 @@ func (s *Store) nowFn() time.Time {
 	return time.Now()
 }
 
+// configOrDefault returns live proxy configuration or an empty fallback config.
 func (s *Store) configOrDefault() *config.Config {
 	if s != nil && s.getConfig != nil {
 		if cfg := s.getConfig(); cfg != nil {
@@ -105,7 +124,7 @@ func (s *Store) configOrDefault() *config.Config {
 
 // SetEmbedder attaches or replaces the optional Tier-2 [SemanticEmbedder].
 //
-// Called by `internal/daemon.New` to connect `detector.Service`. Nil-receiver safe.
+// Called by `internal/daemon.New` to connect `detector.Service` (nil-safe).
 func (s *Store) SetEmbedder(emb SemanticEmbedder) {
 	if s == nil {
 		return
@@ -142,71 +161,9 @@ func (s *Store) ResetSession(sessionKey string) {
 	s.mu.Unlock()
 }
 
-func (s *Store) getOrCreateLocked(sessionKey string, now time.Time) *sessionState {
-	if s.sessions == nil {
-		s.sessions = make(map[string]*sessionState)
-	}
-	for k, st := range s.sessions {
-		if now.Sub(st.lastSeen) > defaultSessionIdleTTL {
-			delete(s.sessions, k)
-		}
-	}
-	st, ok := s.sessions[sessionKey]
-	if !ok {
-		if len(s.sessions) >= maxSessions {
-			if victimKey := selectTaintEvictionVictim(s.sessions, sessionKey, s.isProtected); victimKey != "" {
-				delete(s.sessions, victimKey)
-			}
-		}
-		st = &sessionState{
-			lastSeen:    now,
-			entities:    make(map[string]taintEntity),
-			shingleSens: make(map[uint64]core.Sensitivity),
-			sinkStream:  make(map[string]string),
-			compactSink: make(map[string]string),
-		}
-		s.sessions[sessionKey] = st
-	}
-	st.lastSeen = now
-	return st
-}
-
-// selectTaintEvictionVictim picks a taint session to evict at capacity,
-// preferring unprotected sessions (especially belonging to the same client)
-// before falling back to protected elevated/quarantined sessions.
-func selectTaintEvictionVictim(sessions map[string]*sessionState, sessionKey string, isProtected func(string) bool) string {
-	clientPrefix := ""
-	if idx := strings.IndexByte(sessionKey, '\x00'); idx >= 0 {
-		clientPrefix = sessionKey[:idx+1]
-	}
-
-	var (
-		bestKey  string
-		bestRank int
-		bestTime time.Time
-	)
-	for k, existing := range sessions {
-		sameClient := clientPrefix != "" && strings.HasPrefix(k, clientPrefix)
-		protected := isProtected != nil && isProtected(k)
-		var rank int
-		switch {
-		case !protected && sameClient:
-			rank = 0
-		case !protected:
-			rank = 1
-		case sameClient:
-			rank = 2
-		default:
-			rank = 3
-		}
-		if bestKey == "" || rank < bestRank || (rank == bestRank && existing.lastSeen.Before(bestTime)) {
-			bestKey = k
-			bestRank = rank
-			bestTime = existing.lastSeen
-		}
-	}
-	return bestKey
-}
+// =============================================================================
+// Interceptor & RequestCommitter
+// =============================================================================
 
 // Name returns the interceptor identifier `"taint"` used in pipeline audit and
 // diagnostic logs.
@@ -217,8 +174,8 @@ func (s *Store) Name() string { return "taint" }
 // leaks and (for `ExfilSink` tools) Tier-2 semantic clause similarity.
 //
 // Called by `interceptor.Pipeline.RunRequest` after `argInspector` and before
-// `sessionFSM`. Argument normalization, compacting, and query shingle extraction
-// run lock-free before acquiring `s.mu`; cumulative per-upstream Salami buffers
+// `sessionFSM`. Argument normalization, compacting, and query shingling run
+// lock-free before acquiring `s.mu`; cumulative per-upstream Salami buffers
 // are checked against candidate increments without mutating state, and are
 // committed via [Store.CommitRequest] only after all request checks and HITL
 // approval succeed. Returns [core.ActionAllow], [core.ActionSuspend], or
@@ -232,7 +189,7 @@ func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Deci
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	// Evaluate any ExfilSink (including TIER_0_READ search/fetch) or external TIER_1+ call.
+	// Evaluate any ExfilSink (including TIER_0_READ search/fetch) or TIER_1+.
 	if !call.ExfilSink && call.CompiledTier.Rank() < core.Tier1Write.Rank() {
 		return core.Decision{Action: core.ActionAllow}
 	}
@@ -242,7 +199,7 @@ func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Deci
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	// Precompute normalized variants, Salami increments, and query shingles outside s.mu.
+	// Precompute normalized variants, Salami parts, and shingles lock-free.
 	var outboundTexts []string
 	var variants []precomputedVariant
 	seenShingles := make(map[uint64]struct{})
@@ -289,7 +246,7 @@ func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Deci
 		return core.Decision{Action: core.ActionAllow}
 	}
 
-	// Build candidate Salami buffers without mutating state until Tier-1 checks pass.
+	// Build candidate Salami buffers without mutating state until checks pass.
 	nextNorm := st.sinkStream[call.UpstreamName]
 	if normAdd != "" {
 		if nextNorm != "" {
@@ -345,7 +302,10 @@ func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Deci
 		return core.Decision{
 			Action: core.ActionDeny,
 			Code:   core.ErrCodeTaintExfil,
-			Reason: fmt.Sprintf("tier-1 shingle containment (%d matching fingerprints) blocked", shingleHits),
+			Reason: fmt.Sprintf(
+				"tier-1 shingle containment (%d matching fingerprints) blocked",
+				shingleHits,
+			),
 		}
 	}
 
@@ -353,9 +313,12 @@ func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Deci
 	emb := s.embedder
 	s.mu.Unlock()
 
-	// 3. Tier-2 Clause-Window Asymmetric MaxSim (only on ExfilSink calls when embeddings exist)
+	// 3. Tier-2 Clause-Window Asymmetric MaxSim (ExfilSink + embeddings).
 	if call.ExfilSink && emb != nil && emb.Healthy() && len(vectorsCopy) > 0 {
-		return evaluateSemanticMaxSim(ctx, emb, outboundTexts, vectorsCopy, cfg.Security.Taint, call.CompiledTier == core.Tier3Destructive)
+		requiresOTP := call.CompiledTier == core.Tier3Destructive
+		return evaluateSemanticMaxSim(
+			ctx, emb, outboundTexts, vectorsCopy, cfg.Security.Taint, requiresOTP,
+		)
 	}
 
 	return core.Decision{Action: core.ActionAllow}
@@ -363,7 +326,8 @@ func (s *Store) OnRequest(ctx context.Context, call *core.CallContext) core.Deci
 
 // CommitRequest appends outbound argument variants into the session's
 // cumulative per-upstream Salami buffers once all request validators and any
-// HITL approval have allowed the call. Implements `interceptor.RequestCommitter`.
+// HITL approval have allowed the call. Implements
+// `interceptor.RequestCommitter`.
 func (s *Store) CommitRequest(call *core.CallContext) {
 	if s == nil || call == nil || call.Method != "tools/call" {
 		return
@@ -411,7 +375,10 @@ func (s *Store) CommitRequest(call *core.CallContext) {
 		}
 	}
 	if compactAdd != "" {
-		st.compactSink[call.UpstreamName] = appendBounded(st.compactSink[call.UpstreamName], compactAdd, maxSinkBufferBytes)
+		nextCompact := appendBounded(
+			st.compactSink[call.UpstreamName], compactAdd, maxSinkBufferBytes,
+		)
+		st.compactSink[call.UpstreamName] = nextCompact
 	}
 }
 
@@ -425,7 +392,9 @@ func (s *Store) CommitRequest(call *core.CallContext) {
 // downgrading `SensitivitySecret` to `SensitivityConfidential`), and async
 // Tier-2 embeddings never resurrect a session cleared via [Store.ResetSession].
 // Always returns [core.ActionAllow].
-func (s *Store) OnResponse(ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage) core.Decision {
+func (s *Store) OnResponse(
+	ctx context.Context, call *core.CallContext, resp *core.JSONRPCMessage,
+) core.Decision {
 	if s == nil || call == nil || resp == nil || resp.Error != nil || len(resp.Result) == 0 {
 		return core.Decision{Action: core.ActionAllow}
 	}
@@ -488,7 +457,8 @@ func (s *Store) OnResponse(ctx context.Context, call *core.CallContext, resp *co
 						}
 					}
 					delete(st.shingleSens, st.shingleOrder[evictIdx])
-					st.shingleOrder = append(st.shingleOrder[:evictIdx], st.shingleOrder[evictIdx+1:]...)
+					head := st.shingleOrder[:evictIdx]
+					st.shingleOrder = append(head, st.shingleOrder[evictIdx+1:]...)
 				}
 				st.shingleSens[h] = effSens
 				st.shingleOrder = append(st.shingleOrder, h)
@@ -523,6 +493,88 @@ func (s *Store) OnResponse(ctx context.Context, call *core.CallContext, resp *co
 	return core.Decision{Action: core.ActionAllow}
 }
 
+// =============================================================================
+// Session eviction & helpers
+// =============================================================================
+
+// getOrCreateLocked purges idle sessions, evicts at capacity, and returns the
+// active [sessionState] for sessionKey while holding `s.mu`.
+func (s *Store) getOrCreateLocked(sessionKey string, now time.Time) *sessionState {
+	if s.sessions == nil {
+		s.sessions = make(map[string]*sessionState)
+	}
+	for k, st := range s.sessions {
+		if now.Sub(st.lastSeen) > defaultSessionIdleTTL {
+			delete(s.sessions, k)
+		}
+	}
+	st, ok := s.sessions[sessionKey]
+	if !ok {
+		if len(s.sessions) >= maxSessions {
+			victimKey := selectTaintEvictionVictim(s.sessions, sessionKey, s.isProtected)
+			if victimKey != "" {
+				delete(s.sessions, victimKey)
+			}
+		}
+		st = &sessionState{
+			lastSeen:    now,
+			entities:    make(map[string]taintEntity),
+			shingleSens: make(map[uint64]core.Sensitivity),
+			sinkStream:  make(map[string]string),
+			compactSink: make(map[string]string),
+		}
+		s.sessions[sessionKey] = st
+	}
+	st.lastSeen = now
+	return st
+}
+
+// selectTaintEvictionVictim picks a taint session to evict at capacity,
+// preferring unprotected sessions (especially belonging to the same client)
+// before falling back to protected elevated/quarantined sessions, breaking
+// equal-timestamp ties deterministically by key.
+func selectTaintEvictionVictim(
+	sessions map[string]*sessionState,
+	sessionKey string,
+	isProtected func(string) bool,
+) string {
+	clientPrefix := ""
+	if idx := strings.IndexByte(sessionKey, '\x00'); idx >= 0 {
+		clientPrefix = sessionKey[:idx+1]
+	}
+
+	var (
+		bestKey  string
+		bestRank int
+		bestTime time.Time
+	)
+	for k, existing := range sessions {
+		sameClient := clientPrefix != "" && strings.HasPrefix(k, clientPrefix)
+		protected := isProtected != nil && isProtected(k)
+		var rank int
+		switch {
+		case !protected && sameClient:
+			rank = 0
+		case !protected:
+			rank = 1
+		case sameClient:
+			rank = 2
+		default:
+			rank = 3
+		}
+		earlier := existing.lastSeen.Before(bestTime)
+		tie := existing.lastSeen.Equal(bestTime) && k < bestKey
+		if bestKey == "" || rank < bestRank || (rank == bestRank && (earlier || tie)) {
+			bestKey = k
+			bestRank = rank
+			bestTime = existing.lastSeen
+		}
+	}
+	return bestKey
+}
+
+// collectLeafVariants concatenates unique non-empty decoded leaf variants into
+// a space-joined string for cumulative Salami buffer tracking.
 func collectLeafVariants(leaves []inspector.LeafValue) string {
 	var parts []string
 	seen := make(map[string]struct{})
@@ -549,6 +601,8 @@ func collectLeafVariants(leaves []inspector.LeafValue) string {
 	return strings.Join(parts, " ")
 }
 
+// appendBounded appends add onto cur, retaining a UTF-8-valid trailing slice
+// of at most maxBytes bytes.
 func appendBounded(cur, add string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""
@@ -564,9 +618,13 @@ func appendBounded(cur, add string, maxBytes int) string {
 	return tail
 }
 
+// =============================================================================
+// JSON text extraction
+// =============================================================================
+
 // ExtractJSONText flattens all non-whitespace string fields of a JSON-RPC
 // result payload into deterministically ordered newline-joined prose, skipping
-// MCP `type: "text"` marker fields and stopping at recursion depth 16.
+// MCP `type: "text"` marker fields and stopping at depth [maxJSONTextDepth].
 //
 // Used by [Store.OnResponse] and `internal/session` (`Manager.OnResponse`).
 func ExtractJSONText(raw json.RawMessage) string {
@@ -579,8 +637,10 @@ func ExtractJSONText(raw json.RawMessage) string {
 	return strings.Join(parts, "\n")
 }
 
+// collectStrings recursively extracts non-whitespace string values in sorted
+// object-key order up to [maxJSONTextDepth].
 func collectStrings(v any, out *[]string, depth int) {
-	if depth > 16 || v == nil {
+	if depth > maxJSONTextDepth || v == nil {
 		return
 	}
 	switch x := v.(type) {
@@ -600,7 +660,7 @@ func collectStrings(v any, out *[]string, depth int) {
 		slices.Sort(keys)
 		for _, k := range keys {
 			val := x[k]
-			// Skip JSON-RPC/MCP type metadata fields
+			// Skip JSON-RPC/MCP type metadata fields.
 			if k == "type" && val == "text" {
 				continue
 			}
