@@ -12,7 +12,7 @@
 //     [compiler.Registry] and persistent [tofu.Store] (or nil when TOFU is
 //     disabled) and attaches it via [multiplexer.Multiplexer.SetSecurityHooks].
 //   - `internal/multiplexer`: calls [Guard.InspectDiscoveredTools] during
-//     `tools/list` synchronization, calls [Guard.LookupTool] before `tools/call`
+//     `tools/list` sync, calls [Guard.LookupTool] before `tools/call`
 //     execution (blocking quarantined tools with `-32010` /
 //     `core.ErrCodeTOFURugPull`), and calls [Guard.InvalidateUpstream] on
 //     `notifications/tools/list_changed`.
@@ -23,12 +23,13 @@
 // (stripping `\r`, `\n`, and `\t`), description, `inputSchema`, and
 // `annotations` are sanitized first so stripped invisible Unicode tags or ANSI
 // escapes are neither compiled into tool manifests nor returned to MCP clients.
-// Tools whose post-sanitization names collide are quarantined and have their
-// TOFU pins revoked. The cleaned fields are compiled into a
-// [compiler.ToolManifest] (stored in [compiler.Registry]) and, when a
-// [tofu.Store] is configured, hashed/verified via [tofu.Store.VerifyOrPin].
-// Any TOFU failure (`ErrQuarantined`, `ErrRugPull`, or store persistence error)
-// marks the resulting [multiplexer.ToolMeta] as `Quarantined`.
+// Tools whose post-sanitization names are empty/whitespace-only or collide are
+// quarantined (and colliding tools have their TOFU pins revoked). Valid
+// cleaned fields are compiled into a [compiler.ToolManifest] (stored in
+// [compiler.Registry]) and, when a [tofu.Store] is configured, hashed/verified
+// via [tofu.Store.VerifyOrPin]. Any TOFU failure (`ErrQuarantined`,
+// `ErrRugPull`, or store persistence error) marks the resulting
+// [multiplexer.ToolMeta] as `Quarantined`.
 //
 // # Concurrency and contributor notes
 //

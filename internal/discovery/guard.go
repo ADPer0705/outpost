@@ -11,6 +11,10 @@ import (
 	"github.com/ADPer0705/outpost/internal/tofu"
 )
 
+// =============================================================================
+// Types & vars
+// =============================================================================
+
 // Guard implements [multiplexer.ToolGuard] by running Unicode/ANSI
 // sanitization, adversarial schema-to-risk compilation, and TOFU HMAC pinning
 // on discovered upstream MCP tools.
@@ -28,6 +32,14 @@ type Guard struct {
 // Compile-time check that *Guard satisfies multiplexer.ToolGuard.
 var _ multiplexer.ToolGuard = (*Guard)(nil)
 
+// toolNameControlReplacer strips ASCII control whitespace from discovered tool
+// names before collision checks, compilation, and TOFU pinning.
+var toolNameControlReplacer = strings.NewReplacer("\r", "", "\n", "", "\t", "")
+
+// =============================================================================
+// Construction
+// =============================================================================
+
 // NewGuard constructs a [Guard] backed by reg and optional TOFU store.
 //
 // If reg is nil, a fresh [compiler.Registry] is created. Passing a nil store
@@ -44,18 +56,26 @@ func NewGuard(reg *compiler.Registry, store *tofu.Store) *Guard {
 	}
 }
 
+// =============================================================================
+// ToolGuard
+// =============================================================================
+
 // InspectDiscoveredTools sanitizes metadata (including stripping `\r`, `\n`,
 // and `\t` from tool names), compiles capability manifests, caches them in
 // [compiler.Registry], and verifies/pins canonical definitions in [tofu.Store]
 // for all tools returned by an upstream's `tools/list`.
 //
 // Returns cleaned tool definitions alongside per-tool [multiplexer.ToolMeta]
-// keyed by bare upstream tool name. Any TOFU pin failure or post-sanitization
-// tool-name collision marks the tool's `Quarantined` flag true and populates
-// `QuarantineReason` (revoking any colliding tool's TOFU pin), causing
-// [multiplexer.Multiplexer] to hide the tool from `tools/list` and fail-close
-// calls until approved by an operator.
-func (g *Guard) InspectDiscoveredTools(upstream string, uCfg config.UpstreamConfig, tools []multiplexer.MCPTool) ([]multiplexer.MCPTool, map[string]multiplexer.ToolMeta) {
+// keyed by bare upstream tool name. Any empty/whitespace-only post-sanitization
+// tool name, TOFU pin failure, or post-sanitization tool-name collision marks
+// the tool's `Quarantined` flag true and populates `QuarantineReason` (revoking
+// any colliding tool's TOFU pin), causing [multiplexer.Multiplexer] to hide the
+// tool from `tools/list` and fail-close calls until approved by an operator.
+func (g *Guard) InspectDiscoveredTools(
+	upstream string,
+	uCfg config.UpstreamConfig,
+	tools []multiplexer.MCPTool,
+) ([]multiplexer.MCPTool, map[string]multiplexer.ToolMeta) {
 	if g == nil {
 		return nil, map[string]multiplexer.ToolMeta{}
 	}
@@ -66,7 +86,7 @@ func (g *Guard) InspectDiscoveredTools(upstream string, uCfg config.UpstreamConf
 
 	for _, t := range tools {
 		cleanName, _, _ := sanitizer.SanitizeText(t.Name)
-		cleanName = strings.NewReplacer("\r", "", "\n", "", "\t", "").Replace(cleanName)
+		cleanName = toolNameControlReplacer.Replace(cleanName)
 		cleanDesc, _, _ := sanitizer.SanitizeText(t.Description)
 		cleanSchema, _, _ := sanitizer.SanitizeJSON(t.InputSchema)
 		cleanAnn, _, _ := sanitizer.SanitizeJSON(t.Annotations)
@@ -76,22 +96,31 @@ func (g *Guard) InspectDiscoveredTools(upstream string, uCfg config.UpstreamConf
 		t.InputSchema = cleanSchema
 		t.Annotations = cleanAnn
 
-		if prev, dup := metas[cleanName]; dup {
-			const reason = "colliding tool name after sanitization"
-			prev.Quarantined = true
-			prev.QuarantineReason = reason
-			metas[cleanName] = prev
-			if cleanName != "" {
-				collisions[upstream+"__"+cleanName] = reason
-				if g.tofu != nil {
-					_ = g.tofu.Revoke(upstream + "__" + cleanName)
-				}
+		if strings.TrimSpace(cleanName) == "" {
+			metas[cleanName] = multiplexer.ToolMeta{
+				Quarantined:      true,
+				QuarantineReason: "empty tool name after sanitization",
 			}
 			sanitized = append(sanitized, t)
 			continue
 		}
 
-		manifest := compiler.CompileTool(upstream, uCfg, t.Name, cleanDesc, cleanSchema, cleanAnn)
+		if prev, dup := metas[cleanName]; dup {
+			const reason = "colliding tool name after sanitization"
+			prev.Quarantined = true
+			prev.QuarantineReason = reason
+			metas[cleanName] = prev
+			collisions[upstream+"__"+cleanName] = reason
+			if g.tofu != nil {
+				_ = g.tofu.Revoke(upstream + "__" + cleanName)
+			}
+			sanitized = append(sanitized, t)
+			continue
+		}
+
+		manifest := compiler.CompileTool(
+			upstream, uCfg, t.Name, cleanDesc, cleanSchema, cleanAnn,
+		)
 		if g.registry != nil {
 			g.registry.Put(manifest)
 		}
