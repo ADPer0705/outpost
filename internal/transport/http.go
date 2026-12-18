@@ -18,6 +18,10 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 )
 
+// =============================================================================
+// Errors & types
+// =============================================================================
+
 // ErrSessionExpired signals that the remote MCP server rejected the active
 // `Mcp-Session-Id` with HTTP 404.
 //
@@ -43,7 +47,7 @@ type HeaderProvider func(ctx context.Context) (map[string]string, error)
 //
 // StreamableHTTPTransport enforces [SafeDialer] anti-SSRF pinning, TLS 1.2+
 // via [BuildTLSConfig], cross-origin redirect credential stripping, a 10 MiB
-// frame limit, and synchronized shutdown between concurrent Send and Close calls.
+// frame limit, and synchronized Send/Close shutdown.
 type StreamableHTTPTransport struct {
 	name    string
 	cfg     config.UpstreamConfig
@@ -67,6 +71,10 @@ type StreamableHTTPTransport struct {
 	closeOnce sync.Once
 }
 
+// =============================================================================
+// Construction & lifecycle
+// =============================================================================
+
 // NewStreamableHTTPTransport creates an unstarted [StreamableHTTPTransport]
 // for the named upstream using pre-resolved static headers.
 //
@@ -75,7 +83,11 @@ type StreamableHTTPTransport struct {
 //
 // `resolvedHeaders` is cloned defensively so caller mutations do not affect
 // subsequent requests; call [StreamableHTTPTransport.Start] before Send.
-func NewStreamableHTTPTransport(name string, cfg config.UpstreamConfig, resolvedHeaders map[string]string) *StreamableHTTPTransport {
+func NewStreamableHTTPTransport(
+	name string,
+	cfg config.UpstreamConfig,
+	resolvedHeaders map[string]string,
+) *StreamableHTTPTransport {
 	closeCtx, closeCancel := context.WithCancel(context.Background())
 	return &StreamableHTTPTransport{
 		name:        name,
@@ -138,14 +150,20 @@ func (t *StreamableHTTPTransport) Start(_ context.Context) error {
 			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 				return fmt.Errorf("disallowed redirect scheme %q", req.URL.Scheme)
 			}
-			if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
-				return errors.New("refusing https to http redirect downgrade")
-			}
-			if len(via) > 0 && !sameOrigin(via[0].URL, req.URL) {
-				req.Header.Del("Authorization")
-				req.Header.Del("Mcp-Session-Id")
-				for k := range t.headers {
-					req.Header.Del(k)
+			if len(via) > 0 {
+				prevHTTPS := strings.EqualFold(via[len(via)-1].URL.Scheme, "https")
+				nextHTTPS := strings.EqualFold(req.URL.Scheme, "https")
+				if prevHTTPS && !nextHTTPS {
+					return errors.New("refusing https to http redirect downgrade")
+				}
+				if !sameOrigin(via[0].URL, req.URL) {
+					req.Header.Del("Authorization")
+					req.Header.Del("Proxy-Authorization")
+					req.Header.Del("Cookie")
+					req.Header.Del("Mcp-Session-Id")
+					for k := range t.headers {
+						req.Header.Del(k)
+					}
 				}
 			}
 			return nil
@@ -162,12 +180,68 @@ func (t *StreamableHTTPTransport) Start(_ context.Context) error {
 	return nil
 }
 
-func sameOrigin(a, b *url.URL) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
+// Receive returns the channel of inbound JSON-RPC frames decoded from HTTP
+// responses and SSE streams.
+//
+// In the proxy, `internal/multiplexer` reads from Receive to correlate
+// responses with pending client requests.
+//
+// Closed by [StreamableHTTPTransport.Close] after all active Send calls finish.
+func (t *StreamableHTTPTransport) Receive() <-chan json.RawMessage {
+	return t.recvCh
 }
+
+// Done returns a channel that is closed when [StreamableHTTPTransport.Close]
+// completes.
+//
+// In the proxy, `internal/supervisor` monitors Done to detect transport
+// shutdown.
+//
+// Unlike [StdioTransport], HTTP transports do not exit asynchronously unless
+// Close is called.
+func (t *StreamableHTTPTransport) Done() <-chan error {
+	return t.doneCh
+}
+
+// PID returns 0 because HTTP transports do not spawn a local child process.
+//
+// In the proxy, `internal/supervisor` queries PID for status reporting and
+// diagnostics.
+//
+// Always returns 0.
+func (t *StreamableHTTPTransport) PID() int {
+	return 0
+}
+
+// Close cancels in-flight HTTP requests, closes idle connections, waits for
+// active Send calls to exit, and closes [StreamableHTTPTransport.Receive] and
+// [StreamableHTTPTransport.Done].
+//
+// In the proxy, `internal/supervisor` calls Close during shutdown, upstream
+// reload, or restart.
+//
+// Idempotent and safe to call concurrently with [StreamableHTTPTransport.Send].
+func (t *StreamableHTTPTransport) Close() error {
+	t.closeOnce.Do(func() {
+		t.mu.Lock()
+		t.closed = true
+		t.closeCancel()
+		client := t.client
+		t.mu.Unlock()
+
+		if client != nil {
+			client.CloseIdleConnections()
+		}
+		t.sendWG.Wait()
+		close(t.recvCh)
+		close(t.doneCh)
+	})
+	return nil
+}
+
+// =============================================================================
+// Sending & SSE decoding
+// =============================================================================
 
 // Send posts a JSON-RPC message to the upstream MCP endpoint and delivers
 // JSON or SSE response frames to [StreamableHTTPTransport.Receive].
@@ -285,6 +359,8 @@ func (t *StreamableHTTPTransport) Send(ctx context.Context, msg json.RawMessage)
 	return t.emit(reqCtx, json.RawMessage(trimmed))
 }
 
+// emit delivers one validated JSON-RPC frame onto `t.recvCh` unless ctx or the
+// transport closes first.
 func (t *StreamableHTTPTransport) emit(ctx context.Context, raw json.RawMessage) error {
 	select {
 	case t.recvCh <- raw:
@@ -296,6 +372,8 @@ func (t *StreamableHTTPTransport) emit(ctx context.Context, raw json.RawMessage)
 	}
 }
 
+// consumeSSE parses Server-Sent Event `data:` lines up to
+// [maxJSONRPCFrameSize] and emits each complete JSON payload to [emit].
 func (t *StreamableHTTPTransport) consumeSSE(ctx context.Context, r io.Reader) error {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), maxJSONRPCFrameSize)
@@ -325,7 +403,7 @@ func (t *StreamableHTTPTransport) consumeSSE(ctx context.Context, r io.Reader) e
 		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
-		// Flush back-to-back complete JSON data lines even if the server omits blank separators.
+		// Flush adjacent complete JSON data lines if blank separator omitted.
 		if len(dataBuf) > 0 && json.Valid(bytes.TrimSpace(dataBuf)) {
 			if err := flush(); err != nil {
 				return err
@@ -351,61 +429,10 @@ func (t *StreamableHTTPTransport) consumeSSE(ctx context.Context, r io.Reader) e
 	return flush()
 }
 
-// Receive returns the channel of inbound JSON-RPC frames decoded from HTTP
-// responses and SSE streams.
-//
-// In the proxy, `internal/multiplexer` reads from Receive to correlate
-// responses with pending client requests.
-//
-// Closed by [StreamableHTTPTransport.Close] after all active Send calls finish.
-func (t *StreamableHTTPTransport) Receive() <-chan json.RawMessage {
-	return t.recvCh
-}
-
-// Done returns a channel that is closed when [StreamableHTTPTransport.Close]
-// completes.
-//
-// In the proxy, `internal/supervisor` monitors Done to detect transport
-// shutdown.
-//
-// Unlike [StdioTransport], HTTP transports do not exit asynchronously unless
-// Close is called.
-func (t *StreamableHTTPTransport) Done() <-chan error {
-	return t.doneCh
-}
-
-// PID returns 0 because HTTP transports do not spawn a local child process.
-//
-// In the proxy, `internal/supervisor` queries PID for status reporting and
-// diagnostics.
-//
-// Always returns 0.
-func (t *StreamableHTTPTransport) PID() int {
-	return 0
-}
-
-// Close cancels in-flight HTTP requests, closes idle connections, waits for
-// active Send calls to exit, and closes [StreamableHTTPTransport.Receive] and
-// [StreamableHTTPTransport.Done].
-//
-// In the proxy, `internal/supervisor` calls Close during shutdown, upstream
-// reload, or restart.
-//
-// Idempotent and safe to call concurrently with [StreamableHTTPTransport.Send].
-func (t *StreamableHTTPTransport) Close() error {
-	t.closeOnce.Do(func() {
-		t.mu.Lock()
-		t.closed = true
-		t.closeCancel()
-		client := t.client
-		t.mu.Unlock()
-
-		if client != nil {
-			client.CloseIdleConnections()
-		}
-		t.sendWG.Wait()
-		close(t.recvCh)
-		close(t.doneCh)
-	})
-	return nil
+// sameOrigin reports whether URLs a and b share the same scheme and host.
+func sameOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Host, b.Host)
 }

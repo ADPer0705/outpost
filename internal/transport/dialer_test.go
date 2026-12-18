@@ -24,7 +24,7 @@ func TestSafeDialerBlocksDNSRebindingAndMetadata(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 	}
 
-	// 1st lookup validates public IP
+	// 1st lookup validates public IP.
 	ip, err := sd.ValidateHost(context.Background(), "rebind.example.com")
 	if err != nil || ip.String() != "93.184.216.34" {
 		t.Fatalf("first ValidateHost failed: %v %v", ip, err)
@@ -35,9 +35,12 @@ func TestSafeDialerBlocksDNSRebindingAndMetadata(t *testing.T) {
 		t.Fatal("expected DNS rebinding to 127.0.0.1 to fail")
 	}
 
-	// Direct metadata & private CIDRs blocked even when AllowLoopback=true
+	// Direct metadata & private CIDRs blocked even when AllowLoopback=true.
 	sdLoop := NewSafeDialer(true)
-	for _, blocked := range []string{"169.254.169.254", "10.0.0.5", "172.16.1.1", "192.168.1.1", "100.64.0.1", "fc00::1"} {
+	blockedLoop := []string{
+		"169.254.169.254", "10.0.0.5", "172.16.1.1", "192.168.1.1", "100.64.0.1", "fc00::1",
+	}
+	for _, blocked := range blockedLoop {
 		if err := sdLoop.CheckIP(netip.MustParseAddr(blocked)); err == nil {
 			t.Fatalf("expected IP %s blocked even with AllowLoopback=true", blocked)
 		}
@@ -46,18 +49,32 @@ func TestSafeDialerBlocksDNSRebindingAndMetadata(t *testing.T) {
 		t.Fatalf("expected 127.0.0.1 allowed when AllowLoopback=true, got %v", err)
 	}
 
-	// Trailing-dot, *.localhost, metadata.goog, and IPv4-mapped IPv6 normalization.
+	// Trailing-dot, *.localhost, metadata.goog, IPv4-mapped IPv6, and zoned
+	// IPv4-mapped IPv6 addresses are blocked.
 	for _, blockedHost := range []string{
 		"localhost.",
 		"sub.localhost",
 		"metadata.google.internal.",
 		"metadata.goog",
 		"::ffff:169.254.169.254",
+		"::ffff:169.254.169.254%eth0",
+		"::ffff:127.0.0.1%eth0",
+		"::ffff:10.0.0.1%eth0",
 	} {
 		if _, err := sd.ValidateHost(context.Background(), blockedHost); err == nil {
 			t.Fatalf("expected host %q blocked", blockedHost)
 		}
 	}
+	for _, zonedIP := range []string{
+		"::ffff:169.254.169.254%eth0",
+		"::ffff:127.0.0.1%eth0",
+		"::ffff:10.0.0.1%eth0",
+	} {
+		if err := sd.CheckIP(netip.MustParseAddr(zonedIP)); err == nil {
+			t.Fatalf("expected zoned IP %q blocked by CheckIP", zonedIP)
+		}
+	}
+
 	unmapped, err := sd.ValidateHost(context.Background(), "::ffff:93.184.216.34")
 	if err != nil || unmapped.String() != "93.184.216.34" {
 		t.Fatalf("expected unmapped IPv4 93.184.216.34, got (%v, %v)", unmapped, err)
@@ -71,7 +88,9 @@ func TestSafeDialerBlocksDNSRebindingAndMetadata(t *testing.T) {
 	if err := nilDialer.CheckIP(netip.MustParseAddr("93.184.216.34")); err == nil {
 		t.Fatal("expected nil SafeDialer CheckIP error")
 	}
-	if _, err := nilDialer.DialContext(context.Background(), "tcp", "93.184.216.34:443"); err == nil {
+	if _, err := nilDialer.DialContext(
+		context.Background(), "tcp", "93.184.216.34:443",
+	); err == nil {
 		t.Fatal("expected nil SafeDialer DialContext error")
 	}
 }

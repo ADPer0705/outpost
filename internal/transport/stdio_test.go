@@ -55,7 +55,10 @@ func TestStdioSubprocessNDJSONDrainAndClose(t *testing.T) {
 	cfg := config.UpstreamConfig{
 		Transport: "stdio",
 		Command:   "/bin/sh",
-		Args:      []string{"-c", `IFS= read -r line; printf '%s\n' "$line"; printf 'diag-err\n' >&2`},
+		Args: []string{
+			"-c",
+			`IFS= read -r line; printf '%s\n' "$line"; printf 'diag-err\n' >&2`,
+		},
 	}
 	tr := NewStdioTransport("echo", cfg, map[string]string{"TEST_VAR": "ok"})
 	if err := tr.Start(context.Background()); err != nil {
@@ -74,7 +77,7 @@ func TestStdioSubprocessNDJSONDrainAndClose(t *testing.T) {
 		t.Fatal("expected canceled ctx Send error")
 	}
 
-	// Pretty-printed multi-line JSON is compacted to single-line NDJSON before write.
+	// Pretty-printed JSON is compacted to single-line NDJSON before write.
 	pretty := json.RawMessage("{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1\n}")
 	if err := tr.Send(context.Background(), pretty); err != nil {
 		t.Fatalf("Send: %v", err)

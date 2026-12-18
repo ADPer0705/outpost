@@ -17,7 +17,8 @@ import (
 )
 
 func TestBuildFactory(t *testing.T) {
-	st, err := Build("fs", config.UpstreamConfig{Transport: "stdio", Command: "/bin/true"}, nil, nil)
+	stdioCfg := config.UpstreamConfig{Transport: "stdio", Command: "/bin/true"}
+	st, err := Build("fs", stdioCfg, nil, nil)
 	if err != nil {
 		t.Fatalf("Build stdio: %v", err)
 	}
@@ -25,7 +26,11 @@ func TestBuildFactory(t *testing.T) {
 		t.Fatalf("expected *StdioTransport, got %T", st)
 	}
 
-	ht, err := Build("web", config.UpstreamConfig{Transport: "streamable_http", URL: "https://example.com/mcp"}, nil, nil)
+	httpCfg := config.UpstreamConfig{
+		Transport: "streamable_http",
+		URL:       "https://example.com/mcp",
+	}
+	ht, err := Build("web", httpCfg, nil, nil)
 	if err != nil {
 		t.Fatalf("Build streamable_http: %v", err)
 	}
@@ -58,7 +63,14 @@ func TestStreamableHTTPJSONSSEAndSessionExpiry(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 		case "sse":
 			w.Header().Set("Content-Type", "Text/Event-Stream; charset=utf-8")
-			fmt.Fprint(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\ndata: \"id\":2}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":3}\ndata: {\"jsonrpc\":\"2.0\",\"id\":4}\ndata: [DONE]\n\n")
+			fmt.Fprint(w,
+				"event: message\n"+
+					"data: {\"jsonrpc\":\"2.0\",\n"+
+					"data: \"id\":2}\n\n"+
+					"data: {\"jsonrpc\":\"2.0\",\"id\":3}\n"+
+					"data: {\"jsonrpc\":\"2.0\",\"id\":4}\n"+
+					"data: [DONE]\n\n",
+			)
 		case "expired":
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -85,7 +97,8 @@ func TestStreamableHTTPJSONSSEAndSessionExpiry(t *testing.T) {
 	}
 
 	// 1. JSON response sets session ID.
-	if err := tr.Send(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"init"}`)); err != nil {
+	initMsg := json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"init"}`)
+	if err := tr.Send(context.Background(), initMsg); err != nil {
 		t.Fatalf("init Send: %v", err)
 	}
 	got1 := <-tr.Receive()
@@ -94,12 +107,14 @@ func TestStreamableHTTPJSONSSEAndSessionExpiry(t *testing.T) {
 	}
 
 	// 2. HTTP 202 Accepted succeeds without emitting a frame.
-	if err := tr.Send(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","method":"notify"}`)); err != nil {
+	notifyMsg := json.RawMessage(`{"jsonrpc":"2.0","method":"notify"}`)
+	if err := tr.Send(context.Background(), notifyMsg); err != nil {
 		t.Fatalf("notify Send: %v", err)
 	}
 
-	// 3. Multi-line SSE and back-to-back JSON data lines emit 3 frames, skipping [DONE].
-	if err := tr.Send(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"sse"}`)); err != nil {
+	// 3. Multi-line SSE and back-to-back JSON data lines emit 3 frames.
+	sseMsg := json.RawMessage(`{"jsonrpc":"2.0","id":2,"method":"sse"}`)
+	if err := tr.Send(context.Background(), sseMsg); err != nil {
 		t.Fatalf("sse Send: %v", err)
 	}
 	for _, wantID := range []string{`"id":2`, `"id":3`, `"id":4`} {
@@ -110,7 +125,8 @@ func TestStreamableHTTPJSONSSEAndSessionExpiry(t *testing.T) {
 	}
 
 	// 4. HTTP 404 with active session returns ErrSessionExpired.
-	err := tr.Send(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","id":5,"method":"expired"}`))
+	expMsg := json.RawMessage(`{"jsonrpc":"2.0","id":5,"method":"expired"}`)
+	err := tr.Send(context.Background(), expMsg)
 	if !errors.Is(err, ErrSessionExpired) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
@@ -143,7 +159,8 @@ func TestStreamableHTTPCloseCancelsConcurrentSend(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		sendErr = tr.Send(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"slow"}`))
+		slowMsg := json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"slow"}`)
+		sendErr = tr.Send(context.Background(), slowMsg)
 	}()
 
 	select {
@@ -189,15 +206,20 @@ func TestStreamableHTTPRedirectStripsCrossOriginCredentials(t *testing.T) {
 	req := &http.Request{
 		URL: otherURL,
 		Header: http.Header{
-			"Authorization":  {"Bearer tok"},
-			"Mcp-Session-Id": {"sess-1"},
-			"X-Api-Key":      {"secret"},
+			"Authorization":       {"Bearer tok"},
+			"Proxy-Authorization": {"Basic secret"},
+			"Cookie":              {"session=abc"},
+			"Mcp-Session-Id":      {"sess-1"},
+			"X-Api-Key":           {"secret"},
 		},
 	}
 	if err := tr.client.CheckRedirect(req, via); err != nil {
 		t.Fatalf("CheckRedirect: %v", err)
 	}
-	for _, h := range []string{"Authorization", "Mcp-Session-Id", "X-Api-Key"} {
+	stripped := []string{
+		"Authorization", "Proxy-Authorization", "Cookie", "Mcp-Session-Id", "X-Api-Key",
+	}
+	for _, h := range stripped {
 		if req.Header.Get(h) != "" {
 			t.Fatalf("expected header %s stripped on cross-origin redirect", h)
 		}
@@ -236,7 +258,8 @@ func TestStreamableHTTP200InvalidJSONAndEmptyBody(t *testing.T) {
 
 	mode = "invalid"
 	start := time.Now()
-	err := tr.Send(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	listMsg := json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	err := tr.Send(context.Background(), listMsg)
 	if err == nil || !strings.Contains(err.Error(), "invalid JSON in upstream HTTP 200 response") {
 		t.Fatalf("expected invalid JSON error on HTTP 200, got %v", err)
 	}
@@ -244,11 +267,13 @@ func TestStreamableHTTP200InvalidJSONAndEmptyBody(t *testing.T) {
 		t.Fatalf("Send took too long on invalid JSON: %v", time.Since(start))
 	}
 	if len(err.Error()) > 350 {
-		t.Fatalf("expected bounded error snippet (<=256 bytes body), got len=%d: %q", len(err.Error()), err.Error())
+		t.Fatalf("expected bounded error snippet (<=256 bytes body), got len=%d: %q",
+			len(err.Error()), err.Error())
 	}
 
 	mode = "empty"
-	if err := tr.Send(context.Background(), json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)); err != nil {
+	notifMsg := json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	if err := tr.Send(context.Background(), notifMsg); err != nil {
 		t.Fatalf("expected empty HTTP 200 body to return nil, got %v", err)
 	}
 }

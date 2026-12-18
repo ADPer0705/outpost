@@ -25,17 +25,19 @@
 //     on both resolved vault secrets and sandbox hook overrides, passes secrets
 //     via `cmd.Env` rather than `--setenv` CLI arguments (preventing leaks via
 //     `/proc/<pid>/cmdline`), configures Bubblewrap namespace/capability
-//     isolation (`--unshare-pid/ipc/uts`, `--cap-drop ALL`, `--die-with-parent`,
-//     and `--unshare-net` when network is disabled or `AllowedDomains` is set),
-//     and compacts multi-line JSON to single-line NDJSON framing.
+//     isolation (`--unshare-pid/ipc/uts`, `--cap-drop ALL`,
+//     `--die-with-parent`, and `--unshare-net` when network is disabled or
+//     `AllowedDomains` is set), and compacts multi-line JSON to NDJSON.
 //   - [StreamableHTTPTransport] & [SafeDialer]: Performs single-lookup DNS
 //     pinning per connection to defeat TOCTOU DNS rebinding and SSRF (blocking
 //     loopback/`localhost`/`*.localhost` unless `AllowLoopback`, RFC1918, ULA,
 //     CGNAT `100.64.0.0/10`, link-local/metadata `169.254.0.0/16`,
 //     `metadata.google.internal`, `metadata.goog`, multicast, and unspecified
-//     addresses), enforces TLS 1.2+ with optional custom CA/mTLS, strips
-//     `Authorization`/`Mcp-Session-Id`/configured headers on cross-origin
-//     redirects, and enforces a 10 MiB (`maxJSONRPCFrameSize`) frame limit.
+//     addresses, stripping IPv6 zone IDs before unmapping), enforces TLS 1.2+
+//     with optional custom CA/mTLS, strips `Authorization`, `Cookie`,
+//     `Proxy-Authorization`, `Mcp-Session-Id`, and configured headers on
+//     cross-origin redirects, and enforces a 10 MiB (`maxJSONRPCFrameSize`)
+//     frame limit.
 //
 // # Concurrency and lifecycle notes
 //

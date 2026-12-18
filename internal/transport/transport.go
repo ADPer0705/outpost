@@ -32,4 +32,7 @@ type UpstreamTransport interface {
 //
 // Implementations must not retain mutable references to resolvedEnv or
 // resolvedHeaders after construction.
-type TransportFactory func(name string, resolvedEnv, resolvedHeaders map[string]string) (UpstreamTransport, error)
+type TransportFactory func(
+	name string,
+	resolvedEnv, resolvedHeaders map[string]string,
+) (UpstreamTransport, error)

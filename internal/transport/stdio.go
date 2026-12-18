@@ -18,6 +18,12 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 )
 
+// =============================================================================
+// Constants & types
+// =============================================================================
+
+// maxJSONRPCFrameSize bounds individual stdio NDJSON lines and HTTP/SSE JSON
+// response frames at 10 MiB to prevent unbounded memory allocation.
 const maxJSONRPCFrameSize = 10 * 1024 * 1024 // 10 MiB
 
 // SandboxHook allows Linux kernel sandbox profiles (seccomp, Landlock, egress
@@ -31,7 +37,17 @@ const maxJSONRPCFrameSize = 10 * 1024 * 1024 // 10 MiB
 // (`ExtraFiles`), environment overrides, an optional command wrapper, and a
 // cleanup callback invoked on exit or startup failure.
 type SandboxHook interface {
-	PrepareCommand(upstream string, cfg config.UpstreamConfig) (extraBwrapArgs []string, extraFiles []*os.File, envOverrides map[string]string, wrapCmd func(bwrapBin string, args []string) (string, []string), cleanup func(), err error)
+	PrepareCommand(
+		upstream string,
+		cfg config.UpstreamConfig,
+	) (
+		extraBwrapArgs []string,
+		extraFiles []*os.File,
+		envOverrides map[string]string,
+		wrapCmd func(bwrapBin string, args []string) (string, []string),
+		cleanup func(),
+		err error,
+	)
 }
 
 // StdioTransport implements [UpstreamTransport] over newline-delimited JSON-RPC
@@ -74,14 +90,23 @@ type StdioTransport struct {
 	closeOnce sync.Once
 }
 
+// =============================================================================
+// Construction & configuration
+// =============================================================================
+
 // NewStdioTransport creates an unstarted [StdioTransport] for the named
 // upstream using pre-resolved environment variables.
 //
-// In the proxy, [Build] calls NewStdioTransport when `cfg.Transport == "stdio"`.
+// In the proxy, [Build] calls NewStdioTransport when `cfg.Transport ==
+// "stdio"`.
 //
 // `resolvedEnv` is cloned defensively so caller mutations do not affect child
 // launches; call [StdioTransport.Start] before Send.
-func NewStdioTransport(name string, cfg config.UpstreamConfig, resolvedEnv map[string]string) *StdioTransport {
+func NewStdioTransport(
+	name string,
+	cfg config.UpstreamConfig,
+	resolvedEnv map[string]string,
+) *StdioTransport {
 	return &StdioTransport{
 		name:     name,
 		cfg:      cfg,
@@ -105,6 +130,8 @@ func (t *StdioTransport) SetSandboxHook(hook SandboxHook) {
 	t.stateMu.Unlock()
 }
 
+// validateEnvMap rejects empty, leading-dash, `=`, NUL, and newline characters
+// in environment variable keys.
 func validateEnvMap(env map[string]string) error {
 	for k := range env {
 		if k == "" || strings.HasPrefix(k, "-") || strings.ContainsAny(k, "=\x00\r\n") {
@@ -113,6 +140,10 @@ func validateEnvMap(env map[string]string) error {
 	}
 	return nil
 }
+
+// =============================================================================
+// Process lifecycle
+// =============================================================================
 
 // Start validates environment keys, optionally prepares Bubblewrap and the
 // [SandboxHook], spawns the child process, and starts stdout/stderr/wait
@@ -158,11 +189,14 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 			cleanup      func()
 		)
 		if hook != nil {
-			extraArgs, extraFiles, envOverrides, wrapCmd, cleanup, err = hook.PrepareCommand(t.name, t.cfg)
+			extraArgs, extraFiles, envOverrides, wrapCmd, cleanup, err =
+				hook.PrepareCommand(t.name, t.cfg)
 			if err != nil {
 				return fmt.Errorf("prepare sandbox: %w", err)
 			}
+			t.stateMu.Lock()
 			t.hookCleanup = cleanup
+			t.stateMu.Unlock()
 			if err := validateEnvMap(envOverrides); err != nil {
 				t.closeHookResources(extraFiles)
 				return err
@@ -171,8 +205,8 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 
 		args := t.buildBwrapArgs(extraArgs, wrapCmd)
 		cmd = exec.CommandContext(ctx, bwrapBin, args...)
-		// Pass sanitized environment (including vault secrets) via cmd.Env
-		// rather than `--setenv` CLI args so secrets never leak in /proc/<pid>/cmdline.
+		// Pass sanitized environment via cmd.Env rather than `--setenv` CLI
+		// flags so secrets never leak in /proc/<pid>/cmdline.
 		cmd.Env = t.buildSandboxEnv(envOverrides)
 		if len(extraFiles) > 0 {
 			cmd.ExtraFiles = extraFiles
@@ -219,7 +253,7 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 		t.closeHookResources(extraFiles)
 		return fmt.Errorf("start process: %w", err)
 	}
-	// Parent closes pipe read ends passed via ExtraFiles now that child inherited them.
+	// Parent closes ExtraFiles copies now that the child inherited them.
 	for _, f := range extraFiles {
 		_ = f.Close()
 	}
@@ -250,183 +284,13 @@ func (t *StdioTransport) Start(ctx context.Context) error {
 	return nil
 }
 
-func (t *StdioTransport) runHookCleanup() {
-	t.cleanupOnce.Do(func() {
-		if t.hookCleanup != nil {
-			t.hookCleanup()
-		}
-	})
-}
-
-func (t *StdioTransport) closeHookResources(extraFiles []*os.File) {
-	for _, f := range extraFiles {
-		_ = f.Close()
-	}
-	t.runHookCleanup()
-}
-
-func (t *StdioTransport) buildSandboxEnv(overrides map[string]string) []string {
-	mergedEnv := map[string]string{
-		"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"HOME": "/tmp",
-		"LANG": "C.UTF-8",
-	}
-	for k, v := range t.env {
-		mergedEnv[k] = v
-	}
-	for k, v := range overrides {
-		mergedEnv[k] = v
-	}
-
-	keys := make([]string, 0, len(mergedEnv))
-	for k := range mergedEnv {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	envSlice := make([]string, 0, len(keys))
-	for _, k := range keys {
-		envSlice = append(envSlice, fmt.Sprintf("%s=%s", k, mergedEnv[k]))
-	}
-	return envSlice
-}
-
-func (t *StdioTransport) buildBwrapArgs(extraArgs []string, wrapCmd func(string, []string) (string, []string)) []string {
-	args := []string{
-		"--proc", "/proc",
-		"--dev", "/dev",
-		"--tmpfs", "/tmp",
-		"--tmpfs", "/home",
-	}
-
-	// Read-only system/tool binds (skip empty entries or absent host paths)
-	for _, p := range t.cfg.Sandbox.ROBinds {
-		expanded := config.ExpandPath(strings.TrimSpace(p))
-		if expanded == "" {
-			continue
-		}
-		if _, err := os.Stat(expanded); err == nil {
-			args = append(args, "--ro-bind", expanded, expanded)
-		}
-	}
-
-	// Explicit read-write workspace binds (skip empty entries)
-	for _, p := range t.cfg.Sandbox.RWBinds {
-		expanded := config.ExpandPath(strings.TrimSpace(p))
-		if expanded == "" {
-			continue
-		}
-		args = append(args, "--bind", expanded, expanded)
-	}
-
-	// Namespace & privilege isolation
-	args = append(args,
-		"--new-session",
-		"--unshare-pid",
-		"--unshare-ipc",
-		"--unshare-uts",
-		"--die-with-parent",
-		"--cap-drop", "ALL",
-	)
-	if !t.cfg.Sandbox.Network || len(t.cfg.Sandbox.AllowedDomains) > 0 {
-		args = append(args, "--unshare-net")
-	}
-
-	args = append(args, extraArgs...)
-
-	targetCmd := t.cfg.Command
-	targetArgs := t.cfg.Args
-	if wrapCmd != nil {
-		targetCmd, targetArgs = wrapCmd(targetCmd, targetArgs)
-	}
-
-	args = append(args, "--", targetCmd)
-	args = append(args, targetArgs...)
-	return args
-}
-
-func (t *StdioTransport) readStdout(r io.Reader) {
-	defer t.ioWG.Done()
-	defer close(t.recvCh)
-
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64*1024), maxJSONRPCFrameSize)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		raw := json.RawMessage(append([]byte(nil), line...))
-		if !json.Valid(raw) {
-			t.appendStderr(fmt.Sprintf("non-json stdout line: %s", line))
-			continue
-		}
-		select {
-		case t.recvCh <- raw:
-		case <-t.closedCh:
-			return
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		t.appendStderr(fmt.Sprintf("stdout scanner error: %v", err))
-		_ = t.Close()
-	}
-}
-
-func (t *StdioTransport) readStderr(r io.Reader) {
-	defer t.ioWG.Done()
-
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 4096), 1024*1024)
-	for scanner.Scan() {
-		t.appendStderr(scanner.Text())
-	}
-}
-
-func (t *StdioTransport) appendStderr(line string) {
-	t.stderrMu.Lock()
-	defer t.stderrMu.Unlock()
-	if len(t.stderrTail) >= 10 {
-		t.stderrTail = t.stderrTail[1:]
-	}
-	t.stderrTail = append(t.stderrTail, line)
-}
-
-// LastStderr returns up to the last 10 stderr lines emitted by the child
-// process, joined by `" | "`.
-//
-// In the proxy, `waitProcess` includes LastStderr when wrapping non-zero child
-// exit errors for `internal/supervisor` logging and diagnostics.
-//
-// Safe for concurrent use while the subprocess is running.
-func (t *StdioTransport) LastStderr() string {
-	t.stderrMu.Lock()
-	defer t.stderrMu.Unlock()
-	return strings.Join(t.stderrTail, " | ")
-}
-
-func (t *StdioTransport) waitProcess(cmd *exec.Cmd) {
-	// Drain stdout and stderr pipes completely before calling cmd.Wait() per os/exec contract.
-	t.ioWG.Wait()
-	err := cmd.Wait()
-	if err != nil {
-		if tail := t.LastStderr(); tail != "" {
-			err = fmt.Errorf("%w (stderr: %s)", err, tail)
-		}
-	}
-	t.runHookCleanup()
-	t.doneCh <- err
-	close(t.doneCh)
-}
-
 // Send writes msg as a single-line NDJSON frame to the child process stdin.
 //
 // In the proxy, `internal/multiplexer` calls Send to forward JSON-RPC requests
 // and notifications to `stdio` MCP servers.
 //
-// Multi-line JSON payloads are compacted before writing so each message occupies
-// one line; serialized via `writeMu`, respects `ctx.Err()`, and fails if the
+// Multi-line JSON payloads are compacted before writing so each line holds one
+// message; serialized via `writeMu`, respects `ctx.Err()`, and fails if the
 // transport has not started or is closed.
 func (t *StdioTransport) Send(ctx context.Context, msg json.RawMessage) error {
 	if err := ctx.Err(); err != nil {
@@ -466,8 +330,8 @@ func (t *StdioTransport) Receive() <-chan json.RawMessage {
 	return t.recvCh
 }
 
-// Done returns a channel that receives the child exit error (if any) and closes
-// once stdout/stderr have drained and `cmd.Wait()` returns.
+// Done returns a channel that receives the child exit error (if any) and
+// closes once stdout/stderr have drained and `cmd.Wait()` returns.
 //
 // In the proxy, `internal/supervisor` monitors Done to trigger crash detection
 // and restart-with-backoff.
@@ -526,4 +390,198 @@ func (t *StdioTransport) Close() error {
 		t.runHookCleanup()
 	})
 	return closeErr
+}
+
+// LastStderr returns up to the last 10 stderr lines emitted by the child
+// process, joined by `" | "`.
+//
+// In the proxy, `waitProcess` includes LastStderr when wrapping non-zero child
+// exit errors for `internal/supervisor` logging and diagnostics.
+//
+// Safe for concurrent use while the subprocess is running.
+func (t *StdioTransport) LastStderr() string {
+	t.stderrMu.Lock()
+	defer t.stderrMu.Unlock()
+	return strings.Join(t.stderrTail, " | ")
+}
+
+// =============================================================================
+// Sandbox & pipe helpers
+// =============================================================================
+
+// runHookCleanup executes any attached [SandboxHook] cleanup callback at most
+// once, reading `t.hookCleanup` safely under `t.stateMu`.
+func (t *StdioTransport) runHookCleanup() {
+	t.cleanupOnce.Do(func() {
+		t.stateMu.RLock()
+		fn := t.hookCleanup
+		t.stateMu.RUnlock()
+		if fn != nil {
+			fn()
+		}
+	})
+}
+
+// closeHookResources closes parent copies of extraFiles and triggers
+// [StdioTransport.runHookCleanup].
+func (t *StdioTransport) closeHookResources(extraFiles []*os.File) {
+	for _, f := range extraFiles {
+		_ = f.Close()
+	}
+	t.runHookCleanup()
+}
+
+// buildSandboxEnv merges minimal container defaults with pre-resolved vault
+// secrets and sandbox hook overrides.
+func (t *StdioTransport) buildSandboxEnv(overrides map[string]string) []string {
+	mergedEnv := map[string]string{
+		"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME": "/tmp",
+		"LANG": "C.UTF-8",
+	}
+	for k, v := range t.env {
+		mergedEnv[k] = v
+	}
+	for k, v := range overrides {
+		mergedEnv[k] = v
+	}
+
+	keys := make([]string, 0, len(mergedEnv))
+	for k := range mergedEnv {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	envSlice := make([]string, 0, len(keys))
+	for _, k := range keys {
+		envSlice = append(envSlice, fmt.Sprintf("%s=%s", k, mergedEnv[k]))
+	}
+	return envSlice
+}
+
+// buildBwrapArgs constructs Bubblewrap isolation flags, mounts, namespace
+// settings, hook flags, and target command wrapper arguments.
+func (t *StdioTransport) buildBwrapArgs(
+	extraArgs []string,
+	wrapCmd func(string, []string) (string, []string),
+) []string {
+	args := []string{
+		"--proc", "/proc",
+		"--dev", "/dev",
+		"--tmpfs", "/tmp",
+		"--tmpfs", "/home",
+	}
+
+	// Read-only system/tool binds (skip empty entries or absent host paths).
+	for _, p := range t.cfg.Sandbox.ROBinds {
+		expanded := config.ExpandPath(strings.TrimSpace(p))
+		if expanded == "" {
+			continue
+		}
+		if _, err := os.Stat(expanded); err == nil {
+			args = append(args, "--ro-bind", expanded, expanded)
+		}
+	}
+
+	// Explicit read-write workspace binds (skip empty entries).
+	for _, p := range t.cfg.Sandbox.RWBinds {
+		expanded := config.ExpandPath(strings.TrimSpace(p))
+		if expanded == "" {
+			continue
+		}
+		args = append(args, "--bind", expanded, expanded)
+	}
+
+	// Namespace & privilege isolation.
+	args = append(args,
+		"--new-session",
+		"--unshare-pid",
+		"--unshare-ipc",
+		"--unshare-uts",
+		"--die-with-parent",
+		"--cap-drop", "ALL",
+	)
+	if !t.cfg.Sandbox.Network || len(t.cfg.Sandbox.AllowedDomains) > 0 {
+		args = append(args, "--unshare-net")
+	}
+
+	args = append(args, extraArgs...)
+
+	targetCmd := t.cfg.Command
+	targetArgs := t.cfg.Args
+	if wrapCmd != nil {
+		targetCmd, targetArgs = wrapCmd(targetCmd, targetArgs)
+	}
+
+	args = append(args, "--", targetCmd)
+	args = append(args, targetArgs...)
+	return args
+}
+
+// readStdout scans newline-delimited JSON-RPC frames from r and emits valid
+// JSON payloads on `t.recvCh` until EOF or close.
+func (t *StdioTransport) readStdout(r io.Reader) {
+	defer t.ioWG.Done()
+	defer close(t.recvCh)
+
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), maxJSONRPCFrameSize)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		raw := json.RawMessage(append([]byte(nil), line...))
+		if !json.Valid(raw) {
+			t.appendStderr(fmt.Sprintf("non-json stdout line: %s", line))
+			continue
+		}
+		select {
+		case t.recvCh <- raw:
+		case <-t.closedCh:
+			return
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.appendStderr(fmt.Sprintf("stdout scanner error: %v", err))
+		_ = t.Close()
+	}
+}
+
+// readStderr captures lines emitted on child stderr into the rolling tail.
+func (t *StdioTransport) readStderr(r io.Reader) {
+	defer t.ioWG.Done()
+
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
+	for scanner.Scan() {
+		t.appendStderr(scanner.Text())
+	}
+}
+
+// appendStderr records line in the bounded 10-line diagnostic tail.
+func (t *StdioTransport) appendStderr(line string) {
+	t.stderrMu.Lock()
+	defer t.stderrMu.Unlock()
+	if len(t.stderrTail) >= 10 {
+		t.stderrTail = t.stderrTail[1:]
+	}
+	t.stderrTail = append(t.stderrTail, line)
+}
+
+// waitProcess waits for stdout/stderr readers to drain, reaps cmd, runs sandbox
+// cleanup, and publishes the wrapped exit error onto `t.doneCh`.
+func (t *StdioTransport) waitProcess(cmd *exec.Cmd) {
+	// Drain stdout and stderr pipes completely before calling cmd.Wait().
+	t.ioWG.Wait()
+	err := cmd.Wait()
+	if err != nil {
+		if tail := t.LastStderr(); tail != "" {
+			err = fmt.Errorf("%w (stderr: %s)", err, tail)
+		}
+	}
+	t.runHookCleanup()
+	t.doneCh <- err
+	close(t.doneCh)
 }

@@ -13,7 +13,11 @@ import (
 // before attaching [SandboxHook] or [HeaderProvider] callbacks.
 //
 // Unsupported `cfg.Transport` values fail fast with a descriptive error.
-func Build(name string, cfg config.UpstreamConfig, resolvedEnv, resolvedHeaders map[string]string) (UpstreamTransport, error) {
+func Build(
+	name string,
+	cfg config.UpstreamConfig,
+	resolvedEnv, resolvedHeaders map[string]string,
+) (UpstreamTransport, error) {
 	switch cfg.Transport {
 	case "stdio":
 		return NewStdioTransport(name, cfg, resolvedEnv), nil

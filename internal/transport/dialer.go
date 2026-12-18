@@ -15,11 +15,16 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 )
 
+// =============================================================================
+// Errors, prefixes & types
+// =============================================================================
+
 // ErrSSRFBlocked is wrapped by [SafeDialer] whenever a destination host or
 // resolved IP violates anti-SSRF policy (metadata, loopback, private, CGNAT, or
 // link-local targets).
 var ErrSSRFBlocked = errors.New("ssrf destination blocked")
 
+// Reserved and special-use network prefixes rejected by [SafeDialer.CheckIP].
 var (
 	cgnatPrefix    = netip.MustParsePrefix("100.64.0.0/10")
 	metadataPrefix = netip.MustParsePrefix("169.254.0.0/16")
@@ -51,6 +56,10 @@ type SafeDialer struct {
 	Timeout       time.Duration
 	LookupIP      func(ctx context.Context, host string) ([]netip.Addr, error)
 }
+
+// =============================================================================
+// Construction & dialing
+// =============================================================================
 
 // NewSafeDialer constructs a [SafeDialer] with a 15s dial timeout and the
 // standard system DNS resolver.
@@ -92,7 +101,7 @@ func (d *SafeDialer) ValidateHost(ctx context.Context, host string) (netip.Addr,
 		if err := d.CheckIP(ip); err != nil {
 			return netip.Addr{}, err
 		}
-		return ip.Unmap(), nil
+		return ip.WithZone("").Unmap(), nil
 	}
 
 	low := strings.ToLower(clean)
@@ -123,7 +132,7 @@ func (d *SafeDialer) ValidateHost(ctx context.Context, host string) (netip.Addr,
 			return netip.Addr{}, fmt.Errorf("host %q resolved to blocked address: %w", clean, err)
 		}
 	}
-	return addrs[0].Unmap(), nil
+	return addrs[0].WithZone("").Unmap(), nil
 }
 
 // CheckIP verifies a single resolved address against loopback, RFC1918, ULA,
@@ -133,17 +142,21 @@ func (d *SafeDialer) ValidateHost(ctx context.Context, host string) (netip.Addr,
 // In the proxy, [SafeDialer.ValidateHost] applies CheckIP to both IP literals
 // and every DNS answer to block multi-A/AAAA SSRF pivots.
 //
-// IPv4-mapped IPv6 addresses are unmapped before inspection; nil receivers
-// return an error.
+// Any IPv6 zone ID is stripped before unmapping IPv4-mapped IPv6 addresses so
+// zoned literals cannot evade inspection; nil receivers return an error.
 func (d *SafeDialer) CheckIP(ip netip.Addr) error {
 	if d == nil {
 		return fmt.Errorf("nil SafeDialer")
 	}
-	ip = ip.Unmap()
+	ip = ip.WithZone("").Unmap()
 	if !ip.IsValid() {
 		return fmt.Errorf("invalid IP")
 	}
-	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalMulticast() || ip.IsLinkLocalUnicast() {
+	isSpecial := ip.IsUnspecified() ||
+		ip.IsMulticast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsLinkLocalUnicast()
+	if isSpecial {
 		return fmt.Errorf("%w: blocked special/link-local IP %s", ErrSSRFBlocked, ip)
 	}
 	if metadataPrefix.Contains(ip) {
@@ -197,6 +210,10 @@ func (d *SafeDialer) DialContext(ctx context.Context, network, addr string) (net
 	return rawDialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 }
 
+// =============================================================================
+// TLS configuration
+// =============================================================================
+
 // BuildTLSConfig builds a TLS 1.2+ `*tls.Config` with optional custom root CA
 // and mutual-TLS client keypair from [config.TLSConfig].
 //
@@ -224,7 +241,10 @@ func BuildTLSConfig(cfg config.TLSConfig) (*tls.Config, error) {
 		if cfg.ClientCert == "" || cfg.ClientKey == "" {
 			return nil, fmt.Errorf("both tls.client_cert and tls.client_key are required for mTLS")
 		}
-		cert, err := tls.LoadX509KeyPair(config.ExpandPath(cfg.ClientCert), config.ExpandPath(cfg.ClientKey))
+		cert, err := tls.LoadX509KeyPair(
+			config.ExpandPath(cfg.ClientCert),
+			config.ExpandPath(cfg.ClientKey),
+		)
 		if err != nil {
 			return nil, fmt.Errorf("load mTLS client certificate: %w", err)
 		}
