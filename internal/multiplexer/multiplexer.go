@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
@@ -22,6 +21,11 @@ import (
 	"github.com/ADPer0705/outpost/internal/transport"
 )
 
+// =============================================================================
+// Constants & types
+// =============================================================================
+
+// Gateway protocol version, tool namespace delimiter, and per-call timeout.
 const (
 	mcpProtocolVersion = "2024-11-05"
 	toolNamespaceSep   = "__"
@@ -40,8 +44,8 @@ type MCPTool struct {
 	Annotations json.RawMessage `json:"annotations,omitempty"`
 }
 
-// ToolMeta holds compiled security metadata and TOFU status for one discovered
-// upstream tool.
+// ToolMeta holds compiled security metadata and TOFU status for one
+// discovered upstream tool.
 //
 // Returned by [ToolGuard.InspectDiscoveredTools] and [ToolGuard.LookupTool]
 // (`internal/discovery.Guard`) so [Multiplexer] can block quarantined tools
@@ -61,11 +65,16 @@ type ToolMeta struct {
 // Implemented by `internal/discovery.Guard` and attached via
 // [Multiplexer.SetSecurityHooks].
 type ToolGuard interface {
-	// InspectDiscoveredTools sanitizes, compiles, and TOFU-verifies tools for upstream.
-	InspectDiscoveredTools(upstream string, uCfg config.UpstreamConfig, tools []MCPTool) (sanitized []MCPTool, metas map[string]ToolMeta)
-	// LookupTool returns cached compiled metadata and current TOFU quarantine status.
+	// InspectDiscoveredTools sanitizes, compiles, and TOFU-verifies tools for
+	// upstream.
+	InspectDiscoveredTools(
+		upstream string,
+		uCfg config.UpstreamConfig,
+		tools []MCPTool,
+	) (sanitized []MCPTool, metas map[string]ToolMeta)
+	// LookupTool returns cached compiled metadata and TOFU quarantine status.
 	LookupTool(upstream, tool string) (ToolMeta, bool)
-	// InvalidateUpstream clears cached tool manifests when tools/list_changed arrives.
+	// InvalidateUpstream clears cached tool manifests on list_changed.
 	InvalidateUpstream(upstream string)
 }
 
@@ -75,8 +84,14 @@ type ToolGuard interface {
 // Implemented by `internal/hitl.Gate` (`Gate.WaitApproval`) and attached via
 // [Multiplexer.SetSecurityHooks].
 type ApprovalWaiter interface {
-	// WaitApproval blocks until an operator approves/denies, the timeout expires, or ctx cancels.
-	WaitApproval(ctx context.Context, call *core.CallContext, reason string, requiresOTP bool) core.Decision
+	// WaitApproval blocks until an operator approves/denies, timeout expires,
+	// or ctx cancels.
+	WaitApproval(
+		ctx context.Context,
+		call *core.CallContext,
+		reason string,
+		requiresOTP bool,
+	) core.Decision
 }
 
 // Multiplexer routes MCP JSON-RPC 2.0 requests and notifications across
@@ -104,37 +119,33 @@ type Multiplexer struct {
 	syncLocks map[string]*sync.Mutex
 }
 
-type upstreamSession struct {
-	name      string
-	tr        transport.UpstreamTransport
-	nextID    atomic.Int64
-	pendingMu sync.Mutex
-	pending   map[int64]chan core.JSONRPCMessage
-	closed    bool
-
-	onToolsChanged func(upstream string)
-	onServerReq    func(upstream string, tr transport.UpstreamTransport, msg core.JSONRPCMessage)
-
-	initMu      sync.Mutex
-	initialized bool
-	initEpoch   uint64
-}
-
+// toolsListResult decodes and encodes MCP `tools/list` result payloads.
 type toolsListResult struct {
 	Tools []MCPTool `json:"tools"`
 }
 
+// toolCallParams decodes and encodes MCP `tools/call` parameters.
 type toolCallParams struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 }
+
+// =============================================================================
+// Construction & configuration
+// =============================================================================
 
 // New constructs a [Multiplexer] wired to sup for upstream transport lifecycle,
 // pipeline for pre/post security interception, getConfig for live config
 // lookups, and auditLog for signed audit persistence (may be nil in tests).
 //
 // Called by `internal/daemon.New` at startup.
-func New(version string, sup *supervisor.Supervisor, pipeline *interceptor.Pipeline, getConfig interceptor.ConfigProvider, auditLog *audit.Logger) *Multiplexer {
+func New(
+	version string,
+	sup *supervisor.Supervisor,
+	pipeline *interceptor.Pipeline,
+	getConfig interceptor.ConfigProvider,
+	auditLog *audit.Logger,
+) *Multiplexer {
 	return &Multiplexer{
 		version:    version,
 		supervisor: sup,
@@ -144,20 +155,6 @@ func New(version string, sup *supervisor.Supervisor, pipeline *interceptor.Pipel
 		sessions:   make(map[transport.UpstreamTransport]*upstreamSession),
 		syncLocks:  make(map[string]*sync.Mutex),
 	}
-}
-
-func (m *Multiplexer) upstreamSyncLock(upstream string) *sync.Mutex {
-	m.syncMu.Lock()
-	defer m.syncMu.Unlock()
-	if m.syncLocks == nil {
-		m.syncLocks = make(map[string]*sync.Mutex)
-	}
-	mu, ok := m.syncLocks[upstream]
-	if !ok {
-		mu = &sync.Mutex{}
-		m.syncLocks[upstream] = mu
-	}
-	return mu
 }
 
 // SetSecurityHooks attaches optional discovery/TOFU ([ToolGuard]) and HITL
@@ -190,6 +187,24 @@ func (m *Multiplexer) SetReasonScrubber(fn func(string) string) {
 	m.hooksMu.Unlock()
 }
 
+// upstreamSyncLock returns the per-upstream mutex serializing lazy `tools/list`
+// discovery syncs on cache misses.
+func (m *Multiplexer) upstreamSyncLock(upstream string) *sync.Mutex {
+	m.syncMu.Lock()
+	defer m.syncMu.Unlock()
+	if m.syncLocks == nil {
+		m.syncLocks = make(map[string]*sync.Mutex)
+	}
+	mu, ok := m.syncLocks[upstream]
+	if !ok {
+		mu = &sync.Mutex{}
+		m.syncLocks[upstream] = mu
+	}
+	return mu
+}
+
+// securityHooks returns the currently registered [ToolGuard] and
+// [ApprovalWaiter].
 func (m *Multiplexer) securityHooks() (ToolGuard, ApprovalWaiter) {
 	m.hooksMu.RLock()
 	tg, aw := m.toolGuard, m.approvals
@@ -197,6 +212,7 @@ func (m *Multiplexer) securityHooks() (ToolGuard, ApprovalWaiter) {
 	return tg, aw
 }
 
+// scrubReason passes reason through the registered DLP reason scrubber, if set.
 func (m *Multiplexer) scrubReason(reason string) string {
 	if reason == "" {
 		return ""
@@ -210,6 +226,7 @@ func (m *Multiplexer) scrubReason(reason string) string {
 	return reason
 }
 
+// configOrDefault returns the current live configuration or an empty fallback.
 func (m *Multiplexer) configOrDefault() *config.Config {
 	if m != nil && m.getConfig != nil {
 		if cfg := m.getConfig(); cfg != nil {
@@ -219,6 +236,10 @@ func (m *Multiplexer) configOrDefault() *config.Config {
 	return &config.Config{}
 }
 
+// =============================================================================
+// Request dispatch
+// =============================================================================
+
 // HandleMessage parses and dispatches one MCP JSON-RPC 2.0 frame for clientID.
 //
 // Called by `internal/ingress` (`HTTPHandler`) on `POST /mcp`. Handles
@@ -226,7 +247,11 @@ func (m *Multiplexer) configOrDefault() *config.Config {
 // `notifications/progress`), `initialize`, `ping`, `tools/list`, and
 // `tools/call`, returning a [core.JSONRPCMessage] response (or `(nil, nil)` for
 // notifications).
-func (m *Multiplexer) HandleMessage(ctx context.Context, clientID string, raw json.RawMessage) (*core.JSONRPCMessage, error) {
+func (m *Multiplexer) HandleMessage(
+	ctx context.Context,
+	clientID string,
+	raw json.RawMessage,
+) (*core.JSONRPCMessage, error) {
 	if m == nil {
 		return nil, errors.New("multiplexer is nil")
 	}
@@ -239,20 +264,26 @@ func (m *Multiplexer) HandleMessage(ctx context.Context, clientID string, raw js
 		return errResponse(nil, core.ErrCodeParse, "parse error: invalid JSON-RPC payload"), nil
 	}
 	if msg.JSONRPC != "2.0" {
-		return errResponse(msg.ID, core.ErrCodeInvalidRequest, "invalid request: jsonrpc must be \"2.0\""), nil
+		return errResponse(
+			msg.ID, core.ErrCodeInvalidRequest, `invalid request: jsonrpc must be "2.0"`,
+		), nil
 	}
 
-	// JSON-RPC notifications have no ID and expect no response body. Only forward
+	// JSON-RPC notifications have no ID and expect no response body. Only pass
 	// gateway-safe broadcast notifications (not client-scoped cancellations).
 	if msg.IsNotification() {
-		if (msg.Method == "notifications/roots/list_changed" || msg.Method == "notifications/progress") && m.supervisor != nil {
+		isBroadcast := msg.Method == "notifications/roots/list_changed" ||
+			msg.Method == "notifications/progress"
+		if isBroadcast && m.supervisor != nil {
 			m.supervisor.BroadcastNotification(ctx, raw)
 		}
 		return nil, nil
 	}
 
-	if msg.Method == "" {
-		return errResponse(msg.ID, core.ErrCodeInvalidRequest, "invalid request: missing method"), nil
+	if strings.TrimSpace(msg.Method) == "" {
+		return errResponse(
+			msg.ID, core.ErrCodeInvalidRequest, "invalid request: missing method",
+		), nil
 	}
 
 	switch msg.Method {
@@ -265,10 +296,12 @@ func (m *Multiplexer) HandleMessage(ctx context.Context, clientID string, raw js
 	case "tools/call":
 		return m.handleToolsCall(ctx, clientID, msg, raw)
 	default:
-		return errResponse(msg.ID, core.ErrCodeMethodNotFound, fmt.Sprintf("method not supported by gateway: %s", msg.Method)), nil
+		errMsg := fmt.Sprintf("method not supported by gateway: %s", msg.Method)
+		return errResponse(msg.ID, core.ErrCodeMethodNotFound, errMsg), nil
 	}
 }
 
+// handleInitialize builds the MCP gateway `initialize` capability response.
 func (m *Multiplexer) handleInitialize(id json.RawMessage) *core.JSONRPCMessage {
 	result := map[string]any{
 		"protocolVersion": mcpProtocolVersion,
@@ -285,7 +318,13 @@ func (m *Multiplexer) handleInitialize(id json.RawMessage) *core.JSONRPCMessage 
 	return okResponse(id, result)
 }
 
-func (m *Multiplexer) syncUpstreamTools(ctx context.Context, cfg *config.Config, uName string) ([]MCPTool, map[string]ToolMeta, error) {
+// syncUpstreamTools queries `tools/list` from uName, updates tool count
+// metrics, and runs [ToolGuard.InspectDiscoveredTools] + audit logging.
+func (m *Multiplexer) syncUpstreamTools(
+	ctx context.Context,
+	cfg *config.Config,
+	uName string,
+) ([]MCPTool, map[string]ToolMeta, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
@@ -299,7 +338,9 @@ func (m *Multiplexer) syncUpstreamTools(ctx context.Context, cfg *config.Config,
 		return nil, nil, err
 	}
 	if resp.Error != nil {
-		return nil, nil, fmt.Errorf("upstream tools/list error (%d): %s", resp.Error.Code, resp.Error.Message)
+		return nil, nil, fmt.Errorf(
+			"upstream tools/list error (%d): %s", resp.Error.Code, resp.Error.Message,
+		)
 	}
 
 	var parsed toolsListResult
@@ -334,7 +375,14 @@ func (m *Multiplexer) syncUpstreamTools(ctx context.Context, cfg *config.Config,
 	return parsed.Tools, nil, nil
 }
 
-func (m *Multiplexer) handleToolsList(ctx context.Context, clientID string, id json.RawMessage) *core.JSONRPCMessage {
+// handleToolsList fans out `tools/list` syncs across configured upstreams,
+// hides quarantined tools, enforces client tier/policy filtering, prefixes tool
+// names as `<upstream>__<tool>`, and sorts the output deterministically.
+func (m *Multiplexer) handleToolsList(
+	ctx context.Context,
+	clientID string,
+	id json.RawMessage,
+) *core.JSONRPCMessage {
 	if m.supervisor == nil {
 		return okResponse(id, toolsListResult{Tools: []MCPTool{}})
 	}
@@ -366,7 +414,8 @@ func (m *Multiplexer) handleToolsList(ctx context.Context, clientID string, id j
 					}
 					tier = meta.Tier
 				}
-				if dec := interceptor.EvaluatePolicyWithTier(cfg, clientID, uName, t.Name, tier); !dec.Allowed {
+				dec := interceptor.EvaluatePolicyWithTier(cfg, clientID, uName, t.Name, tier)
+				if !dec.Allowed {
 					continue
 				}
 				t.Name = uName + toolNamespaceSep + t.Name
@@ -383,15 +432,27 @@ func (m *Multiplexer) handleToolsList(ctx context.Context, clientID string, id j
 	return okResponse(id, toolsListResult{Tools: allTools})
 }
 
-func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg core.JSONRPCMessage, raw json.RawMessage) (*core.JSONRPCMessage, error) {
+// handleToolsCall validates `<upstream>__<tool>`, enforces TOFU/discovery
+// metadata, executes pre-request interceptors + HITL approvals + idempotency
+// cache replays, forwards to the upstream transport, and runs post-response
+// interceptors and audit logging.
+func (m *Multiplexer) handleToolsCall(
+	ctx context.Context,
+	clientID string,
+	msg core.JSONRPCMessage,
+	raw json.RawMessage,
+) (*core.JSONRPCMessage, error) {
 	var params toolCallParams
 	if err := json.Unmarshal(msg.Params, &params); err != nil || params.Name == "" {
-		return errResponse(msg.ID, core.ErrCodeInvalidParams, "invalid params: expected tool name"), nil
+		return errResponse(
+			msg.ID, core.ErrCodeInvalidParams, "invalid params: expected tool name",
+		), nil
 	}
 
 	parts := strings.SplitN(params.Name, toolNamespaceSep, 2)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return errResponse(msg.ID, core.ErrCodeInvalidParams, fmt.Sprintf("invalid tool name %q: expected <upstream>__<tool>", params.Name)), nil
+		errMsg := fmt.Sprintf("invalid tool name %q: expected <upstream>__<tool>", params.Name)
+		return errResponse(msg.ID, core.ErrCodeInvalidParams, errMsg), nil
 	}
 	upstreamName, toolName := parts[0], parts[1]
 
@@ -436,7 +497,7 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 
 	tg, aw := m.securityHooks()
 
-	// Ensure compiled tool tier and TOFU pinning exist even if tools/list wasn't called yet.
+	// Ensure compiled tool tier and TOFU pinning exist on direct tools/call.
 	if tg != nil && hasUpstream {
 		tMeta, ok := tg.LookupTool(upstreamName, toolName)
 		if !ok {
@@ -449,7 +510,10 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 					uLock.Unlock()
 					reason := m.scrubReason(syncErr.Error())
 					m.recordAudit(callCtx, "ERROR", reason)
-					return errResponse(msg.ID, core.ErrCodeUpstreamUnavailable, fmt.Sprintf("upstream %q tool discovery failed: %s", upstreamName, reason)), nil
+					errMsg := fmt.Sprintf(
+						"upstream %q tool discovery failed: %s", upstreamName, reason,
+					)
+					return errResponse(msg.ID, core.ErrCodeUpstreamUnavailable, errMsg), nil
 				}
 				if synced, found := metas[toolName]; found {
 					tMeta = synced
@@ -459,7 +523,9 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 			uLock.Unlock()
 		}
 		if !ok {
-			reason := m.scrubReason(fmt.Sprintf("unknown or unverified tool %q on upstream %q", toolName, upstreamName))
+			reason := m.scrubReason(
+				fmt.Sprintf("unknown or unverified tool %q on upstream %q", toolName, upstreamName),
+			)
 			m.recordAudit(callCtx, "DENY", reason)
 			return errResponse(msg.ID, core.ErrCodeInvalidParams, reason), nil
 		}
@@ -475,11 +541,15 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 		}
 	}
 
-	// Pre-execution interceptors (RateLimit -> Policy -> Inspector -> Taint -> Session FSM)
+	// Pre-execution pipeline (RateLimit, Policy, Inspector, Taint, Session).
 	dec := m.pipeline.RunRequest(ctx, callCtx)
 	if dec.Action == core.ActionSuspend {
 		if aw == nil {
-			dec = core.Decision{Action: core.ActionDeny, Code: core.ErrCodeHITLRejected, Reason: "HITL approval required but no gate configured: " + dec.Reason}
+			dec = core.Decision{
+				Action: core.ActionDeny,
+				Code:   core.ErrCodeHITLRejected,
+				Reason: "HITL approval required but no gate configured: " + dec.Reason,
+			}
 		} else {
 			dec = aw.WaitApproval(ctx, callCtx, dec.Reason, dec.RequiresOTP)
 		}
@@ -494,13 +564,14 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 		return errResponse(msg.ID, code, fmt.Sprintf("blocked (%s): %s", params.Name, reason)), nil
 	}
 
-	// Idempotency cache short-circuit (populated via Labels by ratelimit interceptor)
+	// Idempotency cache short-circuit (populated by ratelimit interceptor).
 	if cached, ok := callCtx.Labels["idempotency_cached_result"]; ok && cached != "" {
 		var cachedMsg core.JSONRPCMessage
 		if json.Unmarshal([]byte(cached), &cachedMsg) == nil {
 			cachedMsg.JSONRPC = "2.0"
 			cachedMsg.ID = msg.ID
-			if rDec := m.pipeline.RunResponse(ctx, callCtx, &cachedMsg); rDec.Action == core.ActionDeny {
+			rDec := m.pipeline.RunResponse(ctx, callCtx, &cachedMsg)
+			if rDec.Action == core.ActionDeny {
 				code := rDec.Code
 				if code == 0 {
 					code = core.ErrCodeResponseBlocked
@@ -523,10 +594,11 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 	if err != nil {
 		reason := m.scrubReason(err.Error())
 		m.recordAudit(callCtx, "ERROR", reason)
-		return errResponse(msg.ID, core.ErrCodeUpstreamUnavailable, fmt.Sprintf("upstream %q unavailable: %s", upstreamName, reason)), nil
+		errMsg := fmt.Sprintf("upstream %q unavailable: %s", upstreamName, reason)
+		return errResponse(msg.ID, core.ErrCodeUpstreamUnavailable, errMsg), nil
 	}
 
-	// Forward with unprefixed tool name and any pipeline-mutated arguments
+	// Forward with unprefixed tool name and any pipeline-mutated arguments.
 	upstreamParams := toolCallParams{
 		Name:      toolName,
 		Arguments: callCtx.Arguments,
@@ -535,14 +607,15 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 	if err != nil {
 		reason := m.scrubReason(err.Error())
 		m.recordAudit(callCtx, "ERROR", reason)
-		return errResponse(msg.ID, core.ErrCodeUpstreamExec, fmt.Sprintf("upstream execution error: %s", reason)), nil
+		errMsg := fmt.Sprintf("upstream execution error: %s", reason)
+		return errResponse(msg.ID, core.ErrCodeUpstreamExec, errMsg), nil
 	}
 
-	// Restore original client JSON-RPC ID
+	// Restore original client JSON-RPC ID.
 	upstreamResp.JSONRPC = "2.0"
 	upstreamResp.ID = msg.ID
 
-	// Post-execution interceptors (Sanitizer -> DLP -> Session Risk FSM -> Taint Extraction -> RateLimit)
+	// Post-execution pipeline (Sanitizer -> DLP -> Session -> Taint -> RL).
 	if rDec := m.pipeline.RunResponse(ctx, callCtx, &upstreamResp); rDec.Action == core.ActionDeny {
 		code := rDec.Code
 		if code == 0 {
@@ -561,10 +634,17 @@ func (m *Multiplexer) handleToolsCall(ctx context.Context, clientID string, msg 
 	return &upstreamResp, nil
 }
 
+// =============================================================================
+// Upstream sessions & audit
+// =============================================================================
+
+// resolveUpstreamLattice derives default IFC TrustLevel and Sensitivity labels
+// for uCfg based on explicit configuration or transport/sandbox posture.
 func resolveUpstreamLattice(uCfg config.UpstreamConfig) (core.TrustLevel, core.Sensitivity) {
 	trust, ok := core.ParseTrustLevel(uCfg.Trust)
 	if !ok {
-		if uCfg.Transport == "streamable_http" || !uCfg.Sandbox.Enabled || uCfg.Sandbox.Network {
+		isHTTP := strings.EqualFold(strings.TrimSpace(uCfg.Transport), "streamable_http")
+		if isHTTP || !uCfg.Sandbox.Enabled || uCfg.Sandbox.Network {
 			trust = core.TrustUntrusted
 		} else {
 			trust = core.TrustTrusted
@@ -574,6 +654,8 @@ func resolveUpstreamLattice(uCfg config.UpstreamConfig) (core.TrustLevel, core.S
 	return trust, sens
 }
 
+// recordAudit emits one signed/structured [audit.Event] for call with scrubbed
+// reason when an audit logger is attached.
 func (m *Multiplexer) recordAudit(call *core.CallContext, verdict, reason string) {
 	if m.audit == nil {
 		return
@@ -598,7 +680,12 @@ func (m *Multiplexer) recordAudit(call *core.CallContext, verdict, reason string
 	})
 }
 
-func (m *Multiplexer) acquireSession(ctx context.Context, upstreamName string) (*upstreamSession, error) {
+// acquireSession obtains the live transport for upstreamName, binds or reuses
+// its [upstreamSession] readLoop, and ensures the MCP initialize handshake ran.
+func (m *Multiplexer) acquireSession(
+	ctx context.Context,
+	upstreamName string,
+) (*upstreamSession, error) {
 	if m.supervisor == nil {
 		return nil, errors.New("no supervisor configured")
 	}
@@ -609,7 +696,7 @@ func (m *Multiplexer) acquireSession(ctx context.Context, upstreamName string) (
 
 	m.sessionsMu.Lock()
 	// Prune closed sessions for stale transports lazily; keep a closed session
-	// matching the current tr so we reject calls until supervisor clears it.
+	// matching current tr so we reject calls until supervisor clears it.
 	for k, s := range m.sessions {
 		if k != tr && s.isClosed() {
 			delete(m.sessions, k)
@@ -621,17 +708,12 @@ func (m *Multiplexer) acquireSession(ctx context.Context, upstreamName string) (
 		return nil, fmt.Errorf("upstream %q transport closed", upstreamName)
 	}
 	if !exists {
-		sess = &upstreamSession{
-			name:    upstreamName,
-			tr:      tr,
-			pending: make(map[int64]chan core.JSONRPCMessage),
-			onToolsChanged: func(up string) {
-				if tg, _ := m.securityHooks(); tg != nil {
-					tg.InvalidateUpstream(up)
-				}
-			},
-			onServerReq: m.dispatchUpstreamRequest,
+		onChanged := func(up string) {
+			if tg, _ := m.securityHooks(); tg != nil {
+				tg.InvalidateUpstream(up)
+			}
 		}
+		sess = newUpstreamSession(upstreamName, tr, onChanged, m.dispatchUpstreamRequest)
 		m.sessions[tr] = sess
 		go sess.readLoop()
 	}
@@ -643,8 +725,15 @@ func (m *Multiplexer) acquireSession(ctx context.Context, upstreamName string) (
 	return sess, nil
 }
 
-func (m *Multiplexer) dispatchUpstreamRequest(upstreamName string, targetTr transport.UpstreamTransport, msg core.JSONRPCMessage) {
-	resp := errResponse(msg.ID, core.ErrCodeBidirectional, fmt.Sprintf("server-initiated method %q rejected by gateway", msg.Method))
+// dispatchUpstreamRequest rejects server-initiated RPC requests out-of-band
+// with [core.ErrCodeBidirectional] and records an audit denial.
+func (m *Multiplexer) dispatchUpstreamRequest(
+	upstreamName string,
+	targetTr transport.UpstreamTransport,
+	msg core.JSONRPCMessage,
+) {
+	errMsg := fmt.Sprintf("server-initiated method %q rejected by gateway", msg.Method)
+	resp := errResponse(msg.ID, core.ErrCodeBidirectional, errMsg)
 
 	m.recordAudit(&core.CallContext{
 		TraceID:      newTraceID(),
@@ -664,181 +753,11 @@ func (m *Multiplexer) dispatchUpstreamRequest(upstreamName string, targetTr tran
 	}
 }
 
-func (s *upstreamSession) ensureInitialized(ctx context.Context, version string) error {
-	s.initMu.Lock()
-	defer s.initMu.Unlock()
+// =============================================================================
+// JSON-RPC helpers
+// =============================================================================
 
-	if s.initialized {
-		return nil
-	}
-
-	initParams := map[string]any{
-		"protocolVersion": mcpProtocolVersion,
-		"capabilities":    map[string]any{},
-		"clientInfo": map[string]any{
-			"name":    "outpost-gateway",
-			"version": version,
-		},
-	}
-	resp, err := s.roundTrip(ctx, "initialize", initParams)
-	if err != nil {
-		if sp, ok := s.tr.(interface{ LastStderr() string }); ok {
-			if tail := sp.LastStderr(); tail != "" {
-				return fmt.Errorf("mcp initialize handshake: %w (stderr: %s)", err, tail)
-			}
-		}
-		return fmt.Errorf("mcp initialize handshake: %w", err)
-	}
-	if resp.Error != nil {
-		return fmt.Errorf("mcp initialize error (%d): %s", resp.Error.Code, resp.Error.Message)
-	}
-
-	notif, _ := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"method":  "notifications/initialized",
-	})
-	if err := s.tr.Send(ctx, notif); err != nil {
-		return fmt.Errorf("mcp initialized notification: %w", err)
-	}
-	s.initialized = true
-	s.initEpoch++
-	return nil
-}
-
-func (s *upstreamSession) readLoop() {
-	for raw := range s.tr.Receive() {
-		var msg core.JSONRPCMessage
-		if err := json.Unmarshal(raw, &msg); err != nil {
-			continue
-		}
-		if msg.IsNotification() {
-			if msg.Method == "notifications/tools/list_changed" && s.onToolsChanged != nil {
-				s.onToolsChanged(s.name)
-			}
-			continue
-		}
-		// Strictly reject/route server-initiated RPC requests separately from
-		// responses so a rogue upstream cannot hijack an in-flight call ID.
-		if msg.IsRequest() {
-			if s.onServerReq != nil {
-				go s.onServerReq(s.name, s.tr, msg)
-			}
-			continue
-		}
-		if !msg.IsResponse() {
-			continue
-		}
-
-		var upID int64
-		if err := json.Unmarshal(msg.ID, &upID); err != nil {
-			continue
-		}
-
-		s.pendingMu.Lock()
-		ch, ok := s.pending[upID]
-		if ok {
-			delete(s.pending, upID)
-		}
-		s.pendingMu.Unlock()
-
-		if ok {
-			ch <- msg
-		}
-	}
-
-	// Transport closed: mark closed and unblock any in-flight callers immediately
-	s.pendingMu.Lock()
-	s.closed = true
-	for id, ch := range s.pending {
-		delete(s.pending, id)
-		close(ch)
-	}
-	s.pendingMu.Unlock()
-}
-
-func (s *upstreamSession) isClosed() bool {
-	s.pendingMu.Lock()
-	closed := s.closed
-	s.pendingMu.Unlock()
-	return closed
-}
-
-func (s *upstreamSession) currentInitEpoch() uint64 {
-	s.initMu.Lock()
-	epoch := s.initEpoch
-	s.initMu.Unlock()
-	return epoch
-}
-
-func (s *upstreamSession) resetInit(expectedEpoch uint64) {
-	s.initMu.Lock()
-	if s.initEpoch == expectedEpoch {
-		s.initialized = false
-	}
-	s.initMu.Unlock()
-}
-
-func (s *upstreamSession) roundTripWithRetry(ctx context.Context, version, method string, params any) (core.JSONRPCMessage, error) {
-	epoch := s.currentInitEpoch()
-	resp, err := s.roundTrip(ctx, method, params)
-	if errors.Is(err, transport.ErrSessionExpired) {
-		s.resetInit(epoch)
-		if initErr := s.ensureInitialized(ctx, version); initErr != nil {
-			return core.JSONRPCMessage{}, initErr
-		}
-		return s.roundTrip(ctx, method, params)
-	}
-	return resp, err
-}
-
-func (s *upstreamSession) roundTrip(ctx context.Context, method string, params any) (core.JSONRPCMessage, error) {
-	upID := s.nextID.Add(1)
-	idRaw, _ := json.Marshal(upID)
-	paramsRaw, err := json.Marshal(params)
-	if err != nil {
-		return core.JSONRPCMessage{}, err
-	}
-
-	reqBytes, err := json.Marshal(core.JSONRPCMessage{
-		JSONRPC: "2.0",
-		ID:      idRaw,
-		Method:  method,
-		Params:  paramsRaw,
-	})
-	if err != nil {
-		return core.JSONRPCMessage{}, err
-	}
-
-	respCh := make(chan core.JSONRPCMessage, 1)
-	s.pendingMu.Lock()
-	if s.closed {
-		s.pendingMu.Unlock()
-		return core.JSONRPCMessage{}, fmt.Errorf("upstream %q closed connection", s.name)
-	}
-	s.pending[upID] = respCh
-	s.pendingMu.Unlock()
-
-	if err := s.tr.Send(ctx, reqBytes); err != nil {
-		s.pendingMu.Lock()
-		delete(s.pending, upID)
-		s.pendingMu.Unlock()
-		return core.JSONRPCMessage{}, err
-	}
-
-	select {
-	case <-ctx.Done():
-		s.pendingMu.Lock()
-		delete(s.pending, upID)
-		s.pendingMu.Unlock()
-		return core.JSONRPCMessage{}, ctx.Err()
-	case resp, ok := <-respCh:
-		if !ok {
-			return core.JSONRPCMessage{}, fmt.Errorf("upstream %q closed connection mid-request", s.name)
-		}
-		return resp, nil
-	}
-}
-
+// okResponse marshals result into a JSON-RPC 2.0 success frame preserving id.
 func okResponse(id json.RawMessage, result any) *core.JSONRPCMessage {
 	raw, _ := json.Marshal(result)
 	return &core.JSONRPCMessage{
@@ -848,6 +767,8 @@ func okResponse(id json.RawMessage, result any) *core.JSONRPCMessage {
 	}
 }
 
+// errResponse constructs a JSON-RPC 2.0 error frame with code and message,
+// defaulting empty id values to JSON `null`.
 func errResponse(id json.RawMessage, code int, message string) *core.JSONRPCMessage {
 	if len(id) == 0 {
 		id = json.RawMessage("null")
@@ -862,6 +783,7 @@ func errResponse(id json.RawMessage, code int, message string) *core.JSONRPCMess
 	}
 }
 
+// newTraceID generates a random 16-character lowercase hex trace identifier.
 func newTraceID() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)

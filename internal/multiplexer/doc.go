@@ -36,9 +36,9 @@
 //     [interceptor.EvaluatePolicyWithTier], namespaces each tool as
 //     `<upstream>__<tool>`, and returns tools sorted deterministically by name.
 //   - `tools/call`: parses `<upstream>__<tool>`, resolves IFC trust/sensitivity
-//     lattice labels, lazily syncs `ToolGuard` if needed, blocks quarantined TOFU
-//     pins ([core.ErrCodeTOFURugPull]), runs `Pipeline.RunRequest`, yields on
-//     [core.ActionSuspend] via [ApprovalWaiter], replays validated
+//     lattice labels, lazily syncs `ToolGuard` if needed, blocks quarantined
+//     TOFU pins ([core.ErrCodeTOFURugPull]), runs `Pipeline.RunRequest`, yields
+//     on [core.ActionSuspend] via [ApprovalWaiter], replays validated
 //     `idempotency_cached_result` hits, forwards unprefixed calls with any
 //     pipeline-mutated `callCtx.Arguments` and a `45s` timeout (re-initializing
 //     once on [transport.ErrSessionExpired]), and runs `Pipeline.RunResponse`.
@@ -51,6 +51,7 @@
 // Each active [transport.UpstreamTransport] gets an `upstreamSession` running
 // a dedicated `readLoop` that correlates integer JSON-RPC IDs (`atomic.Int64`),
 // invalidates `ToolGuard` on `notifications/tools/list_changed`, and strictly
-// rejects server-initiated RPC requests (`-32015`) out-of-band so a rogue
-// upstream cannot spoof responses onto in-flight client call IDs.
+// rejects server-initiated RPC requests (`-32015`) out-of-band under a bounded
+// concurrency cap (`maxConcurrentServerReqs`) so a rogue upstream cannot flood
+// goroutines or spoof responses onto in-flight client call IDs.
 package multiplexer
