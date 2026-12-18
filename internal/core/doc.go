@@ -11,11 +11,12 @@
 // # Contents
 //
 //   - Lifecycle & verdicts: [UpstreamState], [DecisionAction], [Decision], and
-//     JSON-RPC 2.0 / gateway security error codes ([ErrCodeParse]..[ErrCodeBidirectional]).
-//   - Capability & IFC lattices: [BlastRadius], [Sensitivity], [TrustLevel], and
-//     [SessionRiskState] with ranking and parsing helpers.
-//   - Request & wire types: [CallContext], [JSONRPCMessage], [JSONRPCError], and
-//     [RequestMeta] context helpers.
+//     JSON-RPC 2.0 / gateway security error codes
+//     ([ErrCodeParse]..[ErrCodeBidirectional]).
+//   - Capability & IFC lattices: [BlastRadius], [Sensitivity], [TrustLevel],
+//     and [SessionRiskState] with ranking and parsing helpers.
+//   - Request & wire types: [CallContext], [JSONRPCMessage], [JSONRPCError],
+//     and [RequestMeta] context helpers.
 //   - Canonicalization: [CanonicalizeJSON] implementing RFC 8785 (JCS) for
 //     deterministic hashing and TOFU/signature verification.
 package core

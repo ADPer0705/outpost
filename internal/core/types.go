@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// =============================================================================
+// Lifecycle & verdicts
+// =============================================================================
+
 // UpstreamState describes the lifecycle/health state of an upstream MCP server.
 //
 // Used by internal/supervisor and internal/control to track and report upstream
@@ -61,6 +65,10 @@ const (
 	ErrCodeBidirectional       = -32015
 )
 
+// =============================================================================
+// Capability & IFC lattices
+// =============================================================================
+
 // BlastRadius represents the verified capability tier assigned to a tool by
 // the schema compiler.
 //
@@ -68,7 +76,8 @@ const (
 // internal/session to gate tool execution by potential impact.
 type BlastRadius string
 
-// BlastRadius tier constants ordered from lowest (read) to highest (destructive).
+// BlastRadius tier constants ordered from lowest (read) to highest
+// (destructive).
 const (
 	Tier0Read        BlastRadius = "TIER_0_READ"
 	Tier1Write       BlastRadius = "TIER_1_WRITE"
@@ -201,6 +210,10 @@ const (
 	RiskQuarantine SessionRiskState = "QUARANTINE"
 )
 
+// =============================================================================
+// Call & wire types
+// =============================================================================
+
 // Decision is the outcome of an interceptor or policy evaluation.
 //
 // Used by internal/interceptor stages and consumed by internal/multiplexer
@@ -244,7 +257,11 @@ type CallContext struct {
 //
 // Uses a NUL byte ("\x00") separator to prevent collisions between ClientID and
 // SessionID, and falls back to "default:" + ClientID when SessionID is empty.
+// Returns "" if c is nil.
 func (c *CallContext) SessionKey() string {
+	if c == nil {
+		return ""
+	}
 	sid := c.SessionID
 	if sid == "" {
 		sid = "default:" + c.ClientID
@@ -275,18 +292,27 @@ type JSONRPCError struct {
 
 // hasID reports whether m carries a non-empty, non-null JSON-RPC id.
 func (m *JSONRPCMessage) hasID() bool {
+	if m == nil {
+		return false
+	}
 	id := bytes.TrimSpace(m.ID)
 	return len(id) > 0 && !bytes.Equal(id, []byte("null"))
 }
 
-// IsNotification reports whether m is a JSON-RPC notification (non-empty method,
-// no non-null id, and not a response).
+// IsNotification reports whether m is a JSON-RPC notification (non-empty
+// method, no non-null id, and not a response).
 func (m *JSONRPCMessage) IsNotification() bool {
+	if m == nil {
+		return false
+	}
 	return m.Method != "" && !m.hasID() && !m.IsResponse()
 }
 
 // IsRequest reports whether m is a JSON-RPC request frame expecting a response.
 func (m *JSONRPCMessage) IsRequest() bool {
+	if m == nil {
+		return false
+	}
 	return m.Method != "" && m.hasID()
 }
 
@@ -296,17 +322,21 @@ func (m *JSONRPCMessage) IsRequest() bool {
 // is classified as a request rather than a response. Result responses require a
 // non-null ID, while JSON-RPC 2.0 error responses may carry `"id": null`.
 func (m *JSONRPCMessage) IsResponse() bool {
-	if m.Method != "" {
+	if m == nil || m.Method != "" {
 		return false
 	}
 	if m.Error != nil {
 		return len(bytes.TrimSpace(m.ID)) > 0
 	}
-	if len(m.Result) > 0 {
+	if len(bytes.TrimSpace(m.Result)) > 0 {
 		return m.hasID()
 	}
 	return false
 }
+
+// =============================================================================
+// Request metadata context
+// =============================================================================
 
 // RequestMeta carries per-request ingress metadata through [context.Context].
 //
@@ -329,12 +359,18 @@ type requestMetaKey struct{}
 //
 // Used by internal/ingress to propagate per-request trace and session metadata.
 func WithRequestMeta(ctx context.Context, meta RequestMeta) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, requestMetaKey{}, meta)
 }
 
-// RequestMetaFromContext extracts [RequestMeta] from ctx, returning (meta, true)
-// if present or (RequestMeta{}, false) otherwise.
+// RequestMetaFromContext extracts [RequestMeta] from ctx, returning
+// (meta, true) if present or (RequestMeta{}, false) otherwise.
 func RequestMetaFromContext(ctx context.Context) (RequestMeta, bool) {
+	if ctx == nil {
+		return RequestMeta{}, false
+	}
 	meta, ok := ctx.Value(requestMetaKey{}).(RequestMeta)
 	return meta, ok
 }

@@ -14,6 +14,10 @@ import (
 	"unicode/utf8"
 )
 
+// =============================================================================
+// Entrypoint
+// =============================================================================
+
 // CanonicalizeJSON transforms raw JSON bytes into deterministic RFC 8785 (JCS)
 // canonical form with UTF-16-sorted object keys, normalized numbers, and
 // unescaped compact UTF-8.
@@ -50,6 +54,10 @@ func CanonicalizeJSON(raw []byte) ([]byte, error) {
 	}
 	return buf.Bytes(), nil
 }
+
+// =============================================================================
+// Value & primitive encoders
+// =============================================================================
 
 // writeCanonicalValue recursively serializes a decoded JSON value into buf
 // in RFC 8785 (JCS) canonical form.
@@ -150,8 +158,8 @@ func writeCanonicalString(buf *bytes.Buffer, s string) {
 // number format.
 //
 // Important details:
-//   - Integers outside IEEE-754 float64 safe-integer precision (±9007199254740991)
-//     are emitted as exact 64-bit decimal integers.
+//   - Integers outside IEEE-754 float64 safe-integer precision
+//     (±9007199254740991) are emitted as exact 64-bit decimal integers.
 //   - Negative zero (-0.0) normalizes to "0".
 //   - Finite numbers with |f| in [1e-6, 1e21) use fixed-point notation;
 //     others use exponential notation with leading exponent zeros stripped
@@ -191,7 +199,8 @@ func writeCanonicalNumber(buf *bytes.Buffer, num json.Number) error {
 		out = strconv.FormatFloat(f, 'f', -1, 64)
 	} else {
 		out = strconv.FormatFloat(f, 'e', -1, 64)
-		// Normalize exponent format to ES/JCS without leading zeros like e+05 -> e+5.
+		// Normalize exponent format to ES/JCS without leading zeros
+		// (e+05 -> e+5).
 		if idx := strings.IndexByte(out, 'e'); idx != -1 {
 			mantissa := out[:idx]
 			expStr := out[idx+1:]
@@ -210,6 +219,10 @@ func writeCanonicalNumber(buf *bytes.Buffer, num json.Number) error {
 	buf.WriteString(out)
 	return nil
 }
+
+// =============================================================================
+// UTF-16 key ordering
+// =============================================================================
 
 // nextUTF16Unit yields the next UTF-16 code unit from s without heap
 // allocation, buffering low surrogates in pending across calls.
