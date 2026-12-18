@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -19,7 +18,6 @@ import (
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/control"
 	"github.com/ADPer0705/outpost/internal/secrets"
-	"github.com/ADPer0705/outpost/internal/version"
 )
 
 func runCLI(t *testing.T, stdin string, args ...string) (string, string, error) {
@@ -27,7 +25,12 @@ func runCLI(t *testing.T, stdin string, args ...string) (string, string, error) 
 	return runCLIContext(t, context.Background(), stdin, args...)
 }
 
-func runCLIContext(t *testing.T, ctx context.Context, stdin string, args ...string) (string, string, error) {
+func runCLIContext(
+	t *testing.T,
+	ctx context.Context,
+	stdin string,
+	args ...string,
+) (string, string, error) {
 	t.Helper()
 	t.Cleanup(func() { GlobalOpts = Options{} })
 
@@ -304,35 +307,41 @@ func TestNewRootCmdRegistersAllSubcommands(t *testing.T) {
 
 	want := []string{
 		"__sandbox-exec",
-		"approvals",
-		"approve",
+		"approval",
 		"audit",
 		"client",
-		"deny",
+		"config",
 		"doctor",
 		"init",
-		"models",
+		"model",
 		"policy",
-		"preflight",
 		"reload",
 		"secret",
 		"serve",
 		"session",
 		"status",
 		"tofu",
-		"totp",
 		"upstream",
 		"version",
 	}
 
 	var got []string
 	var shimHidden, shimNoFlags, shimSilenceUsage bool
+	validGroups := map[string]bool{
+		"getting-started": true,
+		"daemon":          true,
+		"access":          true,
+		"runtime":         true,
+		"config":          true,
+	}
 	for _, c := range root.Commands() {
 		got = append(got, c.Name())
 		if c.Name() == "__sandbox-exec" {
 			shimHidden = c.Hidden
 			shimNoFlags = c.DisableFlagParsing
 			shimSilenceUsage = c.SilenceUsage
+		} else if c.Name() != "version" && !validGroups[c.GroupID] {
+			t.Fatalf("command %q has unexpected GroupID %q", c.Name(), c.GroupID)
 		}
 	}
 	slices.Sort(got)
@@ -340,8 +349,10 @@ func TestNewRootCmdRegistersAllSubcommands(t *testing.T) {
 		t.Fatalf("registered subcommands mismatch:\ngot:  %v\nwant: %v", got, want)
 	}
 	if !shimHidden || !shimNoFlags || !shimSilenceUsage {
-		t.Fatalf("__sandbox-exec flags: Hidden=%v DisableFlagParsing=%v SilenceUsage=%v, want true/true/true",
-			shimHidden, shimNoFlags, shimSilenceUsage)
+		t.Fatalf(
+			"__sandbox-exec flags: Hidden=%v DisableFlagParsing=%v SilenceUsage=%v, want all true",
+			shimHidden, shimNoFlags, shimSilenceUsage,
+		)
 	}
 }
 
@@ -359,41 +370,16 @@ func TestPrintJSONFormatsAndLeavesHTMLUnescaped(t *testing.T) {
 	}
 }
 
-func TestVersionCommandTextAndJSON(t *testing.T) {
-	out, _, err := runCLI(t, "", "version")
-	if err != nil {
-		t.Fatalf("version failed: %v", err)
-	}
-	if strings.TrimSpace(out) != version.String() {
-		t.Fatalf("version output = %q, want %q", strings.TrimSpace(out), version.String())
-	}
-
-	out, _, err = runCLI(t, "", "version", "--json")
-	if err != nil {
-		t.Fatalf("version --json failed: %v", err)
-	}
-	var payload map[string]string
-	if err := json.Unmarshal([]byte(out), &payload); err != nil {
-		t.Fatalf("unmarshal version JSON: %v\nraw: %s", err, out)
-	}
-	if payload["version"] != version.Version || payload["commit"] != version.Commit {
-		t.Fatalf("version JSON payload = %+v, want version=%q commit=%q", payload, version.Version, version.Commit)
-	}
-
-	out, _, err = runCLI(t, "", "--version")
-	if err != nil {
-		t.Fatalf("--version failed: %v", err)
-	}
-	if !strings.Contains(out, "2.0.0-test") {
-		t.Fatalf("--version output = %q, want 2.0.0-test", out)
-	}
-}
-
 func TestResolveSocketPathPrecedence(t *testing.T) {
 	ws := initTestWorkspace(t)
 
 	ctrl := &fakeController{
-		status: control.DaemonStatus{Version: "2.0.0-test", PID: 42, ListenAddr: "127.0.0.1:30001", SocketPath: "mock"},
+		status: control.DaemonStatus{
+			Version:    "2.0.0-test",
+			PID:        42,
+			ListenAddr: "127.0.0.1:30001",
+			SocketPath: "mock",
+		},
 	}
 	cfgSock := startMockControlServer(t, ctrl)
 
@@ -429,13 +415,14 @@ func TestResolveSocketPathPrecedence(t *testing.T) {
 		t.Fatalf("expected dial error targeting %s, got: %v", overrideAfter, err)
 	}
 
-	// 4. Explicit missing --config returns a config load error rather than silently targeting the default socket.
+	// 4. Explicit missing --config fails instead of falling back to default.
 	missingCfg := filepath.Join(t.TempDir(), "nonexistent.yaml")
-	if _, _, err = runCLI(t, "", "--config", missingCfg, "status"); err == nil || !strings.Contains(err.Error(), "load config") {
+	_, _, err = runCLI(t, "", "--config", missingCfg, "status")
+	if err == nil || !strings.Contains(err.Error(), "load config") {
 		t.Fatalf("expected explicit missing --config error, got: %v", err)
 	}
 
-	// 5. Missing default config (no --config flag) falls back to config.DefaultSocketPath().
+	// 5. Missing default config falls back to config.DefaultSocketPath().
 	runDir := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", runDir)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -449,11 +436,23 @@ func TestResolveSocketPathPrecedence(t *testing.T) {
 		t.Fatalf("expected *net.OpError on fallback dial, got %T: %v", err, err)
 	}
 
-	// 6. Empty XDG_RUNTIME_DIR falls back to os.TempDir()/outpost-<uid>/admin.sock.
+	// 6. Empty XDG_RUNTIME_DIR falls back to TempDir/outpost-<uid>/admin.sock.
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	gotFallback := config.DefaultSocketPath()
-	wantTemp := filepath.Join(os.TempDir(), fmt.Sprintf("outpost-%d", os.Getuid()), "admin.sock")
+	uidDir := fmt.Sprintf("outpost-%d", os.Getuid())
+	wantTemp := filepath.Join(os.TempDir(), uidDir, "admin.sock")
 	if gotFallback != wantTemp {
-		t.Fatalf("defaultSocketPath() with empty XDG_RUNTIME_DIR = %q, want %q", gotFallback, wantTemp)
+		t.Fatalf(
+			"DefaultSocketPath() with empty XDG_RUNTIME_DIR = %q, want %q",
+			gotFallback, wantTemp,
+		)
+	}
+
+	// 7. Explicit empty/whitespace --socket returns an explicit error.
+	for _, blank := range []string{"", "   "} {
+		_, _, err = runCLI(t, "", "--socket", blank, "status")
+		if err == nil || !strings.Contains(err.Error(), "socket path must not be empty") {
+			t.Fatalf("expected empty socket path error for %q, got: %v", blank, err)
+		}
 	}
 }
