@@ -109,7 +109,8 @@ func TestOAuthBroker_GrantTypesAndVaultValidation(t *testing.T) {
 			switch r.FormValue("grant_type") {
 			case "urn:ietf:params:oauth:grant-type:token-exchange":
 				if r.FormValue("subject_token") != "vault-subject-token" ||
-					r.FormValue("subject_token_type") != "urn:ietf:params:oauth:token-type:access_token" ||
+					r.FormValue("subject_token_type") !=
+						"urn:ietf:params:oauth:token-type:access_token" ||
 					r.FormValue("client_secret") != "vault-client-secret" ||
 					r.FormValue("resource") != "https://api.example/mcp" ||
 					r.FormValue("scope") != "read write" {
@@ -230,7 +231,10 @@ func TestOAuthBroker_GrantTypesAndVaultValidation(t *testing.T) {
 		}
 
 		if hits.Load() != 0 {
-			t.Fatalf("expected 0 HTTP requests on pre-flight validation errors, got %d", hits.Load())
+			t.Fatalf(
+				"expected 0 HTTP requests on pre-flight validation errors, got %d",
+				hits.Load(),
+			)
 		}
 	})
 }
@@ -339,7 +343,8 @@ func TestOAuthBroker_TTLOverflowSkewAndCacheIsolation(t *testing.T) {
 		t.Fatalf("expected uncached fresh tok_7, got %q, %v", tok7, err)
 	}
 
-	// 5. Cache key isolates TokenURL/ClientID/Resource/Scopes for same upstream, and sweeps expired entries.
+	// 5. Cache key isolates TokenURL/ClientID/Resource/Scopes for same
+	// upstream, and sweeps expired entries.
 	advance(10 * time.Minute) // expire all earlier cached entries
 	expiresIn.Store(300)
 	uSweep := uCfg
@@ -396,10 +401,41 @@ func TestOAuthBroker_SecurityAndResponseValidation(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				if _, err := mgr.GetToken(context.Background(), "u", tc.cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
+				_, err := mgr.GetToken(context.Background(), "u", tc.cfg)
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("got err=%v, want substring %q", err, tc.want)
 				}
 			})
+		}
+	})
+
+	t.Run("loopback_host_matching", func(t *testing.T) {
+		loopbacks := []string{
+			"localhost",
+			"localhost.",
+			"localhost..",
+			"sub.localhost.",
+			"127.0.0.1",
+			"::1",
+			"::ffff:127.0.0.1",
+			"::ffff:127.0.0.1%eth0",
+		}
+		for _, host := range loopbacks {
+			if !isLoopbackHost(host) {
+				t.Fatalf("expected isLoopbackHost(%q) = true", host)
+			}
+		}
+		nonLoopbacks := []string{
+			"",
+			".",
+			"10.0.0.1",
+			"example.com",
+			"notlocalhost",
+		}
+		for _, host := range nonLoopbacks {
+			if isLoopbackHost(host) {
+				t.Fatalf("expected isLoopbackHost(%q) = false", host)
+			}
 		}
 	})
 
@@ -433,16 +469,21 @@ func TestOAuthBroker_SecurityAndResponseValidation(t *testing.T) {
 	})
 
 	t.Run("https_with_custom_ca", func(t *testing.T) {
-		tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"access_token": "tls_tok",
-				"expires_in":   120,
-			})
-		}))
+		tlsSrv := httptest.NewTLSServer(http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token": "tls_tok",
+					"expires_in":   120,
+				})
+			},
+		))
 		defer tlsSrv.Close()
 
 		caPath := filepath.Join(t.TempDir(), "ca.pem")
-		pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsSrv.Certificate().Raw})
+		pemBytes := pem.EncodeToMemory(&pem.Block{
+			Type:  "CERTIFICATE",
+			Bytes: tlsSrv.Certificate().Raw,
+		})
 		if err := os.WriteFile(caPath, pemBytes, 0o600); err != nil {
 			t.Fatalf("WriteFile ca.pem: %v", err)
 		}
@@ -460,56 +501,94 @@ func TestOAuthBroker_SecurityAndResponseValidation(t *testing.T) {
 
 	t.Run("response_validation_and_error_truncation", func(t *testing.T) {
 		var mode atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch mode.Load() {
-			case 0:
-				_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "token_type": "DPoP"})
-			case 1:
-				_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok\r\nEvil: 1", "token_type": "Bearer"})
-			case 2:
-				_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "   "})
-			case 3:
-				_, _ = w.Write([]byte("{not-json"))
-			case 4:
-				w.WriteHeader(http.StatusBadGateway)
-				_, _ = w.Write([]byte(strings.Repeat("E", 2048)))
-			case 5:
-				_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ok_tok", "token_type": ""})
-			}
-		}))
+		srv := httptest.NewServer(http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				switch mode.Load() {
+				case 0:
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"access_token": "tok",
+						"token_type":   "DPoP",
+					})
+				case 1:
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"access_token": "tok\r\nEvil: 1",
+						"token_type":   "Bearer",
+					})
+				case 2:
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"access_token": "   ",
+					})
+				case 3:
+					_, _ = w.Write([]byte("{not-json"))
+				case 4:
+					w.WriteHeader(http.StatusBadGateway)
+					_, _ = w.Write([]byte(strings.Repeat("E", 2048)))
+				case 5:
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"access_token": "ok_tok",
+						"token_type":   "",
+					})
+				case 6:
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"access_token": "tok\x00evil",
+						"token_type":   "Bearer",
+					})
+				}
+			},
+		))
 		defer srv.Close()
 
 		mgr := NewManager(nil)
 		cfg := func(cid string) config.UpstreamConfig {
 			return config.UpstreamConfig{
 				AllowLoopback: true,
-				OAuth:         &config.OAuthConfig{TokenURL: srv.URL, ClientID: cid},
+				OAuth: &config.OAuthConfig{
+					TokenURL: srv.URL,
+					ClientID: cid,
+				},
 			}
 		}
 
 		mode.Store(0)
-		if _, err := mgr.GetToken(context.Background(), "u", cfg("0")); err == nil || !strings.Contains(err.Error(), "unsupported oauth token_type") {
+		_, err := mgr.GetToken(context.Background(), "u", cfg("0"))
+		if err == nil || !strings.Contains(err.Error(), "unsupported oauth token_type") {
 			t.Fatalf("expected unsupported token_type error, got %v", err)
 		}
 		mode.Store(1)
-		if _, err := mgr.GetToken(context.Background(), "u", cfg("1")); err == nil || !strings.Contains(err.Error(), "invalid oauth token response") {
+		_, err = mgr.GetToken(context.Background(), "u", cfg("1"))
+		if err == nil || !strings.Contains(err.Error(), "invalid oauth token response") {
 			t.Fatalf("expected CRLF token rejection, got %v", err)
 		}
 		mode.Store(2)
-		if _, err := mgr.GetToken(context.Background(), "u", cfg("2")); err == nil || !strings.Contains(err.Error(), "invalid oauth token response") {
+		_, err = mgr.GetToken(context.Background(), "u", cfg("2"))
+		if err == nil || !strings.Contains(err.Error(), "invalid oauth token response") {
 			t.Fatalf("expected blank token rejection, got %v", err)
 		}
 		mode.Store(3)
-		if _, err := mgr.GetToken(context.Background(), "u", cfg("3")); err == nil || !strings.Contains(err.Error(), "invalid oauth token response") {
+		_, err = mgr.GetToken(context.Background(), "u", cfg("3"))
+		if err == nil || !strings.Contains(err.Error(), "invalid oauth token response") {
 			t.Fatalf("expected malformed json rejection, got %v", err)
 		}
 		mode.Store(4)
-		if _, err := mgr.GetToken(context.Background(), "u", cfg("4")); err == nil || len(err.Error()) > maxErrorSnippetBytes+64 || !strings.HasSuffix(err.Error(), "...") {
-			t.Fatalf("expected truncated HTTP error snippet, got len=%d err=%v", len(fmt.Sprint(err)), err)
+		_, err = mgr.GetToken(context.Background(), "u", cfg("4"))
+		if err == nil ||
+			len(err.Error()) > maxErrorSnippetBytes+64 ||
+			!strings.HasSuffix(err.Error(), "...") {
+			t.Fatalf(
+				"expected truncated HTTP error snippet, got len=%d err=%v",
+				len(fmt.Sprint(err)),
+				err,
+			)
 		}
 		mode.Store(5)
-		if tok, err := mgr.GetToken(context.Background(), "u", cfg("5")); err != nil || tok != "ok_tok" {
+		tok, err := mgr.GetToken(context.Background(), "u", cfg("5"))
+		if err != nil || tok != "ok_tok" {
 			t.Fatalf("expected empty token_type accepted, got tok=%q err=%v", tok, err)
+		}
+		mode.Store(6)
+		_, err = mgr.GetToken(context.Background(), "u", cfg("6"))
+		if err == nil || !strings.Contains(err.Error(), "invalid oauth token response") {
+			t.Fatalf("expected NUL token rejection, got %v", err)
 		}
 	})
 }
@@ -567,7 +646,8 @@ func TestOAuthBroker_ReloadRaceIsolationAndConcurrency(t *testing.T) {
 			t.Fatalf("unexpected in-flight token: %q", tok)
 		}
 
-		// Cache must NOT have retained tok-for-secret-v1; next call must mint with v2.
+		// Cache must NOT have retained tok-for-secret-v1; next call must mint
+		// with v2.
 		tok2, err := mgr.GetToken(context.Background(), "remote", uCfg)
 		if err != nil || tok2 != "tok-for-secret-v2" {
 			t.Fatalf("expected tok-for-secret-v2 after SetVault, got %q, err=%v", tok2, err)
@@ -576,11 +656,19 @@ func TestOAuthBroker_ReloadRaceIsolationAndConcurrency(t *testing.T) {
 
 	t.Run("header_provider_snapshots_config_and_nil_guards", func(t *testing.T) {
 		var nilMgr *Manager
-		if nilMgr.HeaderProvider("u", config.UpstreamConfig{OAuth: &config.OAuthConfig{TokenURL: "https://example.com/tok"}}) != nil {
+		nilProvider := nilMgr.HeaderProvider("u", config.UpstreamConfig{
+			OAuth: &config.OAuthConfig{TokenURL: "https://example.com/tok"},
+		})
+		if nilProvider != nil {
 			t.Fatal("expected nil HeaderProvider on nil Manager")
 		}
 		nilMgr.SetVault(nil)
-		if _, err := nilMgr.GetToken(context.Background(), "u", config.UpstreamConfig{}); err == nil {
+		_, err := nilMgr.GetToken(
+			context.Background(),
+			"u",
+			config.UpstreamConfig{},
+		)
+		if err == nil {
 			t.Fatal("expected error on nil Manager.GetToken")
 		}
 

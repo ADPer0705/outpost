@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -19,6 +19,11 @@ import (
 	"github.com/ADPer0705/outpost/internal/transport"
 )
 
+// =============================================================================
+// Constants & types
+// =============================================================================
+
+// OAuth broker cache limits, request timeouts, and bounded response caps.
 const (
 	maxCachedTokenTTL     = 5 * time.Minute
 	maxCachedTokenSeconds = int64(maxCachedTokenTTL / time.Second)
@@ -29,6 +34,7 @@ const (
 	maxCacheEntries       = 256
 )
 
+// cachedToken stores a cached bearer access token and its expiration timestamp.
 type cachedToken struct {
 	accessToken string
 	expiresAt   time.Time
@@ -50,6 +56,10 @@ type Manager struct {
 	cache    map[string]cachedToken
 }
 
+// =============================================================================
+// Construction & configuration
+// =============================================================================
+
 // NewManager returns a [Manager] backed by vault for resolving `secret://`
 // OAuth credentials (`ClientSecret` and `SubjectToken`).
 //
@@ -67,7 +77,8 @@ func NewManager(vault *secrets.Vault) *Manager {
 // re-resolve credentials and in-flight pre-reload fetches cannot repopulate
 // the cache.
 //
-// Called by `internal/daemon` (`Daemon.Reload`) on `SIGHUP` or `POST /v1/reload`.
+// Called by `internal/daemon` (`Daemon.Reload`) on `SIGHUP` or
+// `POST /v1/reload`.
 func (m *Manager) SetVault(v *secrets.Vault) {
 	if m == nil {
 		return
@@ -87,7 +98,10 @@ func (m *Manager) SetVault(v *secrets.Vault) {
 // cannot race with the returned provider. Called by `internal/daemon` inside
 // its `TransportFactory` and registered on [transport.StreamableHTTPTransport]
 // via `SetHeaderProvider`.
-func (m *Manager) HeaderProvider(upstream string, uCfg config.UpstreamConfig) transport.HeaderProvider {
+func (m *Manager) HeaderProvider(
+	upstream string,
+	uCfg config.UpstreamConfig,
+) transport.HeaderProvider {
 	if m == nil || uCfg.OAuth == nil || strings.TrimSpace(uCfg.OAuth.TokenURL) == "" {
 		return nil
 	}
@@ -104,19 +118,27 @@ func (m *Manager) HeaderProvider(upstream string, uCfg config.UpstreamConfig) tr
 	}
 }
 
-// GetToken returns a cached OAuth 2.1 access token for upstream when valid (with
-// more than 10 seconds remaining before expiry) or mints a new token from
+// =============================================================================
+// Token acquisition
+// =============================================================================
+
+// GetToken returns a cached OAuth 2.1 access token for upstream when valid
+// (more than 10 seconds remaining before expiry) or mints a new token from
 // `uCfg.OAuth.TokenURL`.
 //
-// Called by [Manager.HeaderProvider] on each outbound `StreamableHTTPTransport.Send`
-// and directly in tests. Resolves `secret://` references via [secrets.Vault]
-// (failing closed if `secret://` is used with a nil vault), enforces `https://`
-// (allowing `http://` only for loopback hosts when `uCfg.AllowLoopback` is set),
-// disables HTTP redirects, dials via [transport.NewSafeDialer] and
-// [transport.BuildTLSConfig], validates Bearer `token_type` and clean
-// `access_token` values, caps cached TTL at 5 minutes, and runs HTTP calls
-// outside `m.mu`.
-func (m *Manager) GetToken(ctx context.Context, upstream string, uCfg config.UpstreamConfig) (string, error) {
+// Called by [Manager.HeaderProvider] on outbound
+// `StreamableHTTPTransport.Send` calls and directly in tests. Resolves
+// `secret://` references via [secrets.Vault] (failing closed with a nil
+// vault), enforces `https://` (allowing `http://` only for loopback hosts
+// when `uCfg.AllowLoopback` is set), disables HTTP redirects, dials via
+// [transport.NewSafeDialer] and [transport.BuildTLSConfig], validates Bearer
+// `token_type` and clean `access_token` values, caps cached TTL at 5 minutes,
+// and runs HTTP calls outside `m.mu`.
+func (m *Manager) GetToken(
+	ctx context.Context,
+	upstream string,
+	uCfg config.UpstreamConfig,
+) (string, error) {
 	if m == nil {
 		return "", errors.New("oauth broker manager is nil")
 	}
@@ -142,7 +164,10 @@ func (m *Manager) GetToken(ctx context.Context, upstream string, uCfg config.Ups
 			return "", fmt.Errorf("oauth token_url must use https:// (got %q)", parsedURL.Scheme)
 		}
 		if !isLoopbackHost(parsedURL.Hostname()) {
-			return "", fmt.Errorf("oauth http:// token_url %q is only allowed for loopback hosts", parsedURL.Host)
+			return "", fmt.Errorf(
+				"oauth http:// token_url %q is only allowed for loopback hosts",
+				parsedURL.Host,
+			)
 		}
 	default:
 		return "", fmt.Errorf("oauth token_url must use https:// (got %q)", parsedURL.Scheme)
@@ -167,7 +192,8 @@ func (m *Manager) GetToken(ctx context.Context, upstream string, uCfg config.Ups
 
 	m.mu.Lock()
 	if m.cache != nil {
-		if cached, ok := m.cache[cacheKey]; ok && now.Add(tokenRefreshSkew).Before(cached.expiresAt) {
+		cached, ok := m.cache[cacheKey]
+		if ok && now.Add(tokenRefreshSkew).Before(cached.expiresAt) {
 			m.mu.Unlock()
 			return cached.accessToken, nil
 		}
@@ -229,7 +255,12 @@ func (m *Manager) GetToken(ctx context.Context, upstream string, uCfg config.Ups
 		},
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, oc.TokenURL, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		oc.TokenURL,
+		strings.NewReader(form.Encode()),
+	)
 	if err != nil {
 		return "", err
 	}
@@ -262,7 +293,8 @@ func (m *Manager) GetToken(ctx context.Context, upstream string, uCfg config.Ups
 	if err := json.Unmarshal(body, &tokenResp); err != nil {
 		return "", errors.New("invalid oauth token response")
 	}
-	if strings.TrimSpace(tokenResp.AccessToken) == "" || strings.ContainsAny(tokenResp.AccessToken, "\r\n") {
+	if strings.TrimSpace(tokenResp.AccessToken) == "" ||
+		strings.ContainsAny(tokenResp.AccessToken, "\r\n\x00") {
 		return "", errors.New("invalid oauth token response")
 	}
 	if tt := strings.TrimSpace(tokenResp.TokenType); tt != "" && !strings.EqualFold(tt, "bearer") {
@@ -292,7 +324,9 @@ func (m *Manager) GetToken(ctx context.Context, upstream string, uCfg config.Ups
 					victimExp time.Time
 				)
 				for k, ct := range m.cache {
-					if victimKey == "" || ct.expiresAt.Before(victimExp) {
+					if victimKey == "" ||
+						ct.expiresAt.Before(victimExp) ||
+						(ct.expiresAt.Equal(victimExp) && k < victimKey) {
 						victimKey = k
 						victimExp = ct.expiresAt
 					}
@@ -312,6 +346,12 @@ func (m *Manager) GetToken(ctx context.Context, upstream string, uCfg config.Ups
 	return tokenResp.AccessToken, nil
 }
 
+// =============================================================================
+// Helpers
+// =============================================================================
+
+// resolveOAuthSecret resolves raw via vault, failing closed when a secret://
+// reference is supplied without an initialized vault.
 func resolveOAuthSecret(vault *secrets.Vault, raw string) (string, error) {
 	if raw == "" {
 		return "", nil
@@ -325,11 +365,15 @@ func resolveOAuthSecret(vault *secrets.Vault, raw string) (string, error) {
 	return vault.ResolveValue(raw)
 }
 
+// isLoopbackHost reports whether host names localhost, a *.localhost
+// subdomain, or a loopback IPv4/IPv6 address (including IPv4-mapped and zoned).
 func isLoopbackHost(host string) bool {
-	low := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	low := strings.ToLower(strings.TrimRight(strings.TrimSpace(host), "."))
 	if low == "localhost" || strings.HasSuffix(low, ".localhost") {
 		return true
 	}
-	ip := net.ParseIP(low)
-	return ip != nil && ip.IsLoopback()
+	if ip, err := netip.ParseAddr(low); err == nil {
+		return ip.WithZone("").Unmap().IsLoopback()
+	}
+	return false
 }
