@@ -9,8 +9,8 @@
 //     [transport.TransportFactory] and [secrets.Vault], starts `eager`
 //     upstreams at boot via [Supervisor.StartEager], delegates control-plane
 //     upstream commands (`start`, `stop`, `restart`, `Status`, `Upstreams`) to
-//     [Supervisor], and calls [Supervisor.Reload] on `SIGHUP` / `POST /v1/reload`
-//     and [Supervisor.StopAll] on graceful shutdown.
+//     [Supervisor], and calls [Supervisor.Reload] on `SIGHUP` or
+//     `POST /v1/reload` and [Supervisor.StopAll] on graceful shutdown.
 //   - `internal/multiplexer`: acquires active transports via
 //     [Supervisor.GetTransport], enumerates configured upstreams via
 //     [Supervisor.UpstreamNames], updates discovered tool counts via
@@ -29,9 +29,10 @@
 // [core.StateConnecting], [core.StateHealthy], [core.StateDegraded], and
 // [core.StateFailed]:
 //   - `eager` upstreams start during [Supervisor.StartEager]; `on_demand` (or
-//     empty-mode) upstreams auto-start on the first [Supervisor.GetTransport]
-//     call.
-//   - A background ticker (`15s`) reaps `on_demand` upstreams whose
+//     empty-mode) upstreams auto-start on first [Supervisor.GetTransport].
+//     Callers arriving while any upstream (including `eager`) is in
+//     [core.StateConnecting] coalesce onto the in-flight launch.
+//   - A background ticker (`15s`) atomically reaps `on_demand` upstreams whose
 //     `Lifecycle.IdleTimeout` has elapsed since last use.
 //   - Unexpected transport exits (`Done()`) trigger exponential backoff retries
 //     (`500ms * 2^(attempt-1)`, capped at `10s`) while counting failures in a

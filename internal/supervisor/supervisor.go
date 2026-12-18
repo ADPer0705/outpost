@@ -20,6 +20,12 @@ import (
 	"github.com/ADPer0705/outpost/internal/transport"
 )
 
+// =============================================================================
+// Types
+// =============================================================================
+
+// managedUpstream tracks runtime transport handles, circuit-breaker failure
+// history, and lifecycle metadata for a single configured upstream.
 type managedUpstream struct {
 	name          string
 	cfg           config.UpstreamConfig
@@ -39,8 +45,51 @@ type managedUpstream struct {
 	lastUsedAt    time.Time
 }
 
+// closingResource pairs deferred context cancels and an active transport to
+// close outside `s.mu`.
+type closingResource struct {
+	launchCancel context.CancelFunc
+	cancel       context.CancelFunc
+	tr           transport.UpstreamTransport
+}
+
+// close cancels both contexts and closes tr if present, returning any transport
+// close error.
+func (r closingResource) close() error {
+	if r.launchCancel != nil {
+		r.launchCancel()
+	}
+	if r.cancel != nil {
+		r.cancel()
+	}
+	if r.tr != nil {
+		return r.tr.Close()
+	}
+	return nil
+}
+
+// detachStoppedLocked transitions u into [core.StateStopped] under `s.mu` and
+// clears active runtime handles, returning them for deferred cleanup.
+func (u *managedUpstream) detachStoppedLocked() closingResource {
+	res := closingResource{
+		launchCancel: u.launchCancel,
+		cancel:       u.cancel,
+		tr:           u.transport,
+	}
+	u.intentional = true
+	u.cancel = nil
+	u.launchCancel = nil
+	u.startingCh = nil
+	u.transport = nil
+	u.launchDigest = ""
+	u.state = core.StateStopped
+	u.toolCount = 0
+	return res
+}
+
 // Supervisor manages the process/transport lifecycle, crash recovery circuit
-// breakers, idle reaping, and status snapshots for all configured MCP upstreams.
+// breakers, idle reaping, and status snapshots for all configured MCP
+// upstreams.
 //
 // Constructed by `internal/daemon` (`daemon.New`) via [New], queried on the
 // request path by `internal/multiplexer`, and controlled by operators via
@@ -55,6 +104,10 @@ type Supervisor struct {
 	factory   transport.TransportFactory
 }
 
+// =============================================================================
+// Construction
+// =============================================================================
+
 // New constructs a [Supervisor] initialized with all upstreams from cfg in
 // [core.StateStopped], storing vault for resolving `secret://` credentials and
 // factory for instantiating [transport.UpstreamTransport] implementations, and
@@ -63,7 +116,11 @@ type Supervisor struct {
 // Called by `internal/daemon.New` (and multiplexer/ingress/discovery tests).
 // Callers should invoke [Supervisor.StopAll] on shutdown to stop the reaper
 // and close active transports.
-func New(cfg *config.Config, vault *secrets.Vault, factory transport.TransportFactory) *Supervisor {
+func New(
+	cfg *config.Config,
+	vault *secrets.Vault,
+	factory transport.TransportFactory,
+) *Supervisor {
 	ctx, cancel := context.WithCancel(context.Background())
 	var upCfg map[string]config.UpstreamConfig
 	if cfg != nil {
@@ -86,6 +143,10 @@ func New(cfg *config.Config, vault *secrets.Vault, factory transport.TransportFa
 	go s.reapIdleLoop()
 	return s
 }
+
+// =============================================================================
+// Lifecycle & crash recovery
+// =============================================================================
 
 // StartEager starts every upstream whose `Lifecycle.Mode` is `"eager"`.
 //
@@ -171,7 +232,7 @@ func (s *Supervisor) StartUpstream(parentCtx context.Context, name string) error
 		return fmt.Errorf("upstream %q unavailable (state=%s)", name, u.state)
 	}
 
-	// Reset circuit breaker history on explicit manual start
+	// Reset circuit breaker history on explicit manual start.
 	if u.state == core.StateFailed {
 		u.failureTimes = nil
 	}
@@ -194,7 +255,17 @@ func (s *Supervisor) StartUpstream(parentCtx context.Context, name string) error
 	return s.launch(name, uCfg, vault, ch, launchCtx, launchCancel)
 }
 
-func (s *Supervisor) launch(name string, uCfg config.UpstreamConfig, vault *secrets.Vault, startingCh chan struct{}, launchCtx context.Context, launchCancel context.CancelFunc) error {
+// launch resolves `secret://` maps, builds and starts the upstream transport
+// outside `s.mu`, publishes the live handle (or cleans up if stopped mid-boot),
+// and starts [Supervisor.watchExit].
+func (s *Supervisor) launch(
+	name string,
+	uCfg config.UpstreamConfig,
+	vault *secrets.Vault,
+	startingCh chan struct{},
+	launchCtx context.Context,
+	launchCancel context.CancelFunc,
+) error {
 	failStart := func(err error) error {
 		launchCancel()
 		s.mu.Lock()
@@ -239,7 +310,12 @@ func (s *Supervisor) launch(name string, uCfg config.UpstreamConfig, vault *secr
 	now := time.Now().UTC()
 	s.mu.Lock()
 	u, exists := s.upstreams[name]
-	stopped := !exists || u.intentional || u.startingCh != startingCh || launchCtx.Err() != nil || (s.ctx != nil && s.ctx.Err() != nil)
+	supCanceled := s.ctx != nil && s.ctx.Err() != nil
+	stopped := !exists ||
+		u.intentional ||
+		u.startingCh != startingCh ||
+		launchCtx.Err() != nil ||
+		supCanceled
 	if stopped {
 		stopErr := fmt.Errorf("upstream %q stopped during start", name)
 		if exists && u.startingCh == startingCh {
@@ -269,21 +345,9 @@ func (s *Supervisor) launch(name string, uCfg config.UpstreamConfig, vault *secr
 	return nil
 }
 
-func resolveUpstreamMap(vault *secrets.Vault, in map[string]string) (map[string]string, error) {
-	if len(in) == 0 {
-		return nil, nil
-	}
-	if vault == nil {
-		for k, v := range in {
-			if strings.Contains(v, secrets.SecretPrefix) {
-				return nil, fmt.Errorf("secret reference in key %q requires an initialized vault", k)
-			}
-		}
-		return maps.Clone(in), nil
-	}
-	return vault.ResolveMap(in)
-}
-
+// watchExit monitors tr.Done() for unexpected process/transport exits, tracks
+// sliding-window failures to trip into [core.StateFailed], or schedules an
+// exponentially backed-off restart.
 func (s *Supervisor) watchExit(name string, tr transport.UpstreamTransport) {
 	exitErr, ok := <-tr.Done()
 	if !ok && exitErr == nil {
@@ -307,7 +371,7 @@ func (s *Supervisor) watchExit(name string, tr transport.UpstreamTransport) {
 		window = d
 	}
 
-	// Prune failures outside window
+	// Prune failures outside window.
 	cutoff := now.Add(-window)
 	kept := u.failureTimes[:0]
 	for _, ts := range u.failureTimes {
@@ -331,7 +395,10 @@ func (s *Supervisor) watchExit(name string, tr transport.UpstreamTransport) {
 
 	if len(u.failureTimes) >= maxRestarts {
 		u.state = core.StateFailed
-		u.lastError = fmt.Sprintf("circuit breaker tripped (%d failures in %s): %s", len(u.failureTimes), window, errMsg)
+		u.lastError = fmt.Sprintf(
+			"circuit breaker tripped (%d failures in %s): %s",
+			len(u.failureTimes), window, errMsg,
+		)
 		s.mu.Unlock()
 		return
 	}
@@ -365,7 +432,8 @@ func (s *Supervisor) watchExit(name string, tr transport.UpstreamTransport) {
 	case <-timer.C:
 		s.mu.Lock()
 		u, stillExists := s.upstreams[name]
-		if !stillExists || u.state != core.StateDegraded || u.intentional || (s.ctx != nil && s.ctx.Err() != nil) {
+		supCanceled := s.ctx != nil && s.ctx.Err() != nil
+		if !stillExists || u.state != core.StateDegraded || u.intentional || supCanceled {
 			s.mu.Unlock()
 			return
 		}
@@ -391,8 +459,8 @@ func (s *Supervisor) watchExit(name string, tr transport.UpstreamTransport) {
 // context, closing its transport, resetting `ToolCount` to 0, and moving it to
 // [core.StateStopped] without triggering crash recovery.
 //
-// Called by [Supervisor.StopAll], [Supervisor.RestartUpstream], the idle reaper,
-// and `internal/daemon` (`StopUpstream` for `POST /v1/upstreams/{name}/stop`).
+// Called by [Supervisor.StopAll], [Supervisor.RestartUpstream], and
+// `internal/daemon` (`StopUpstream` for `POST /v1/upstreams/{name}/stop`).
 func (s *Supervisor) StopUpstream(name string) error {
 	if s == nil {
 		return errors.New("supervisor is nil")
@@ -403,29 +471,10 @@ func (s *Supervisor) StopUpstream(name string) error {
 		s.mu.Unlock()
 		return fmt.Errorf("unknown upstream %q", name)
 	}
-	u.intentional = true
-	cancel := u.cancel
-	launchCancel := u.launchCancel
-	tr := u.transport
-	u.cancel = nil
-	u.launchCancel = nil
-	u.startingCh = nil
-	u.transport = nil
-	u.launchDigest = ""
-	u.state = core.StateStopped
-	u.toolCount = 0
+	res := u.detachStoppedLocked()
 	s.mu.Unlock()
 
-	if launchCancel != nil {
-		launchCancel()
-	}
-	if cancel != nil {
-		cancel()
-	}
-	if tr != nil {
-		return tr.Close()
-	}
-	return nil
+	return res.close()
 }
 
 // RestartUpstream stops the named upstream, clears its circuit-breaker
@@ -450,7 +499,8 @@ func (s *Supervisor) RestartUpstream(ctx context.Context, name string) error {
 }
 
 // StopAll cancels the supervisor background context (stopping the idle reaper
-// and retry timers) and stops every managed upstream transport. Nil-receiver safe.
+// and retry timers) and stops every managed upstream transport. Nil-receiver
+// safe.
 //
 // Called by `internal/daemon` (`Daemon.Run`) during graceful shutdown and in
 // test cleanups.
@@ -473,13 +523,18 @@ func (s *Supervisor) StopAll() {
 	}
 }
 
+// =============================================================================
+// Reload & transport access
+// =============================================================================
+
 // Reload updates the active [secrets.Vault] and reconciles the managed
 // upstream map against cfg: removed upstreams are stopped (outside `s.mu`)
 // and deleted, surviving upstreams whose transport/sandbox/TLS/OAuth config or
 // resolved `secret://` values changed are stopped (and queued for restart if
 // `eager`), and newly added or stopped `eager` upstreams are started.
 //
-// Called by `internal/daemon` (`Daemon.Reload`) on `SIGHUP` or `POST /v1/reload`.
+// Called by `internal/daemon` (`Daemon.Reload`) on `SIGHUP` or
+// `POST /v1/reload`.
 func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 	if s == nil || cfg == nil {
 		return
@@ -501,10 +556,6 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 		}
 	}
 
-	type closingResource struct {
-		cancel context.CancelFunc
-		tr     transport.UpstreamTransport
-	}
 	var toClose []closingResource
 	var toStartEager []string
 
@@ -513,17 +564,9 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 
 	for name, u := range s.upstreams {
 		if _, exists := cfg.Upstreams[name]; !exists {
-			u.intentional = true
-			if u.cancel != nil || u.launchCancel != nil || u.transport != nil {
-				toClose = append(toClose, closingResource{cancel: u.cancel, tr: u.transport})
-				if u.launchCancel != nil {
-					toClose = append(toClose, closingResource{cancel: u.launchCancel})
-				}
-				u.cancel = nil
-				u.launchCancel = nil
-				u.startingCh = nil
-				u.transport = nil
-				u.launchDigest = ""
+			res := u.detachStoppedLocked()
+			if res.cancel != nil || res.launchCancel != nil || res.tr != nil {
+				toClose = append(toClose, res)
 			}
 			delete(s.upstreams, name)
 		}
@@ -533,25 +576,20 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 		dRes := digests[name]
 		if existing, exists := s.upstreams[name]; exists {
 			existing.cfg = uCfg
-			active := existing.transport != nil || existing.state == core.StateHealthy || existing.state == core.StateConnecting
+			active := existing.transport != nil ||
+				existing.state == core.StateHealthy ||
+				existing.state == core.StateConnecting
 			if active && (!dRes.ok || existing.launchDigest != dRes.digest) {
-				existing.intentional = true
-				existing.state = core.StateStopped
-				existing.launchDigest = ""
-				if existing.cancel != nil || existing.launchCancel != nil || existing.transport != nil {
-					toClose = append(toClose, closingResource{cancel: existing.cancel, tr: existing.transport})
-					if existing.launchCancel != nil {
-						toClose = append(toClose, closingResource{cancel: existing.launchCancel})
-					}
-					existing.cancel = nil
-					existing.launchCancel = nil
-					existing.startingCh = nil
-					existing.transport = nil
+				res := existing.detachStoppedLocked()
+				if res.cancel != nil || res.launchCancel != nil || res.tr != nil {
+					toClose = append(toClose, res)
 				}
 				if uCfg.Lifecycle.Mode == "eager" {
 					toStartEager = append(toStartEager, name)
 				}
-			} else if !active && existing.state == core.StateStopped && uCfg.Lifecycle.Mode == "eager" {
+			} else if !active &&
+				existing.state == core.StateStopped &&
+				uCfg.Lifecycle.Mode == "eager" {
 				toStartEager = append(toStartEager, name)
 			}
 		} else {
@@ -568,12 +606,7 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 	s.mu.Unlock()
 
 	for _, res := range toClose {
-		if res.cancel != nil {
-			res.cancel()
-		}
-		if res.tr != nil {
-			_ = res.tr.Close()
-		}
+		_ = res.close()
 	}
 
 	if len(toStartEager) > 0 && (s.ctx == nil || s.ctx.Err() == nil) {
@@ -590,42 +623,17 @@ func (s *Supervisor) Reload(cfg *config.Config, vault *secrets.Vault) {
 	}
 }
 
-func hashLaunchSpec(uCfg config.UpstreamConfig, resolvedEnv, resolvedHeaders map[string]string) string {
-	spec := struct {
-		Transport     string
-		Command       string
-		Args          []string
-		URL           string
-		Sandbox       config.SandboxConfig
-		AllowLoopback bool
-		TLS           config.TLSConfig
-		OAuth         *config.OAuthConfig
-		Env           map[string]string
-		Headers       map[string]string
-	}{
-		Transport:     uCfg.Transport,
-		Command:       uCfg.Command,
-		Args:          uCfg.Args,
-		URL:           uCfg.URL,
-		Sandbox:       uCfg.Sandbox,
-		AllowLoopback: uCfg.AllowLoopback,
-		TLS:           uCfg.TLS,
-		OAuth:         uCfg.OAuth,
-		Env:           resolvedEnv,
-		Headers:       resolvedHeaders,
-	}
-	raw, _ := json.Marshal(spec)
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
-}
-
 // GetTransport returns an active [transport.UpstreamTransport] for name,
-// updating its `lastUsedAt` timestamp for idle reaping and auto-starting
-// `on_demand` upstreams when stopped.
+// updating its `lastUsedAt` timestamp for idle reaping, waiting on in-flight
+// `StateConnecting` launches, and auto-starting `on_demand` upstreams when
+// stopped.
 //
 // Called by `internal/multiplexer` on `tools/list` and `tools/call`. Fails if
 // name is unknown or in [core.StateFailed].
-func (s *Supervisor) GetTransport(ctx context.Context, name string) (transport.UpstreamTransport, error) {
+func (s *Supervisor) GetTransport(
+	ctx context.Context,
+	name string,
+) (transport.UpstreamTransport, error) {
 	if s == nil {
 		return nil, errors.New("supervisor is nil")
 	}
@@ -650,11 +658,14 @@ func (s *Supervisor) GetTransport(ctx context.Context, name string) (transport.U
 	s.mu.Unlock()
 
 	if state == core.StateFailed {
-		return nil, fmt.Errorf("upstream %q is in FAILED state (run `outpost upstream restart %s`)", name, name)
+		return nil, fmt.Errorf(
+			"upstream %q is in FAILED state (run `outpost upstream restart %s`)",
+			name, name,
+		)
 	}
 
-	// Auto-start on_demand (or empty-mode) upstreams on first request
-	if mode == "" || mode == "on_demand" {
+	// Join an in-flight launch (including eager) or auto-start on_demand.
+	if state == core.StateConnecting || mode == "" || mode == "on_demand" {
 		if err := s.StartUpstream(ctx, name); err != nil {
 			return nil, err
 		}
@@ -668,6 +679,10 @@ func (s *Supervisor) GetTransport(ctx context.Context, name string) (transport.U
 
 	return nil, fmt.Errorf("upstream %q unavailable (state=%s)", name, state)
 }
+
+// =============================================================================
+// Status, idle reaping & notifications
+// =============================================================================
 
 // Snapshot returns a name-sorted slice of [control.UpstreamStatus] describing
 // every configured upstream's transport, state, PID, tool count, restart
@@ -748,6 +763,8 @@ func (s *Supervisor) SetToolCount(name string, count int) {
 	}
 }
 
+// reapIdleLoop periodically invokes [Supervisor.reapIdleOnce] until the
+// supervisor context is canceled.
 func (s *Supervisor) reapIdleLoop() {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
@@ -762,12 +779,14 @@ func (s *Supervisor) reapIdleLoop() {
 	}
 }
 
+// reapIdleOnce atomically detaches `on_demand` upstreams whose `IdleTimeout`
+// has elapsed under `s.mu` and closes their transports outside the lock.
 func (s *Supervisor) reapIdleOnce() {
 	now := time.Now()
-	var toStop []string
+	var toClose []closingResource
 
-	s.mu.RLock()
-	for name, u := range s.upstreams {
+	s.mu.Lock()
+	for _, u := range s.upstreams {
 		if u.state != core.StateHealthy || u.transport == nil {
 			continue
 		}
@@ -783,18 +802,18 @@ func (s *Supervisor) reapIdleOnce() {
 			continue
 		}
 		if !u.lastUsedAt.IsZero() && now.Sub(u.lastUsedAt) >= d {
-			toStop = append(toStop, name)
+			toClose = append(toClose, u.detachStoppedLocked())
 		}
 	}
-	s.mu.RUnlock()
+	s.mu.Unlock()
 
-	for _, name := range toStop {
-		_ = s.StopUpstream(name)
+	for _, res := range toClose {
+		_ = res.close()
 	}
 }
 
 // BroadcastNotification forwards gateway-level JSON-RPC notifications (such
-// as `notifications/cancelled` or `notifications/roots/list_changed`) to all
+// as `notifications/roots/list_changed` or `notifications/progress`) to all
 // currently [core.StateHealthy] upstreams.
 //
 // Called by `internal/multiplexer` (`HandleMessage`) on inbound client
@@ -818,4 +837,64 @@ func (s *Supervisor) BroadcastNotification(ctx context.Context, raw json.RawMess
 	for _, tr := range active {
 		_ = tr.Send(ctx, raw)
 	}
+}
+
+// =============================================================================
+// Helpers
+// =============================================================================
+
+// resolveUpstreamMap expands `secret://` placeholders in in using vault,
+// failing closed if a secret reference appears when vault is nil.
+func resolveUpstreamMap(
+	vault *secrets.Vault,
+	in map[string]string,
+) (map[string]string, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if vault == nil {
+		for k, v := range in {
+			if strings.Contains(v, secrets.SecretPrefix) {
+				return nil, fmt.Errorf(
+					"secret reference in key %q requires an initialized vault", k,
+				)
+			}
+		}
+		return maps.Clone(in), nil
+	}
+	return vault.ResolveMap(in)
+}
+
+// hashLaunchSpec computes a SHA-256 digest over launch-critical upstream fields
+// and resolved credentials so [Supervisor.Reload] detects config drift.
+func hashLaunchSpec(
+	uCfg config.UpstreamConfig,
+	resolvedEnv, resolvedHeaders map[string]string,
+) string {
+	spec := struct {
+		Transport     string
+		Command       string
+		Args          []string
+		URL           string
+		Sandbox       config.SandboxConfig
+		AllowLoopback bool
+		TLS           config.TLSConfig
+		OAuth         *config.OAuthConfig
+		Env           map[string]string
+		Headers       map[string]string
+	}{
+		Transport:     uCfg.Transport,
+		Command:       uCfg.Command,
+		Args:          uCfg.Args,
+		URL:           uCfg.URL,
+		Sandbox:       uCfg.Sandbox,
+		AllowLoopback: uCfg.AllowLoopback,
+		TLS:           uCfg.TLS,
+		OAuth:         uCfg.OAuth,
+		Env:           resolvedEnv,
+		Headers:       resolvedHeaders,
+	}
+	raw, _ := json.Marshal(spec)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }

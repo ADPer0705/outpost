@@ -126,7 +126,7 @@ func TestSupervisorIdleReaperAndCircuitBreaker(t *testing.T) {
 	sup := New(cfg, nil, factory)
 	defer sup.StopAll()
 
-	// 1. Auto-start on_demand upstream and verify idle reaper stops it
+	// 1. Auto-start on_demand upstream and verify idle reaper stops it.
 	if _, err := sup.GetTransport(context.Background(), "idle-srv"); err != nil {
 		t.Fatalf("GetTransport idle-srv: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestSupervisorIdleReaperAndCircuitBreaker(t *testing.T) {
 		}
 	}
 
-	// 2. Crash-loop circuit breaker trips to FAILED after MaxRestarts=2
+	// 2. Crash-loop circuit breaker trips to FAILED after MaxRestarts=2.
 	if err := sup.StartUpstream(context.Background(), "flaky-srv"); err != nil {
 		t.Fatalf("StartUpstream flaky-srv: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestSupervisorIdleReaperAndCircuitBreaker(t *testing.T) {
 	mu.Unlock()
 	first.crash(errors.New("boom 1"))
 
-	// Wait for backoff (500ms) + relaunch, then crash second time
+	// Wait for backoff (500ms) + relaunch, then crash second time.
 	time.Sleep(650 * time.Millisecond)
 	mu.Lock()
 	second := created["flaky-srv"]
@@ -175,7 +175,9 @@ func TestSupervisor_ConcurrentColdStartCoalescing(t *testing.T) {
 	var launches atomic.Int32
 	var startErr atomic.Pointer[error]
 
-	sup := New(cfg, nil, func(string, map[string]string, map[string]string) (transport.UpstreamTransport, error) {
+	factory := func(
+		string, map[string]string, map[string]string,
+	) (transport.UpstreamTransport, error) {
 		launches.Add(1)
 		mt := newMockTransport()
 		mt.startFn = func(context.Context) error {
@@ -187,7 +189,8 @@ func TestSupervisor_ConcurrentColdStartCoalescing(t *testing.T) {
 			return nil
 		}
 		return mt, nil
-	})
+	}
+	sup := New(cfg, nil, factory)
 	defer sup.StopAll()
 
 	const callers = 8
@@ -195,7 +198,7 @@ func TestSupervisor_ConcurrentColdStartCoalescing(t *testing.T) {
 	trs := make([]transport.UpstreamTransport, callers)
 	errs := make([]error, callers)
 
-	// Start first caller so it enters launch()
+	// Start first caller so it enters launch().
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -223,7 +226,7 @@ func TestSupervisor_ConcurrentColdStartCoalescing(t *testing.T) {
 	wg.Wait()
 
 	if launches.Load() != 1 {
-		t.Fatalf("expected exactly 1 factory call across concurrent cold starts, got %d", launches.Load())
+		t.Fatalf("expected 1 factory call across concurrent cold starts, got %d", launches.Load())
 	}
 	for i := 0; i < callers-1; i++ {
 		if errs[i] != nil || trs[i] == nil || trs[i] != trs[0] {
@@ -236,7 +239,9 @@ func TestSupervisor_ConcurrentColdStartCoalescing(t *testing.T) {
 	startErr.Store(&boom)
 	entered2 := make(chan struct{})
 	release2 := make(chan struct{})
-	sup2 := New(cfg, nil, func(string, map[string]string, map[string]string) (transport.UpstreamTransport, error) {
+	factory2 := func(
+		string, map[string]string, map[string]string,
+	) (transport.UpstreamTransport, error) {
 		mt := newMockTransport()
 		mt.startFn = func(context.Context) error {
 			close(entered2)
@@ -244,7 +249,8 @@ func TestSupervisor_ConcurrentColdStartCoalescing(t *testing.T) {
 			return boom
 		}
 		return mt, nil
-	})
+	}
+	sup2 := New(cfg, nil, factory2)
 	defer sup2.StopAll()
 
 	errCh := make(chan error, 2)
@@ -260,6 +266,59 @@ func TestSupervisor_ConcurrentColdStartCoalescing(t *testing.T) {
 	}
 }
 
+func TestSupervisor_EagerConnectingCoalesceAndManualStop(t *testing.T) {
+	cfg := &config.Config{
+		Upstreams: map[string]config.UpstreamConfig{
+			"eager-boot": {
+				Transport: "stdio",
+				Lifecycle: config.LifecycleConfig{Mode: "eager"},
+			},
+		},
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	factory := func(
+		string, map[string]string, map[string]string,
+	) (transport.UpstreamTransport, error) {
+		mt := newMockTransport()
+		mt.startFn = func(context.Context) error {
+			close(entered)
+			<-release
+			return nil
+		}
+		return mt, nil
+	}
+	sup := New(cfg, nil, factory)
+	defer sup.StopAll()
+
+	go sup.StartEager(context.Background())
+	<-entered
+
+	// GetTransport while eager upstream is StateConnecting joins launch.
+	trCh := make(chan transport.UpstreamTransport, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		tr, err := sup.GetTransport(context.Background(), "eager-boot")
+		trCh <- tr
+		errCh <- err
+	}()
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+
+	if err := <-errCh; err != nil || <-trCh == nil {
+		t.Fatalf("expected GetTransport on connecting eager upstream to succeed")
+	}
+
+	// Manually stopped eager upstream does NOT auto-start on GetTransport.
+	if err := sup.StopUpstream("eager-boot"); err != nil {
+		t.Fatalf("StopUpstream: %v", err)
+	}
+	if _, err := sup.GetTransport(context.Background(), "eager-boot"); err == nil {
+		t.Fatal("expected error from GetTransport on stopped eager upstream")
+	}
+}
+
 func TestSupervisor_StopDuringInFlightLaunch(t *testing.T) {
 	cfg := &config.Config{
 		Upstreams: map[string]config.UpstreamConfig{
@@ -271,7 +330,9 @@ func TestSupervisor_StopDuringInFlightLaunch(t *testing.T) {
 	release := make(chan struct{})
 	var created *mockTransport
 
-	sup := New(cfg, nil, func(string, map[string]string, map[string]string) (transport.UpstreamTransport, error) {
+	factory := func(
+		string, map[string]string, map[string]string,
+	) (transport.UpstreamTransport, error) {
 		mt := newMockTransport()
 		mt.startFn = func(context.Context) error {
 			close(entered)
@@ -280,7 +341,8 @@ func TestSupervisor_StopDuringInFlightLaunch(t *testing.T) {
 		}
 		created = mt
 		return mt, nil
-	})
+	}
+	sup := New(cfg, nil, factory)
 	defer sup.StopAll()
 
 	errCh := make(chan error, 1)
@@ -349,25 +411,27 @@ func TestSupervisor_ReloadSecretsEagerRestartAndBroadcast(t *testing.T) {
 	_, lazyStarted := transports["lazy-u"]
 	mu.Unlock()
 	if eagerTr == nil || eagerKey != "secret-v1" || lazyStarted {
-		t.Fatalf("unexpected StartEager state: eagerTr=%v key=%q lazyStarted=%v", eagerTr, eagerKey, lazyStarted)
+		t.Fatalf("unexpected StartEager state: tr=%v key=%q lazyStarted=%v",
+			eagerTr, eagerKey, lazyStarted)
 	}
 
-	// SetToolCount, UpstreamNames, Snapshot LastHealthyAt copy safety
+	// SetToolCount, UpstreamNames, Snapshot LastHealthyAt copy safety.
 	sup.SetToolCount("eager-u", 5)
-	if names := sup.UpstreamNames(); len(names) != 2 || names[0] != "eager-u" || names[1] != "lazy-u" {
+	names := sup.UpstreamNames()
+	if len(names) != 2 || names[0] != "eager-u" || names[1] != "lazy-u" {
 		t.Fatalf("unexpected UpstreamNames: %v", names)
 	}
 	snaps := sup.Snapshot()
 	if snaps[0].ToolCount != 5 || snaps[0].LastHealthyAt == nil {
 		t.Fatalf("unexpected Snapshot: %+v", snaps[0])
 	}
-	// Mutate returned pointer; internal state must not change
+	// Mutate returned pointer; internal state must not change.
 	*snaps[0].LastHealthyAt = time.Unix(1, 0)
 	if sup.Snapshot()[0].LastHealthyAt.Equal(time.Unix(1, 0)) {
 		t.Fatal("Snapshot aliased internal LastHealthyAt pointer")
 	}
 
-	// BroadcastNotification only sends to HEALTHY upstreams (eager-u, not stopped lazy-u)
+	// BroadcastNotification only sends to HEALTHY upstreams.
 	notif := json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`)
 	sup.BroadcastNotification(context.Background(), notif)
 	eagerTr.sentMu.Lock()
@@ -377,7 +441,8 @@ func TestSupervisor_ReloadSecretsEagerRestartAndBroadcast(t *testing.T) {
 		t.Fatalf("expected 1 broadcast sent to eager-u, got %d", sentCount)
 	}
 
-	// Reload: remove lazy-u, add new-u, swap vault to v2, then restart eager-u -> sees secret-v2
+	// Reload: remove lazy-u, add new-u, swap vault to v2 -> eager-u restarts
+	// cleanly with secret-v2. Also verify ToolCount resets on restart.
 	newCfg := &config.Config{
 		Upstreams: map[string]config.UpstreamConfig{
 			"eager-u": cfg.Upstreams["eager-u"],
@@ -385,31 +450,46 @@ func TestSupervisor_ReloadSecretsEagerRestartAndBroadcast(t *testing.T) {
 		},
 	}
 	sup.Reload(newCfg, v2)
-	if err := sup.RestartUpstream(context.Background(), "eager-u"); err != nil {
-		t.Fatalf("RestartUpstream: %v", err)
+	deadline := time.Now().Add(time.Second)
+	var restartedKey string
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		restartedKey = seenEnv["eager-u"]["API_KEY"]
+		mu.Unlock()
+		if restartedKey == "secret-v2" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	mu.Lock()
-	restartedKey := seenEnv["eager-u"]["API_KEY"]
-	mu.Unlock()
 	if restartedKey != "secret-v2" {
-		t.Fatalf("expected secret-v2 after Reload+RestartUpstream, got %q", restartedKey)
+		t.Fatalf("expected secret-v2 after Reload, got %q", restartedKey)
+	}
+	for _, st := range sup.Snapshot() {
+		if st.Name == "eager-u" && st.ToolCount != 0 {
+			t.Fatalf("expected ToolCount reset to 0 after Reload stop, got %d", st.ToolCount)
+		}
 	}
 
-	// Verify removed upstream transport closed on Reload when active
+	// Verify removed upstream transport closed on Reload when active.
 	if _, err := sup.GetTransport(context.Background(), "new-u"); err != nil {
 		t.Fatalf("GetTransport new-u: %v", err)
 	}
 	mu.Lock()
 	newTr := transports["new-u"]
 	mu.Unlock()
-	sup.Reload(&config.Config{Upstreams: map[string]config.UpstreamConfig{"eager-u": cfg.Upstreams["eager-u"]}}, v2)
+	keepEagerCfg := &config.Config{
+		Upstreams: map[string]config.UpstreamConfig{
+			"eager-u": cfg.Upstreams["eager-u"],
+		},
+	}
+	sup.Reload(keepEagerCfg, v2)
 	if !newTr.closed.Load() {
 		t.Fatal("expected removed upstream transport closed on Reload")
 	}
 }
 
 func TestSupervisor_FailClosedNilVaultFactoryAndGuards(t *testing.T) {
-	// Fail closed when secret:// is used with nil vault, and when factory is nil.
+	// Fail closed when secret:// has nil vault, or when factory is nil.
 	cfgSecret := &config.Config{
 		Upstreams: map[string]config.UpstreamConfig{
 			"u1": {Transport: "stdio", Env: map[string]string{"K": "secret://missing_vault"}},
@@ -419,11 +499,13 @@ func TestSupervisor_FailClosedNilVaultFactoryAndGuards(t *testing.T) {
 	supNoFactory := New(cfgSecret, nil, nil)
 	defer supNoFactory.StopAll()
 
-	if err := supNoFactory.StartUpstream(context.Background(), "u1"); err == nil || !strings.Contains(err.Error(), "initialized vault") {
-		t.Fatalf("expected nil-vault secret:// error, got %v", err)
+	errU1 := supNoFactory.StartUpstream(context.Background(), "u1")
+	if errU1 == nil || !strings.Contains(errU1.Error(), "initialized vault") {
+		t.Fatalf("expected nil-vault secret:// error, got %v", errU1)
 	}
-	if err := supNoFactory.StartUpstream(context.Background(), "u2"); err == nil || !strings.Contains(err.Error(), "no transport factory") {
-		t.Fatalf("expected nil-factory error, got %v", err)
+	errU2 := supNoFactory.StartUpstream(context.Background(), "u2")
+	if errU2 == nil || !strings.Contains(errU2.Error(), "no transport factory") {
+		t.Fatalf("expected nil-factory error, got %v", errU2)
 	}
 	for _, st := range supNoFactory.Snapshot() {
 		if st.State != core.StateFailed {
@@ -431,7 +513,7 @@ func TestSupervisor_FailClosedNilVaultFactoryAndGuards(t *testing.T) {
 		}
 	}
 
-	// Nil Supervisor and nil Config safety
+	// Nil Supervisor and nil Config safety.
 	var nilSup *Supervisor
 	nilSup.StartEager(context.Background())
 	nilSup.StopAll()
