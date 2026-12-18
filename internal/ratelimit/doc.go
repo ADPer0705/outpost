@@ -4,8 +4,8 @@
 //
 // # Architecture role
 //
-// [Limiter] implements `interceptor.Interceptor` and sits at the outer boundary of
-// `interceptor.Pipeline` (`rateLimit -> policy -> argInspector -> taint ->
+// [Limiter] implements `interceptor.Interceptor` and sits at the outer boundary
+// of `interceptor.Pipeline` (`rateLimit -> policy -> argInspector -> taint ->
 // sessionFSM` on requests; `sanitizer -> dlpRedactor -> sessionFSM -> taint ->
 // rateLimit` on responses), as wired by `internal/daemon`:
 //   - [Limiter.OnRequest] runs first on inbound `tools/call` requests,
@@ -31,19 +31,21 @@
 // three stages in order:
 //  1. Token-bucket rate limiter: Maintains a `rate.Limiter` per
 //     `(ClientID, UpstreamName, ToolName)` (default 20 req/s, burst 40).
-//     Existing buckets dynamically apply updated `RequestsPerSec` and `Burst`
-//     values. To bound memory, when `buckets` reaches `maxBucketEntries` (4096),
-//     the oldest bucket is evicted (preferring the current client's oldest
-//     bucket before falling back globally). Checked before idempotency replay
-//     so cached keys cannot be used to flood the pipeline.
-//  2. Retry idempotency cache: If `call.Labels["idempotency_key"]` is set and
-//     `call.CompiledTier` is at least [core.Tier1Write], looks up
-//     `(SessionKey, UpstreamName, ToolName, idempotency_key)` and compares the
-//     canonical argument SHA-256 hash. Expired entries are evicted on lookup;
-//     matching retries remain subject to the stage-3 loop breaker before
-//     populating `idempotency_cached_result`/`idempotency_cache_hit` and
-//     returning [core.ActionAllow], whereas reusing a live key with different
-//     arguments is denied with [core.ErrCodeInvalidParams] (-32602).
+//     Non-finite (`NaN`/`Inf`) or `<= 0` rates fall back safely to defaults.
+//     Existing buckets apply updated `RequestsPerSec` and `Burst` values. When
+//     `buckets` reaches `maxBucketEntries` (4096), the oldest bucket is
+//     evicted (preferring the current client's oldest bucket before falling
+//     back globally). Checked before idempotency replay so cached keys cannot
+//     be used to flood the pipeline.
+//  2. Retry idempotency cache: If `call.Labels["idempotency_key"]` is non-empty
+//     after trimming and `call.CompiledTier` is at least [core.Tier1Write],
+//     looks up `(SessionKey, UpstreamName, ToolName, idempotency_key)` and
+//     compares the canonical argument SHA-256 hash. Expired entries are
+//     evicted on lookup; matching retries remain subject to the stage-3 loop
+//     breaker before populating `idempotency_cached_result` /
+//     `idempotency_cache_hit` and returning [core.ActionAllow], whereas reusing
+//     a live key with different arguments is denied with
+//     [core.ErrCodeInvalidParams] (-32602).
 //  3. Sliding-window loop breaker: Canonicalizes `call.Arguments` via
 //     [core.CanonicalizeJSON] (falling back to raw bytes on error), hashes with
 //     SHA-256 outside `l.mu`, and tracks call timestamps per `(SessionKey,
@@ -54,11 +56,13 @@
 //     loop entry (preferring the current client's oldest entry before falling
 //     back globally) if unexpired entries still reach the cap.
 //
-// When enabled, on non-error, non-cache-hit responses for `TIER_1_WRITE`+ calls
-// with an `idempotency_key`, [Limiter.OnResponse] stores the marshaled
-// [core.JSONRPCMessage] and canonical argument hash for `IdempotencyTTL`
-// (default 60s), bounding `cache` at `maxCacheEntries` (2048) by sweeping
-// expired entries and evicting the soonest-expiring entry when full.
+// When enabled, on non-error, non-cache-hit `tools/call` responses for
+// `TIER_1_WRITE`+ calls with a non-empty trimmed `idempotency_key`,
+// [Limiter.OnResponse] stores the marshaled [core.JSONRPCMessage] and
+// canonical argument hash for `IdempotencyTTL` (default 60s), bounding `cache`
+// at `maxCacheEntries` (2048) by sweeping expired entries and evicting the
+// soonest-expiring entry (preferring the current client's entries before
+// falling back globally) when full.
 //
 // # Concurrency and contributor notes
 //
