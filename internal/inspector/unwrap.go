@@ -11,6 +11,12 @@ import (
 	"unicode/utf8"
 )
 
+// =============================================================================
+// Constants & tables
+// =============================================================================
+
+// Unwrapping traversal and decode safety bounds enforced by [UnwrapArguments]
+// and [expandStringVariants].
 const (
 	maxUnwrapDepth    = 16
 	maxUnwrapLeaves   = 1024
@@ -18,6 +24,8 @@ const (
 	maxDecodedVariant = 64 * 1024
 )
 
+// base64Encodings lists the Base64 alphabets and padding modes attempted by
+// [tryDecodeBase64].
 var base64Encodings = []*base64.Encoding{
 	base64.StdEncoding,
 	base64.RawStdEncoding,
@@ -25,12 +33,16 @@ var base64Encodings = []*base64.Encoding{
 	base64.RawURLEncoding,
 }
 
+// =============================================================================
+// Types & unwrapping
+// =============================================================================
+
 // LeafValue holds one string parameter extracted from JSON tool arguments along
 // with all recursively unwrapped encoding variants.
 //
 // In the proxy, [ArgInspector.OnRequest] iterates each LeafValue's Variants to
-// catch obfuscated attacks, and `internal/taint` (`Store.OnRequest`) inspects
-// them for cross-turn data exfiltration.
+// catch obfuscated attacks, and `internal/taint` (`Store.OnRequest`) and
+// `internal/dlp` (`Redactor.OnRequest`) inspect them for secret/taint checks.
 //
 // Raw preserves the original JSON string, JSONPath records its location (with
 // `.<json>` markers for nested JSON-in-string values), and Variants always
@@ -46,7 +58,7 @@ type LeafValue struct {
 // expands up to two nested encoding layers per leaf.
 //
 // In the proxy, [ArgInspector.OnRequest] calls UnwrapArguments on `tools/call`
-// requests and `internal/taint` (`Store.OnRequest`) calls it to inspect decoded
+// requests, and `internal/taint` / `internal/dlp` call it to inspect decoded
 // argument values before execution.
 //
 // Empty or invalid JSON inputs return nil. Traversal stops at `maxUnwrapDepth`
@@ -66,6 +78,9 @@ func UnwrapArguments(raw json.RawMessage) []LeafValue {
 	return leaves
 }
 
+// walkArgs recursively walks a decoded JSON node in deterministic sorted-key
+// order, expanding each string leaf and any nested JSON embedded within it up
+// to [maxUnwrapDepth] and [maxUnwrapLeaves].
 func walkArgs(node any, key, path string, depth int, out *[]LeafValue) {
 	if depth > maxUnwrapDepth || node == nil || len(*out) >= maxUnwrapLeaves {
 		return
@@ -79,7 +94,7 @@ func walkArgs(node any, key, path string, depth int, out *[]LeafValue) {
 			Raw:      x,
 			Variants: variants,
 		})
-		// If the raw string or any decoded variant embeds JSON, unwrap nested fields too.
+		// If the raw string or any decoded variant embeds JSON, unwrap it too.
 		var seenJSON map[string]struct{}
 		for _, v := range variants {
 			trimmed := strings.TrimSpace(v)
@@ -120,6 +135,13 @@ func walkArgs(node any, key, path string, depth int, out *[]LeafValue) {
 	}
 }
 
+// =============================================================================
+// Decoding passes
+// =============================================================================
+
+// expandStringVariants runs up to [maxDecodePasses] breadth-first decoding
+// passes over s, returning deduplicated candidates capped at
+// [maxDecodedVariant] bytes.
 func expandStringVariants(s string) []string {
 	seen := map[string]struct{}{s: {}}
 	variants := []string{s}
@@ -144,6 +166,8 @@ func expandStringVariants(s string) []string {
 	return variants
 }
 
+// decodeOnePass applies one round of fullwidth folding, URL unescaping, HTML
+// entity unescaping, Base64 decoding, and hex decoding to s.
 func decodeOnePass(s string) []string {
 	var out []string
 
@@ -172,6 +196,8 @@ func decodeOnePass(s string) []string {
 	return out
 }
 
+// foldFullwidthASCII converts fullwidth ASCII runes (`U+FF01..U+FF5E`) to
+// standard ASCII bytes, returning s unchanged when none are present.
 func foldFullwidthASCII(s string) string {
 	changed := false
 	for _, r := range s {
@@ -195,9 +221,15 @@ func foldFullwidthASCII(s string) string {
 	return b.String()
 }
 
+// tryDecodeBase64 decodes s using standard or URL-safe Base64 encodings when
+// the input length, whitespace absence, output size bound, and printable UTF-8
+// ratio match plausible obfuscated text.
 func tryDecodeBase64(s string) (string, bool) {
 	trimmed := strings.TrimSpace(s)
 	if len(trimmed) < 12 || strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", false
+	}
+	if base64.StdEncoding.DecodedLen(len(trimmed)) > maxDecodedVariant {
 		return "", false
 	}
 	for _, enc := range base64Encodings {
@@ -209,12 +241,14 @@ func tryDecodeBase64(s string) (string, bool) {
 	return "", false
 }
 
+// tryDecodeHex decodes hexadecimal payloads (with optional `0x`/`0X` prefix)
+// when at least 16 hex digits decode into bounded, mostly printable UTF-8.
 func tryDecodeHex(s string) (string, bool) {
 	trimmed := strings.TrimSpace(s)
 	if strings.HasPrefix(trimmed, "0x") || strings.HasPrefix(trimmed, "0X") {
 		trimmed = trimmed[2:]
 	}
-	if len(trimmed) < 16 || len(trimmed)%2 != 0 {
+	if len(trimmed) < 16 || len(trimmed)%2 != 0 || len(trimmed)/2 > maxDecodedVariant {
 		return "", false
 	}
 	raw, err := hex.DecodeString(trimmed)
@@ -224,6 +258,8 @@ func tryDecodeHex(s string) (string, bool) {
 	return "", false
 }
 
+// isMostlyPrintableUTF8 reports whether b is valid non-empty UTF-8 where at
+// least 85% of runes are printable ASCII/Unicode or tab/newline whitespace.
 func isMostlyPrintableUTF8(b []byte) bool {
 	if !utf8.Valid(b) {
 		return false

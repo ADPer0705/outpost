@@ -15,6 +15,12 @@ import (
 	"github.com/ADPer0705/outpost/internal/core"
 )
 
+// =============================================================================
+// Tables & patterns
+// =============================================================================
+
+// Parameter classification tables, network prefixes, and SQL/shell inspection
+// signatures enforced by [ArgInspector].
 var (
 	pathParamKeys = map[string]struct{}{
 		"path": {}, "file": {}, "filepath": {}, "filename": {}, "dir": {},
@@ -29,13 +35,15 @@ var (
 		"sql": {}, "query": {}, "statement": {}, "sql_query": {},
 	}
 	execArgKeys = map[string]struct{}{
-		"cmd": {}, "command": {}, "shell_cmd": {}, "script": {}, "code": {}, "eval": {},
+		"cmd": {}, "command": {}, "shell_cmd": {},
+		"script": {}, "code": {}, "eval": {},
 	}
 	freeformTextKeys = map[string]struct{}{
 		"content": {}, "contents": {}, "body": {}, "text": {}, "message": {},
-		"description": {}, "markdown": {}, "note": {}, "notes": {}, "comment": {},
-		"patch": {}, "diff": {}, "html": {}, "json": {}, "data": {},
-		"query": {}, "q": {}, "prompt": {}, "title": {}, "summary": {},
+		"description": {}, "markdown": {}, "note": {}, "notes": {},
+		"comment": {}, "patch": {}, "diff": {}, "html": {}, "json": {},
+		"data": {}, "query": {}, "q": {}, "prompt": {}, "title": {},
+		"summary": {},
 	}
 	sensitivePathFragments = []string{
 		"/.ssh", "/.gnupg", "/.aws", "/.kube", "/.env",
@@ -46,19 +54,33 @@ var (
 	cgnatPrefix    = netip.MustParsePrefix("100.64.0.0/10")
 	metadataPrefix = netip.MustParsePrefix("169.254.0.0/16")
 
-	disallowedURISchemes = []string{"file:", "data:", "gopher:", "dict:", "javascript:", "vbscript:", "php:", "expect:"}
+	disallowedURISchemes = []string{
+		"file:", "data:", "gopher:", "dict:",
+		"javascript:", "vbscript:", "php:", "expect:",
+	}
 	shellDangerousTokens = []string{"$(", "${", "&&", "||", "`", "<(", ">("}
 
-	sqlDangerousRe = regexp.MustCompile(`\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|MERGE|GRANT|REVOKE|EXEC|EXECUTE|CALL|DO|PREPARE|DEALLOCATE|ATTACH|PRAGMA|VACUUM|COPY|LOAD_FILE|LOAD_EXTENSION|LO_IMPORT|LO_EXPORT|LO_GET|LO_PUT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|DBLINK|DBLINK_CONNECT|READ_CSV|READ_CSV_AUTO|READ_TEXT|READ_PARQUET)\b|\bINTO\s+(OUTFILE|DUMPFILE)\b`)
+	sqlDangerousRe = regexp.MustCompile(
+		`\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|MERGE|` +
+			`GRANT|REVOKE|EXEC|EXECUTE|CALL|DO|PREPARE|DEALLOCATE|ATTACH|` +
+			`PRAGMA|VACUUM|COPY|LOAD_FILE|LOAD_EXTENSION|LO_IMPORT|LO_EXPORT|` +
+			`LO_GET|LO_PUT|PG_READ_FILE|PG_READ_BINARY_FILE|PG_LS_DIR|DBLINK|` +
+			`DBLINK_CONNECT|READ_CSV|READ_CSV_AUTO|READ_TEXT|READ_PARQUET)\b|` +
+			`\bINTO\s+(OUTFILE|DUMPFILE)\b`,
+	)
 )
+
+// =============================================================================
+// ArgInspector
+// =============================================================================
 
 // ArgInspector recursively unwraps tool call arguments and blocks path
 // traversal, sandbox escapes, SSRF/metadata URIs, DDL/DML SQL in read tools,
 // and shell metacharacter injection.
 //
-// In the proxy, ArgInspector implements `interceptor.Interceptor` on the forward
-// (request) pass of `interceptor.Pipeline` (`internal/daemon`) after policy
-// authorization and before `internal/taint` and `internal/session`.
+// In the proxy, ArgInspector implements `interceptor.Interceptor` on the
+// forward (request) pass of `interceptor.Pipeline` (`internal/daemon`) after
+// policy authorization and before `internal/taint` and `internal/session`.
 //
 // ArgInspector is stateless and safe for concurrent use; it reads upstream
 // sandbox and loopback settings dynamically per request via `getConfig()`.
@@ -79,6 +101,8 @@ func NewArgInspector(getConfig func() *config.Config) *ArgInspector {
 	return &ArgInspector{getConfig: getConfig}
 }
 
+// upstreamConfig looks up name in the live proxy configuration, returning the
+// zero config and false when unavailable.
 func (a *ArgInspector) upstreamConfig(name string) (config.UpstreamConfig, bool) {
 	if a == nil || a.getConfig == nil {
 		return config.UpstreamConfig{}, false
@@ -133,7 +157,8 @@ func (a *ArgInspector) OnRequest(_ context.Context, call *core.CallContext) core
 
 			urlCtx := isURLContext(lowKey, v)
 			if urlCtx {
-				if reason := checkURLSafety(v, isURLParam(lowKey), uCfg.AllowLoopback); reason != "" {
+				reason := checkURLSafety(v, isURLParam(lowKey), uCfg.AllowLoopback)
+				if reason != "" {
 					return denyArg(fmt.Sprintf("%s in %s", reason, leaf.JSONPath))
 				}
 			}
@@ -160,11 +185,16 @@ func (a *ArgInspector) OnRequest(_ context.Context, call *core.CallContext) core
 // response inspection is handled by `internal/sanitizer`, `internal/dlp`,
 // `internal/session`, and `internal/taint` on the reverse pipeline pass.
 //
-// This method satisfies `interceptor.Interceptor` without inspecting resp or call.
-func (a *ArgInspector) OnResponse(_ context.Context, _ *core.CallContext, _ *core.JSONRPCMessage) core.Decision {
+// This method satisfies `interceptor.Interceptor` without inspecting resp or
+// call.
+func (a *ArgInspector) OnResponse(
+	_ context.Context, _ *core.CallContext, _ *core.JSONRPCMessage,
+) core.Decision {
 	return core.Decision{Action: core.ActionAllow}
 }
 
+// denyArg wraps reason into an [core.ActionDeny] decision with
+// [core.ErrCodeArgInspection].
 func denyArg(reason string) core.Decision {
 	return core.Decision{
 		Action: core.ActionDeny,
@@ -173,6 +203,12 @@ func denyArg(reason string) core.Decision {
 	}
 }
 
+// =============================================================================
+// Path safety
+// =============================================================================
+
+// isPathParam reports whether a lowercased argument key identifies a filesystem
+// path parameter.
 func isPathParam(lowKey string) bool {
 	if _, ok := pathParamKeys[lowKey]; ok {
 		return true
@@ -183,6 +219,8 @@ func isPathParam(lowKey string) bool {
 		strings.HasSuffix(lowKey, "_directory")
 }
 
+// isPathContext reports whether key/value v should undergo path traversal,
+// sensitive-fragment, and sandbox bind-root checks.
 func isPathContext(lowKey, v string) bool {
 	if isPathParam(lowKey) {
 		return true
@@ -198,7 +236,12 @@ func isPathContext(lowKey, v string) bool {
 		strings.HasSuffix(norm, "/..")
 }
 
-func checkPathSafety(v string, tier core.BlastRadius, uCfg config.UpstreamConfig, hasUCfg bool) string {
+// checkPathSafety blocks `file://` URIs, explicit `..` traversal segments,
+// sensitive files/directories (including symlink targets), and paths outside
+// configured sandbox bind roots.
+func checkPathSafety(
+	v string, tier core.BlastRadius, uCfg config.UpstreamConfig, hasUCfg bool,
+) string {
 	trimmed := strings.TrimSpace(v)
 	low := strings.ToLower(trimmed)
 	if strings.HasPrefix(low, "file://") {
@@ -215,16 +258,22 @@ func checkPathSafety(v string, tier core.BlastRadius, uCfg config.UpstreamConfig
 
 	expanded := config.ExpandPath(normSep)
 	cleaned := filepath.Clean(expanded)
-	slashClean := "/" + strings.TrimPrefix(strings.ToLower(filepath.ToSlash(cleaned)), "/")
-	for _, frag := range sensitivePathFragments {
-		if strings.Contains(slashClean, frag) {
-			return fmt.Sprintf("access to sensitive path %q blocked", frag)
+	if reason := hasSensitiveFragment(cleaned); reason != "" {
+		return reason
+	}
+
+	var resolved string
+	if filepath.IsAbs(cleaned) {
+		resolved = resolvePathSymlinks(cleaned)
+		if resolved != cleaned {
+			if reason := hasSensitiveFragment(resolved); reason != "" {
+				return reason
+			}
 		}
 	}
 
-	if hasUCfg && uCfg.Sandbox.Enabled && filepath.IsAbs(cleaned) && (len(uCfg.Sandbox.ROBinds) > 0 || len(uCfg.Sandbox.RWBinds) > 0) {
-		resolved := resolvePathSymlinks(cleaned)
-
+	hasBinds := len(uCfg.Sandbox.ROBinds) > 0 || len(uCfg.Sandbox.RWBinds) > 0
+	if hasUCfg && uCfg.Sandbox.Enabled && filepath.IsAbs(cleaned) && hasBinds {
 		allowedRoots := make([]string, 0, len(uCfg.Sandbox.RWBinds)+len(uCfg.Sandbox.ROBinds)+1)
 		allowedRoots = append(allowedRoots, "/tmp")
 		for _, rw := range uCfg.Sandbox.RWBinds {
@@ -243,6 +292,20 @@ func checkPathSafety(v string, tier core.BlastRadius, uCfg config.UpstreamConfig
 	return ""
 }
 
+// hasSensitiveFragment checks cleaned against [sensitivePathFragments] across
+// both absolute and relative paths.
+func hasSensitiveFragment(cleaned string) string {
+	slashClean := "/" + strings.TrimPrefix(strings.ToLower(filepath.ToSlash(cleaned)), "/")
+	for _, frag := range sensitivePathFragments {
+		if strings.Contains(slashClean, frag) {
+			return fmt.Sprintf("access to sensitive path %q blocked", frag)
+		}
+	}
+	return ""
+}
+
+// resolvePathSymlinks resolves symlinks along cleaned, walking up to the
+// deepest existing ancestor when the leaf does not yet exist on disk.
 func resolvePathSymlinks(cleaned string) string {
 	cur := cleaned
 	var suffix []string
@@ -263,6 +326,7 @@ func resolvePathSymlinks(cleaned string) string {
 	return cleaned
 }
 
+// underAnyRoot reports whether target falls inside any resolved directory root.
 func underAnyRoot(target string, roots []string) bool {
 	target = filepath.Clean(target)
 	for _, root := range roots {
@@ -270,13 +334,19 @@ func underAnyRoot(target string, roots []string) bool {
 		if real, err := filepath.EvalSymlinks(r); err == nil {
 			r = real
 		}
-		if target == r || (r == string(os.PathSeparator) && strings.HasPrefix(target, r)) || strings.HasPrefix(target, r+string(os.PathSeparator)) {
+		isSepRoot := r == string(os.PathSeparator) && strings.HasPrefix(target, r)
+		if target == r || isSepRoot || strings.HasPrefix(target, r+string(os.PathSeparator)) {
 			return true
 		}
 	}
 	return false
 }
 
+// =============================================================================
+// URL & SSRF safety
+// =============================================================================
+
+// isURLParam reports whether lowKey names a URL or network endpoint parameter.
 func isURLParam(lowKey string) bool {
 	if _, ok := urlParamKeys[lowKey]; ok {
 		return true
@@ -287,6 +357,8 @@ func isURLParam(lowKey string) bool {
 		strings.HasSuffix(lowKey, "_webhook")
 }
 
+// isURLContext reports whether argument key/value v should be validated for
+// URI schemes and SSRF destinations.
 func isURLContext(lowKey, v string) bool {
 	if isURLParam(lowKey) {
 		return true
@@ -299,6 +371,9 @@ func isURLContext(lowKey, v string) bool {
 		strings.HasPrefix(low, "vbscript:")
 }
 
+// checkURLSafety validates HTTP(S) schemes and rejects cloud metadata targets,
+// private/link-local/CGNAT/multicast/unspecified IPs, legacy IPv4 encodings,
+// and loopback destinations unless allowLoopback is true.
 func checkURLSafety(v string, isExplicitURLKey, allowLoopback bool) string {
 	trimmed := strings.TrimSpace(v)
 	if trimmed == "" {
@@ -345,12 +420,19 @@ func checkURLSafety(v string, isExplicitURLKey, allowLoopback bool) string {
 	return ""
 }
 
+// checkIPAddr enforces SSRF IP restrictions after stripping any IPv6 zone ID
+// and unmapping IPv4-mapped IPv6 addresses.
 func checkIPAddr(ip netip.Addr, host string, allowLoopback bool) string {
-	ip = ip.Unmap()
+	ip = ip.WithZone("").Unmap()
 	if !ip.IsValid() {
 		return fmt.Sprintf("invalid IP URI target %q blocked", host)
 	}
-	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || metadataPrefix.Contains(ip) {
+	isSpecial := ip.IsUnspecified() ||
+		ip.IsMulticast() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		metadataPrefix.Contains(ip)
+	if isSpecial {
 		return fmt.Sprintf("private/link-local IP URI target %q blocked", host)
 	}
 	if ip.IsLoopback() {
@@ -365,6 +447,8 @@ func checkIPAddr(ip netip.Addr, host string, allowLoopback bool) string {
 	return ""
 }
 
+// parseLegacyIPv4 parses historical `inet_aton` hex, octal, decimal, and
+// 1-to-3-part shorthand IPv4 hostnames into a canonical IPv4 [netip.Addr].
 func parseLegacyIPv4(host string) (netip.Addr, bool) {
 	parts := strings.Split(host, ".")
 	if len(parts) < 1 || len(parts) > 4 {
@@ -416,11 +500,18 @@ func parseLegacyIPv4(host string) (netip.Addr, bool) {
 	return netip.AddrFrom4(addr), true
 }
 
+// =============================================================================
+// Read-only SQL inspection
+// =============================================================================
+
+// isSQLParam reports whether lowKey explicitly names a SQL statement field.
 func isSQLParam(lowKey string) bool {
 	_, ok := sqlParamKeys[lowKey]
 	return ok
 }
 
+// isSQLContext reports whether key lowKey or toolName requires read-only SQL
+// enforcement on [core.Tier0Read] calls.
 func isSQLContext(lowKey, toolName string) bool {
 	if isSQLParam(lowKey) {
 		return true
@@ -432,6 +523,8 @@ func isSQLContext(lowKey, toolName string) bool {
 		strings.HasPrefix(lowTool, "select_")
 }
 
+// checkReadOnlySQL blocks unclosed SQL comments, stacked statements, and
+// write/DDL/exfiltration keywords on [core.Tier0Read] database tools.
 func checkReadOnlySQL(v string) string {
 	cleaned, closed := stripSQLComments(v)
 	if !closed {
@@ -589,6 +682,8 @@ func stripSQLComments(v string) (string, bool) {
 	return b.String(), true
 }
 
+// parseDollarTag parses a PostgreSQL dollar-quoting delimiter (`$$` or `$tag$`)
+// at the start of s.
 func parseDollarTag(s string) (string, bool) {
 	if len(s) < 2 || s[0] != '$' {
 		return "", false
@@ -598,13 +693,21 @@ func parseDollarTag(s string) (string, bool) {
 		if ch == '$' {
 			return s[:i+1], true
 		}
-		if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_' || (i > 1 && ch >= '0' && ch <= '9')) {
+		isAlpha := (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_'
+		isDigit := i > 1 && ch >= '0' && ch <= '9'
+		if !isAlpha && !isDigit {
 			return "", false
 		}
 	}
 	return "", false
 }
 
+// =============================================================================
+// Shell metacharacter inspection
+// =============================================================================
+
+// shouldCheckShellMetachars reports whether shell injection metacharacters
+// should be blocked for parameter lowKey at tier.
 func shouldCheckShellMetachars(lowKey string, tier core.BlastRadius) bool {
 	if tier.Rank() >= core.Tier2Exec.Rank() {
 		if _, isExplicitCode := execArgKeys[lowKey]; isExplicitCode {
@@ -612,13 +715,15 @@ func shouldCheckShellMetachars(lowKey string, tier core.BlastRadius) bool {
 		}
 	}
 	// Free-form document/prose/code-writing payload fields legitimately contain
-	// punctuation such as `;`, `|`, `||`, or backticks (e.g. Go/Markdown files).
+	// punctuation such as `;`, `|`, `||`, or backticks (e.g. Go/Markdown).
 	if _, isFreeform := freeformTextKeys[lowKey]; isFreeform {
 		return false
 	}
 	return true
 }
 
+// checkShellMetachars scans v for command substitution, chaining,
+// redirection, newline injection, or unescaped `&` (outside URLs).
 func checkShellMetachars(v string, allowAmpersand bool) string {
 	for _, token := range shellDangerousTokens {
 		if strings.Contains(v, token) {
