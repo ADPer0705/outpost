@@ -21,3 +21,8 @@ audit.jsonl
 /site/.astro/
 /.hallmark/
 
+# Embedded Web UI build artifacts
+/web/node_modules/
+/web/dist/*
+!/web/dist/.keep
+

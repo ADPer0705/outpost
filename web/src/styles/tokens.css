@@ -1,0 +1,142 @@
+/* Hallmark · v2.0.0 · shape: app screen · genre: modern-minimal · theme: dusk (dealt 2/3) · posture: committed · surface: slate · nav: topbar · footer: none */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V4 · weakest: V, app-screen chrome uses a topbar; led with the 3-line HITL triage inbox and ruled telemetry over generic dashboard cards */
+
+:root {
+  /* Bone Light Mode */
+  --color-paper: oklch(96.5% 0.006 75);
+  --color-paper-2: oklch(93.5% 0.008 75);
+  --color-paper-3: oklch(99% 0.003 75);
+  --color-ink: oklch(21% 0.018 268);
+  --color-ink-2: oklch(34% 0.018 266);
+  --color-muted: oklch(48% 0.016 265);
+  --color-rule: oklch(87% 0.009 75);
+
+  --color-accent: oklch(48% 0.14 274);
+  --color-accent-hover: oklch(43% 0.15 274);
+  --color-accent-ink: oklch(98% 0.005 274);
+  --color-accent-surface: oklch(92% 0.028 274);
+  --color-focus: oklch(50% 0.16 274);
+
+  --color-ok: oklch(46% 0.13 158);
+  --color-ok-surface: oklch(92% 0.032 158);
+  --color-warn: oklch(54% 0.14 62);
+  --color-warn-surface: oklch(92% 0.038 62);
+  --color-danger: oklch(50% 0.18 24);
+  --color-danger-surface: oklch(92% 0.036 24);
+  --color-mutate: oklch(48% 0.15 305);
+  --color-mutate-surface: oklch(92% 0.032 305);
+
+  --color-backdrop: oklch(18% 0.014 268 / 0.42);
+  --color-shadow: oklch(20% 0.016 268 / 0.14);
+  --shadow-elev: 0 12px 32px -8px var(--color-shadow);
+
+  /* Typography */
+  --font-display: 'Wix Madefor Display', sans-serif;
+  --font-sans: 'Wix Madefor Text', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.9375rem;
+  --text-md: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 1.875rem;
+
+  /* Spacing (4px rhythm) */
+  --space-3xs: 0.25rem;
+  --space-2xs: 0.5rem;
+  --space-xs: 0.75rem;
+  --space-sm: 1rem;
+  --space-md: 1.5rem;
+  --space-lg: 2rem;
+  --space-xl: 3rem;
+  --space-2xl: 4rem;
+  --space-3xl: 6rem;
+  --space-4xl: 8rem;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Layout & Chrome */
+  --topbar-height: 3.5rem;
+  --banner-height: 2.75rem;
+  --container-max: 90rem;
+  --border-width: 1px;
+
+  /* Z-index layers */
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-sticky-nav: 30;
+  --z-drawer: 40;
+  --z-dialog: 50;
+
+  /* Motion */
+  --dur-micro: 120ms;
+  --dur-short: 200ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root[data-mode='dark'] {
+  /* Dusk Dark Mode */
+  --color-paper: oklch(17.5% 0.014 268);
+  --color-paper-2: oklch(21% 0.016 268);
+  --color-paper-3: oklch(25% 0.017 268);
+  --color-ink: oklch(95% 0.006 75);
+  --color-ink-2: oklch(84% 0.010 262);
+  --color-muted: oklch(68% 0.016 262);
+  --color-rule: oklch(30% 0.016 266);
+
+  --color-accent: oklch(77% 0.10 274);
+  --color-accent-hover: oklch(82% 0.09 274);
+  --color-accent-ink: oklch(19% 0.035 274);
+  --color-accent-surface: oklch(27% 0.038 274);
+  --color-focus: oklch(80% 0.12 274);
+
+  --color-ok: oklch(74% 0.12 158);
+  --color-ok-surface: oklch(26% 0.036 158);
+  --color-warn: oklch(83% 0.10 62);
+  --color-warn-surface: oklch(27% 0.038 62);
+  --color-danger: oklch(70% 0.16 24);
+  --color-danger-surface: oklch(26% 0.044 24);
+  --color-mutate: oklch(74% 0.13 305);
+  --color-mutate-surface: oklch(27% 0.042 305);
+
+  --color-backdrop: oklch(10% 0.016 268 / 0.65);
+  --color-shadow: oklch(8% 0.02 268 / 0.55);
+  --shadow-elev: 0 16px 40px -12px var(--color-shadow);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode='light']) {
+    --color-paper: oklch(17.5% 0.014 268);
+    --color-paper-2: oklch(21% 0.016 268);
+    --color-paper-3: oklch(25% 0.017 268);
+    --color-ink: oklch(95% 0.006 75);
+    --color-ink-2: oklch(84% 0.010 262);
+    --color-muted: oklch(68% 0.016 262);
+    --color-rule: oklch(30% 0.016 266);
+
+    --color-accent: oklch(77% 0.10 274);
+    --color-accent-hover: oklch(82% 0.09 274);
+    --color-accent-ink: oklch(19% 0.035 274);
+    --color-accent-surface: oklch(27% 0.038 274);
+    --color-focus: oklch(80% 0.12 274);
+
+    --color-ok: oklch(74% 0.12 158);
+    --color-ok-surface: oklch(26% 0.036 158);
+    --color-warn: oklch(83% 0.10 62);
+    --color-warn-surface: oklch(27% 0.038 62);
+    --color-danger: oklch(70% 0.16 24);
+    --color-danger-surface: oklch(26% 0.044 24);
+    --color-mutate: oklch(74% 0.13 305);
+    --color-mutate-surface: oklch(27% 0.042 305);
+
+    --color-backdrop: oklch(10% 0.016 268 / 0.65);
+    --color-shadow: oklch(8% 0.02 268 / 0.55);
+    --shadow-elev: 0 16px 40px -12px var(--color-shadow);
+  }
+}
