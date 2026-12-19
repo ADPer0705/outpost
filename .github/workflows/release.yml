@@ -20,14 +20,19 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
       - name: Vet and run unit tests
         run: |
           go vet ./...
           go test -race $(go list ./... | grep -v '/test/e2e$')
-          cargo test --manifest-path detector/Cargo.toml
+          npm --prefix web ci
+          npm --prefix web run typecheck
 
       - name: Build release tarball
         run: |

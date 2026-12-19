@@ -57,7 +57,7 @@ esac
 case "$ARCH" in
   x86_64|amd64) ARCH_TAG="amd64" ;;
   *)
-    echo "error: unsupported architecture '$ARCH' (only linux/amd64 prebuilt releases are published; build from source with: make build && make build-detector && make install)" >&2
+    echo "error: unsupported architecture '$ARCH' (only linux/amd64 prebuilt releases are published; build from source with: make build && make install)" >&2
     exit 1
     ;;
 esac
@@ -98,18 +98,16 @@ printf '%s\n' "$EXPECTED" | (cd "$WORK_DIR" && sha256sum -c -)
 echo "Extracting release archive..."
 tar -C "$WORK_DIR" -xzf "${WORK_DIR}/${ASSET}"
 
-if [ ! -f "${WORK_DIR}/outpost" ] || [ ! -f "${WORK_DIR}/outpost-detector" ]; then
-  echo "error: release archive missing outpost or outpost-detector binary" >&2
+if [ ! -f "${WORK_DIR}/outpost" ]; then
+  echo "error: release archive missing outpost binary" >&2
   exit 1
 fi
 
 mkdir -p "$INSTALL_DIR"
 install -m 0755 "${WORK_DIR}/outpost" "${INSTALL_DIR}/outpost"
-install -m 0755 "${WORK_DIR}/outpost-detector" "${INSTALL_DIR}/outpost-detector"
 
 echo "Installed:"
 echo "  ${INSTALL_DIR}/outpost"
-echo "  ${INSTALL_DIR}/outpost-detector"
 
 INSTALLED_UNIT=0
 if [ "$WITH_SYSTEMD" -eq 1 ]; then
@@ -132,7 +130,7 @@ echo
 echo "Next steps:"
 echo "  1. Ensure ${INSTALL_DIR} is on your PATH"
 echo "  2. Initialize config, vault, and audit keys:  outpost init"
-echo "  3. Pull ONNX prompt-injection model weights:    outpost models pull --variant int8"
+echo "  3. Pull prompt-injection detector weights:     outpost model pull"
 echo "  4. Verify host sandbox and detector readiness:  outpost doctor"
 if [ "$INSTALLED_UNIT" -eq 1 ]; then
   echo "  5. Enable user service:                         systemctl --user enable --now outpost.service"

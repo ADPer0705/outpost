@@ -1,6 +1,6 @@
 # Outpost
 
-**Current version: `2.1.0`**
+**Current version: `2.2.0`**
 
 Outpost is a zero-trust MCP security gateway and proxy. It exposes tools from any number of
 local and remote upstream MCP servers behind one hardened Streamable HTTP endpoint, compiles
@@ -9,15 +9,15 @@ inspects arguments and cross-turn data flows, isolates stdio servers with Linux 
 seccomp + Landlock + allowlisted egress proxies, brokers credentials without bearer
 passthrough, and writes a tamper-evident Ed25519 hash-chained audit trail.
 
-It builds as a single Go binary (`outpost`) with an optional Rust ONNX sidecar
-(`outpost-detector`) for neural prompt-injection scoring and semantic paraphrase taint
-embeddings.
+It builds as a single pure-Go binary (`outpost`, `CGO_ENABLED=0`) with an in-process
+Model2Vec (`potion-base-8M`) semantic engine for prompt-injection scoring and paraphrase
+taint embeddings.
 
 ## What it does
 
 - **Multiplexing & namespacing:** Aggregates tools from `stdio` and `streamable_http`
   upstreams as `<upstream>__<tool>` behind `POST /mcp`.
-- **Pre-boot static auditing:** `outpost preflight` flags plaintext secrets, unsandboxed
+- **Pre-boot static auditing:** `outpost doctor` flags plaintext secrets, unsandboxed
   stdio servers, toxic shell + unrestricted network combinations, broad `rw_binds`, and
   allow-default policies (`security.strict_audit_boot: true` blocks unsafe startup).
 - **Discovery sanitization, adversarial tiering & TOFU pinning:** Strips invisible Unicode
@@ -36,7 +36,7 @@ embeddings.
   embeddings across turns (`-32012`), paired with a monotonic `CLEAN -> ELEVATED -> QUARANTINE`
   information-flow-control (IFC) risk state machine.
 - **Human-in-the-loop (HITL) circuit breaker:** Pauses `ActionSuspend` calls (`ask`, Lethal
-  Trifecta, elevated sessions, semantic similarity) for live `outpost approve|deny` over
+  Trifecta, elevated sessions, semantic similarity) for live `outpost approval allow|deny` over
   `admin.sock`, with replay-protected RFC 6238 TOTP required on `TIER_3_DESTRUCTIVE` calls
   (`-32013`).
 - **Outbound DLP & secret brokering:** Enforces response size limits (`-32004`), redacts Vault
@@ -47,8 +47,8 @@ embeddings.
 - **Kernel sandbox & server-RPC isolation:** Combines `bwrap` namespaces, seccomp-bpf syscall
   filtering, Landlock VFS confinement, `RLIMIT_CORE=0`/memory/FD caps, and `--unshare-net` UDS
   egress proxies; rejects all unsolicited upstream-initiated RPCs (`-32015`).
-- **Tamper-evident audit & OTLP:** Appends hash-chained Ed25519-signed JSONL events (`outpost
-  audit verify`) and exports best-effort W3C `traceparent` spans over OTLP/HTTP.
+- **Tamper-evident audit:** Appends hash-chained Ed25519-signed JSONL events (`outpost
+  audit verify`) with live tail streaming (`outpost audit tail -f`).
 
 ### Scope of this release
 
@@ -70,7 +70,6 @@ client methods with `-32601`.
 | --- | --- |
 | Linux | required for Bubblewrap, Landlock, seccomp, and Unix control sockets |
 | Go 1.26+ | required to build `outpost` |
-| Rust 1.85+ (edition 2024) | optional; only needed to build `outpost-detector` (`make build-detector`) |
 | Bubblewrap (`bwrap`) | required for upstreams with `sandbox.enabled: true` |
 | `curl` | for CLI examples below |
 
@@ -78,7 +77,7 @@ client methods with `-32601`.
 
 ### Recommended: GitHub Release installer (complete setup)
 
-Installs both `outpost` and `outpost-detector` into `~/.local/bin` with SHA-256 verification:
+Installs `outpost` into `~/.local/bin` with SHA-256 verification:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/deploy/install.sh | sh
@@ -90,24 +89,21 @@ Pass `--with-systemd` to also install the user service unit (`outpost.service`):
 curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/deploy/install.sh | sh -s -- --with-systemd
 ```
 
-### Build from source (requires Go 1.26+ and Rust 1.85+)
+### Build from source (requires Go 1.26+ and Node.js 22+ for the embedded Web UI)
 
 ```bash
 git clone https://github.com/ADPer0705/outpost
 cd outpost
-make build-detector   # builds Rust ONNX worker -> detector/target/release/outpost-detector
-make install          # builds outpost and installs both outpost and outpost-detector to ~/.local/bin/
+make install          # builds pure-Go outpost and installs to ~/.local/bin/
 ```
 
 Individual developer targets:
 
 ```bash
 make build            # writes ./outpost with version metadata
-make build-detector   # Rust ONNX worker -> detector/target/release/outpost-detector
 make test             # go test -race -v ./...
-make test-detector    # cargo test --manifest-path detector/Cargo.toml
 make vet              # go vet ./...
-make release-tarball  # builds dist/outpost-v2.1.0-linux-amd64.tar.gz + dist/SHA256SUMS
+make release-tarball  # builds dist/outpost-v2.2.0-linux-amd64.tar.gz + dist/SHA256SUMS
 make service-install  # installs a systemd user unit
 ```
 
@@ -115,15 +111,19 @@ make service-install  # installs a systemd user unit
 
 ```bash
 outpost init
-outpost doctor
-outpost preflight --strict
-outpost client add me        # prints a bearer token once — save it
+outpost doctor --strict
+outpost upstream add fs --rw-bind /tmp/workspace -- \
+  npx -y @modelcontextprotocol/server-filesystem /tmp/workspace
+outpost policy rule add dev-standard --upstream fs --tool 'read_*' --tool 'list_*' --action allow
+outpost client add me --policy dev-standard   # prints a bearer token once — save it
 outpost serve
 ```
 
-`init` creates `~/.config/outpost/outpost.yaml`, a `0600` master key, an empty AES-256-GCM vault,
-and an Ed25519 audit signing keypair, plus `~/.local/share/outpost/` for `audit.jsonl` and
-`tofu.json`.
+`init` creates `~/.config/outpost/outpost.yaml` (with no upstreams enabled by default), a
+`0600` master key, an empty AES-256-GCM vault, and an Ed25519 audit signing keypair, plus
+`~/.local/share/outpost/` for `audit.jsonl` and `tofu.json`. See
+[internal/config/outpost.example.yaml](internal/config/outpost.example.yaml) for a full YAML
+reference (`--allow-domain registry.npmjs.org` if an `npx` upstream needs npm registry egress).
 
 In another terminal:
 
@@ -139,9 +139,10 @@ curl -sS -D- "$MCP" -H "Authorization: Bearer $TOKEN" \
 curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" -H "Mcp-Session-Id: <sid>" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 
+# Replace <upstream>__<tool> with a tool from an upstream configured in outpost.yaml:
 curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" -H "Mcp-Session-Id: <sid>" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call",
-       "params":{"name":"example-fs__list_directory","arguments":{"path":"/tmp"}}}'
+       "params":{"name":"<upstream>__<tool>","arguments":{}}}'
 ```
 
 Inspect and verify the signed audit log:
@@ -171,7 +172,7 @@ outpost audit verify
    │     gates:    hitl (TOTP) · supervisor · sandbox · broker · vault   │
    └───────────────────────────────────────┬─────────────────────────────┘
                                            │
-               outpost-detector (ONNX) · signed audit.jsonl · OTLP · admin.sock
+               potion-base-8M (in-process) · signed audit.jsonl · admin.sock
 ```
 
 - **Acyclic package layout:** `cmd/outpost` is the single Go entry point; `internal/{core,config,secrets,version}` depend on no other internal packages; `internal/daemon` is the composition root that wires the full pipeline and control plane (`internal/control`).
@@ -190,7 +191,7 @@ Full reference: [openwiki/guides/configuration.md](openwiki/guides/configuration
 | `sandbox` | `enabled`, `ro_binds`, `rw_binds`, `network`, `allowed_domains`, `memory_max_mb`, `max_open_files`, `seccomp`, `landlock` |
 | `lifecycle` | `mode`, `idle_timeout`, `max_restarts`, `restart_window` |
 | `policies.<profile>` | `default`, `rules[].upstream`, `rules[].tools`, `rules[].action` (`allow`\|`deny`\|`ask`), `rules[].max_tier` |
-| `observability` | `audit_log`, `otel_endpoint` |
+| `observability` | `audit_log` |
 | `security` | `strict_audit_boot`, `tofu`, `dlp`, `taint`, `detector`, `hitl`, `rate_limit`, `audit_sign` |
 
 Notes that matter:
@@ -204,25 +205,25 @@ Notes that matter:
 
 Global flags: `--config/-c`, `--socket/-s`, `--json`.
 
-| Command | Purpose |
-| --- | --- |
-| `outpost init [--force]` | create config, master key, vault, and Ed25519 audit keypair |
-| `outpost doctor` | verify `bwrap`, user namespaces, Landlock ABI, permissions, and vault |
-| `outpost preflight [--strict] [--mcp-json PATH]` | static security audit of `outpost.yaml` / `mcp.json` |
-| `outpost serve` | start the MCP firewall daemon and Unix control socket |
-| `outpost status` | live daemon and upstream health via control socket |
-| `outpost upstream ls\|start\|stop\|restart NAME` | manage running upstream transports |
-| `outpost client add\|ls\|rm` | register agents and mint SHA-256 hashed bearer tokens |
-| `outpost secret set\|ls\|rm` | manage encrypted vault entries |
-| `outpost policy check CLIENT UPSTREAM TOOL` | dry-run client tool policy evaluation |
-| `outpost tofu ls\|trust\|revoke\|reset` | inspect and approve/quarantine TOFU tool pins |
-| `outpost approvals ls` / `approve ID [--otp CODE]` / `deny ID` | inspect and resolve suspended HITL requests |
-| `outpost totp init` | provision a vault-backed RFC 6238 TOTP secret for `TIER_3` approvals |
-| `outpost session ls\|reset ID` | inspect or reset session risk scores and taint buffers |
-| `outpost models ls\|pull [MODEL] [--variant]` | download and SHA-256 verify pinned ONNX detector models |
-| `outpost audit tail [-n N] [-f]` / `audit verify` | tail live events or verify Ed25519 hash-chain signatures |
-| `outpost reload` | hot-reload config and vault secrets (`SIGHUP`) |
-| `outpost version` | print semantic version and build commit |
+| Group | Command | Purpose |
+| --- | --- | --- |
+| **Getting Started** | `outpost init [--force]` | create config, master key, vault, and Ed25519 audit keypair |
+| | `outpost doctor [--strict] [--mcp-json PATH] [--only LIST]` | verify `bwrap`, Landlock, permissions, vault, detector, and static config security |
+| **Daemon** | `outpost serve [--ui] [--ui-listen ADDR]` | start the MCP firewall daemon, Unix control socket, and optional Web UI |
+| | `outpost ui [--listen ADDR] [--no-open]` | launch the embedded loopback Web UI (works live or offline) |
+| | `outpost status` | live daemon and upstream health via control socket |
+| | `outpost reload` | hot-reload config and vault secrets (`SIGHUP`) |
+| **Upstreams & Access** | `outpost upstream ls\|show\|add\|set\|rm\|start\|stop\|restart` | configure upstreams safely and control running transports |
+| | `outpost client ls\|add\|rm\|rotate\|set` | register agents, mint/rotate Bearer tokens, and bind policies |
+| | `outpost policy ls\|show\|add\|set\|rm\|rule\|check` | manage authorization policies/rules and dry-run evaluation |
+| | `outpost secret set\|ls\|rm` | manage encrypted vault entries |
+| **Runtime Security** | `outpost approval ls\|allow\|deny\|totp init` | inspect/decide suspended HITL requests and provision TOTP |
+| | `outpost session ls\|reset ID` | inspect or reset session risk scores and taint buffers |
+| | `outpost tofu ls\|trust\|quarantine\|reset` | inspect, trust, quarantine, or reset TOFU tool pins |
+| | `outpost audit tail [-n N] [-f]` / `audit verify` | tail live events or verify Ed25519 hash-chain signatures |
+| **Configuration & Models** | `outpost config path\|show\|edit` | print config path/YAML or perform visudo-style validated edits |
+| | `outpost model ls\|pull` | download and SHA-256 verify pinned detector weights |
+| **Additional** | `outpost version` / `completion` | print build metadata or generate shell completions |
 
 ## Security model
 
@@ -251,7 +252,6 @@ systemctl --user reload outpost.service     # SIGHUP config + vault reload
 
 ```bash
 make build            # ./outpost with ldflags version/commit
-make build-detector   # optional Rust ONNX worker
 make test             # go test -race -v ./...
 make vet && make fmt
 ```
