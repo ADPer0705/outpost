@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
+	"github.com/ADPer0705/outpost/internal/compiler"
 	"github.com/ADPer0705/outpost/internal/core"
 )
 
@@ -141,6 +143,72 @@ func TestClient_RPCsAndValidation(t *testing.T) {
 		return nil
 	}); err == nil {
 		t.Fatal("expected error on nil Client.StreamAudit")
+	}
+	if _, _, err := nilClient.ListTOFUWithStatus(); err == nil {
+		t.Fatal("expected error on nil Client.ListTOFUWithStatus")
+	}
+	if _, err := nilClient.ListTools(); err == nil {
+		t.Fatal("expected error on nil Client.ListTools")
+	}
+}
+
+func TestTOFUPinEnrichedJSONCompatibility(t *testing.T) {
+	// Basic pin omits optional fields when unset.
+	basic := TOFUPin{
+		Upstream:      "fs",
+		Tool:          "read_file",
+		Status:        "trusted",
+		CanonicalHash: "abc",
+	}
+	rawBasic, err := json.Marshal(basic)
+	if err != nil {
+		t.Fatalf("Marshal basic: %v", err)
+	}
+	for _, forbidden := range []string{"pending_hash", "first_seen", "updated_at", "compiler_reasons", "declared_read_only", "declared_destructive"} {
+		if strings.Contains(string(rawBasic), forbidden) {
+			t.Fatalf("expected omitted field %q in %s", forbidden, rawBasic)
+		}
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	ro := true
+	dest := false
+	enriched := TOFUPin{
+		Upstream:            "fs",
+		Tool:                "read_file",
+		Status:              "quarantined",
+		CanonicalHash:       "abc",
+		PendingHash:         "def",
+		FirstSeen:           &now,
+		UpdatedAt:           &now,
+		CompilerReasons:     []string{"exec token"},
+		DeclaredReadOnly:    &ro,
+		DeclaredDestructive: &dest,
+	}
+	extCtrl := &fakeInspectorController{
+		fakeController: &fakeController{tofuPins: []TOFUPin{enriched}},
+		tampered:       true,
+		tools: []compiler.ToolManifest{
+			{Upstream: "fs", Tool: "read_file", Tier: core.Tier0Read, Reasons: []string{"exec token"}},
+		},
+	}
+	_, client, _ := startTestServer(t, extCtrl)
+
+	pins, tampered, err := client.ListTOFUWithStatus()
+	if err != nil || !tampered || len(pins) != 1 {
+		t.Fatalf("ListTOFUWithStatus = (%+v, %v, %v)", pins, tampered, err)
+	}
+	got := pins[0]
+	if got.PendingHash != "def" || got.FirstSeen == nil || !got.FirstSeen.Equal(now) ||
+		got.UpdatedAt == nil || !got.UpdatedAt.Equal(now) ||
+		len(got.CompilerReasons) != 1 || got.CompilerReasons[0] != "exec token" ||
+		got.DeclaredReadOnly == nil || !*got.DeclaredReadOnly ||
+		got.DeclaredDestructive == nil || *got.DeclaredDestructive {
+		t.Fatalf("enriched TOFUPin round-trip mismatch: %+v", got)
+	}
+	tools, err := client.ListTools()
+	if err != nil || len(tools) != 1 || tools[0].Tier != core.Tier0Read {
+		t.Fatalf("ListTools = (%+v, %v)", tools, err)
 	}
 }
 

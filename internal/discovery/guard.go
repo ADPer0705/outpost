@@ -214,6 +214,28 @@ func (g *Guard) LookupTool(upstream, tool string) (multiplexer.ToolMeta, bool) {
 	return meta, true
 }
 
+// LookupManifest returns a defensive copy of the compiled [compiler.ToolManifest]
+// cached for `(upstream, tool)` and whether it was present.
+//
+// Nil-receiver safe (`g == nil || g.registry == nil` returns `(compiler.ToolManifest{}, false)`).
+func (g *Guard) LookupManifest(upstream, tool string) (compiler.ToolManifest, bool) {
+	if g == nil || g.registry == nil {
+		return compiler.ToolManifest{}, false
+	}
+	return g.registry.Get(upstream, tool)
+}
+
+// ListManifests returns defensive copies of all compiled [compiler.ToolManifest]
+// entries sorted deterministically by `(Upstream, Tool)`.
+//
+// Nil-receiver safe (`g == nil || g.registry == nil` returns nil).
+func (g *Guard) ListManifests() []compiler.ToolManifest {
+	if g == nil || g.registry == nil {
+		return nil
+	}
+	return g.registry.List()
+}
+
 // InvalidateUpstream evicts all compiled tool manifests and tracked colliding
 // tool entries cached for upstream.
 //

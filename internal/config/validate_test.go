@@ -479,3 +479,52 @@ func TestConfigValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigValidateUIListen(t *testing.T) {
+	validAddrs := []string{
+		"",
+		"   ",
+		"127.0.0.1:30001",
+		"[::1]:30001",
+		"localhost:30001",
+		"LOCALHOST:30001",
+		"127.0.0.1:0",
+		"[::1]:0",
+		"localhost:0",
+	}
+	for _, addr := range validAddrs {
+		t.Run("accept/"+addr, func(t *testing.T) {
+			cfg := DefaultConfig("/tmp/cfg", "/tmp/data", "/tmp/admin.sock")
+			cfg.Server.UIListen = addr
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("Validate() unexpected error for ui_listen=%q: %v", addr, err)
+			}
+		})
+	}
+
+	invalidCases := []struct {
+		name string
+		addr string
+		want string
+	}{
+		{name: "empty host", addr: ":30001", want: "ui_listen host must be loopback"},
+		{name: "wildcard ipv4", addr: "0.0.0.0:30001", want: "ui_listen host must be loopback"},
+		{name: "wildcard ipv6", addr: "[::]:30001", want: "ui_listen host must be loopback"},
+		{name: "lan ipv4", addr: "192.168.1.10:30001", want: "ui_listen host must be loopback"},
+		{name: "external domain", addr: "evil.com:30001", want: "ui_listen host must be loopback"},
+		{name: "missing port", addr: "127.0.0.1", want: "invalid server.ui_listen"},
+		{name: "port too large", addr: "127.0.0.1:70000", want: "port must be an integer between 0 and 65535"},
+		{name: "negative port", addr: "127.0.0.1:-1", want: "port must be an integer between 0 and 65535"},
+		{name: "non-numeric port", addr: "127.0.0.1:http", want: "port must be an integer between 0 and 65535"},
+	}
+	for _, tc := range invalidCases {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			cfg := DefaultConfig("/tmp/cfg", "/tmp/data", "/tmp/admin.sock")
+			cfg.Server.UIListen = tc.addr
+			err := cfg.Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate() for ui_listen=%q err = %v, want substring %q", tc.addr, err, tc.want)
+			}
+		})
+	}
+}

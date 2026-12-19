@@ -29,6 +29,11 @@ func (c *Config) Validate() error {
 			return err
 		}
 	}
+	if strings.TrimSpace(c.Server.UIListen) != "" {
+		if err := validateLoopbackHostPort("server.ui_listen", c.Server.UIListen); err != nil {
+			return err
+		}
+	}
 	if c.Server.MaxBodyBytes < 0 {
 		return fmt.Errorf("server.max_body_bytes must be >= 0")
 	}
@@ -338,6 +343,23 @@ func validateHostPort(field, raw string) error {
 		return fmt.Errorf("invalid %s %q: port must be an integer between 0 and 65535", field, raw)
 	}
 	return nil
+}
+
+// validateLoopbackHostPort ensures raw is a valid host:port bound strictly to a
+// loopback host (127.0.0.1, ::1, or localhost).
+func validateLoopbackHostPort(field, raw string) error {
+	if err := validateHostPort(field, raw); err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(raw)
+	host = strings.TrimSpace(host)
+	if strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1" {
+		return nil
+	}
+	return fmt.Errorf(
+		"invalid %s %q: ui_listen host must be loopback (127.0.0.1, ::1, or localhost)",
+		field, raw,
+	)
 }
 
 // validateHTTPURL ensures raw parses as an http or https URL with a non-empty

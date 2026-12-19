@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
+	"github.com/ADPer0705/outpost/internal/compiler"
 	"golang.org/x/sys/unix"
 )
 
@@ -65,6 +66,18 @@ type Controller interface {
 	ListSessions() []SessionView
 	// ResetSession clears risk and taint state for session id or key.
 	ResetSession(id string) error
+}
+
+// TOFUInspector is an optional [Controller] extension reporting whether the
+// backing TOFU store detected disk tampering.
+type TOFUInspector interface {
+	TOFUTampered() bool
+}
+
+// ToolInspector is an optional [Controller] extension returning cached
+// compiled tool manifests from discovery.
+type ToolInspector interface {
+	ListTools() []compiler.ToolManifest
 }
 
 // Server exposes [Controller] operations over an HTTP-over-Unix-domain-socket
@@ -116,6 +129,7 @@ func NewServer(socketPath string, ctrl Controller) *Server {
 	mux.HandleFunc("GET /v1/audit/tail", s.handleAuditTail)
 	mux.HandleFunc("GET /v1/tofu", s.handleListTOFU)
 	mux.HandleFunc("POST /v1/tofu/{action}", s.handleTOFUAction)
+	mux.HandleFunc("GET /v1/tools", s.handleListTools)
 	mux.HandleFunc("GET /v1/approvals", s.handleListApprovals)
 	mux.HandleFunc("POST /v1/approvals/{id}/decide", s.handleDecideApproval)
 	mux.HandleFunc("GET /v1/sessions", s.handleListSessions)
@@ -391,11 +405,26 @@ func (s *Server) handleAuditTail(w http.ResponseWriter, r *http.Request) {
 
 // handleListTOFU serves `GET /v1/tofu` with normalized `[]TOFUPin` JSON.
 func (s *Server) handleListTOFU(w http.ResponseWriter, r *http.Request) {
+	if ti, ok := s.ctrl.(TOFUInspector); ok {
+		w.Header().Set("X-Outpost-TOFU-Tampered", strconv.FormatBool(ti.TOFUTampered()))
+	}
 	pins := s.ctrl.ListTOFU()
 	if pins == nil {
 		pins = []TOFUPin{}
 	}
 	writeJSON(w, http.StatusOK, pins)
+}
+
+// handleListTools serves `GET /v1/tools` with normalized `[]compiler.ToolManifest` JSON.
+func (s *Server) handleListTools(w http.ResponseWriter, r *http.Request) {
+	var tools []compiler.ToolManifest
+	if ti, ok := s.ctrl.(ToolInspector); ok {
+		tools = ti.ListTools()
+	}
+	if tools == nil {
+		tools = []compiler.ToolManifest{}
+	}
+	writeJSON(w, http.StatusOK, tools)
 }
 
 // handleTOFUAction serves `POST /v1/tofu/{action}` (`approve`, `revoke`,

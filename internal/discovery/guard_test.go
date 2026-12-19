@@ -451,3 +451,57 @@ func TestGuardSanitizesToolNameQuarantinesCollisionsAndInvalidateAll(t *testing.
 		}
 	})
 }
+
+func TestGuardLookupAndListManifests(t *testing.T) {
+	var nilGuard *Guard
+	if _, ok := nilGuard.LookupManifest("u", "t"); ok {
+		t.Fatal("expected nil Guard.LookupManifest == false")
+	}
+	if got := nilGuard.ListManifests(); got != nil {
+		t.Fatalf("expected nil Guard.ListManifests == nil, got %+v", got)
+	}
+
+	emptyGuard := &Guard{}
+	if _, ok := emptyGuard.LookupManifest("u", "t"); ok {
+		t.Fatal("expected empty Guard.LookupManifest == false")
+	}
+	if got := emptyGuard.ListManifests(); got != nil {
+		t.Fatalf("expected empty Guard.ListManifests == nil, got %+v", got)
+	}
+
+	guard := NewGuard(compiler.NewRegistry(), nil)
+	uCfg := config.UpstreamConfig{Transport: "stdio", Trust: "trusted", Sensitivity: "internal"}
+	guard.InspectDiscoveredTools("srv_b", uCfg, []multiplexer.MCPTool{
+		{Name: "read_data", Description: "Read data", Annotations: json.RawMessage(`{"readOnlyHint":true}`)},
+	})
+	guard.InspectDiscoveredTools("srv_a", uCfg, []multiplexer.MCPTool{
+		{Name: "z_write", Description: "Write file"},
+		{Name: "a_exec", Description: "Run shell command", InputSchema: json.RawMessage(`{"type":"object","properties":{"shell_cmd":{"type":"string"}}}`)},
+	})
+
+	if _, ok := guard.LookupManifest("srv_a", "missing"); ok {
+		t.Fatal("expected LookupManifest miss for missing tool")
+	}
+	m, ok := guard.LookupManifest("srv_a", "a_exec")
+	if !ok || m.Upstream != "srv_a" || m.Tool != "a_exec" || m.Tier != core.Tier2Exec || len(m.Reasons) == 0 {
+		t.Fatalf("unexpected LookupManifest(srv_a, a_exec): (%+v, %v)", m, ok)
+	}
+
+	all := guard.ListManifests()
+	if len(all) != 3 {
+		t.Fatalf("expected 3 manifests, got %d", len(all))
+	}
+	want := []string{"srv_a/a_exec", "srv_a/z_write", "srv_b/read_data"}
+	for i, item := range all {
+		if got := item.Upstream + "/" + item.Tool; got != want[i] {
+			t.Fatalf("ListManifests[%d] = %q, want %q", i, got, want[i])
+		}
+	}
+
+	// Mutating returned manifest must not affect registry.
+	all[0].Reasons[0] = "mutated"
+	m2, ok := guard.LookupManifest("srv_a", "a_exec")
+	if !ok || m2.Reasons[0] == "mutated" {
+		t.Fatalf("expected defensive copy in ListManifests, got %+v", m2)
+	}
+}

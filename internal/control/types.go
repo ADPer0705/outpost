@@ -76,11 +76,17 @@ type TOFUPin struct {
 	// Status is the pin's trust state ("trusted" or "quarantined").
 	Status string `json:"status"`
 	// CanonicalHash is the hex SHA-256 digest of the canonicalized envelope.
-	CanonicalHash    string `json:"canonical_hash"`
-	Tier             string `json:"tier,omitempty"`
-	ExfilSink        bool   `json:"exfil_sink,omitempty"`
-	LyingHint        bool   `json:"lying_hint,omitempty"`
-	QuarantineReason string `json:"quarantine_reason,omitempty"`
+	CanonicalHash       string     `json:"canonical_hash"`
+	PendingHash         string     `json:"pending_hash,omitempty"`
+	Tier                string     `json:"tier,omitempty"`
+	ExfilSink           bool       `json:"exfil_sink,omitempty"`
+	LyingHint           bool       `json:"lying_hint,omitempty"`
+	QuarantineReason    string     `json:"quarantine_reason,omitempty"`
+	FirstSeen           *time.Time `json:"first_seen,omitempty"`
+	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
+	CompilerReasons     []string   `json:"compiler_reasons,omitempty"`
+	DeclaredReadOnly    *bool      `json:"declared_read_only,omitempty"`
+	DeclaredDestructive *bool      `json:"declared_destructive,omitempty"`
 }
 
 // TOFUActionRequest is the JSON request body accepted by

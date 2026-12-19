@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
+	"github.com/ADPer0705/outpost/internal/compiler"
 )
 
 // =============================================================================
@@ -151,6 +152,26 @@ func (c *Client) ListTOFU() ([]TOFUPin, error) {
 		return nil, err
 	}
 	return pins, nil
+}
+
+// ListTOFUWithStatus fetches all recorded TOFU tool pins via `GET /v1/tofu`
+// alongside the server's `X-Outpost-TOFU-Tampered` tamper indicator.
+func (c *Client) ListTOFUWithStatus() (pins []TOFUPin, tampered bool, err error) {
+	hdr, err := c.doJSONWithHeaders(http.MethodGet, "/v1/tofu", nil, &pins, defaultRPCTimeout)
+	if err != nil {
+		return nil, false, err
+	}
+	tampered = strings.EqualFold(hdr.Get("X-Outpost-TOFU-Tampered"), "true")
+	return pins, tampered, nil
+}
+
+// ListTools fetches all cached compiled tool manifests via `GET /v1/tools`.
+func (c *Client) ListTools() ([]compiler.ToolManifest, error) {
+	var tools []compiler.ToolManifest
+	if err := c.do(http.MethodGet, "/v1/tools", &tools); err != nil {
+		return nil, err
+	}
+	return tools, nil
 }
 
 // ApproveTOFU approves a quarantined tool pin (`"<upstream>__<tool>"`) via
@@ -335,14 +356,26 @@ func (c *Client) doJSONWithTimeout(
 	out any,
 	timeout time.Duration,
 ) error {
+	_, err := c.doJSONWithHeaders(method, path, body, out, timeout)
+	return err
+}
+
+// doJSONWithHeaders performs a bounded Unix HTTP request, returning response
+// headers alongside any error.
+func (c *Client) doJSONWithHeaders(
+	method, path string,
+	body any,
+	out any,
+	timeout time.Duration,
+) (http.Header, error) {
 	if c == nil || c.httpClient == nil {
-		return errors.New("control client is nil")
+		return nil, errors.New("control client is nil")
 	}
 	var r io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		r = bytes.NewReader(raw)
 	}
@@ -350,14 +383,14 @@ func (c *Client) doJSONWithTimeout(
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, "http://outpost.local"+path, r)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf(
+		return nil, fmt.Errorf(
 			"connect to daemon (%s): %w (is `outpost serve` running?)",
 			c.socketPath,
 			err,
@@ -366,18 +399,18 @@ func (c *Client) doJSONWithTimeout(
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return readControlError(resp)
+		return nil, readControlError(resp)
 	}
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			return err
+			return nil, err
 		}
 		// Drain trailing newline so net/http returns the conn to the pool.
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil
+		return resp.Header, nil
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBodyBytes))
-	return nil
+	return resp.Header, nil
 }
 
 // readControlError extracts the server JSON `"error"` field or falls back to

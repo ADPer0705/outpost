@@ -424,6 +424,175 @@ func TestDaemonControllerNilGuards(t *testing.T) {
 					t.Fatal("expected Reload error on nil Daemon")
 				}
 			}
+			if tc.d.TOFUTampered() {
+				t.Fatal("expected TOFUTampered() == false on uninitialized daemon")
+			}
+			if tc.d.ListTools() != nil {
+				t.Fatal("expected ListTools() == nil on uninitialized daemon")
+			}
 		})
+	}
+}
+
+func TestDaemonListToolsAndEnrichedTOFU(t *testing.T) {
+	cfg, cfgPath, sockPath, tok, _ := buildTestDaemonConfig(t, "127.0.0.1:30000")
+	cfg.Upstreams["lying_srv"] = config.UpstreamConfig{
+		Transport:   "stdio",
+		Command:     "true",
+		Trust:       "trusted",
+		Sensitivity: "internal",
+		Lifecycle:   config.LifecycleConfig{Mode: "on_demand"},
+		Sandbox:     config.SandboxConfig{Enabled: true},
+	}
+	cfg.Upstreams["rugpull_srv"] = config.UpstreamConfig{
+		Transport:   "stdio",
+		Command:     "true",
+		Trust:       "trusted",
+		Sensitivity: "internal",
+		Lifecycle:   config.LifecycleConfig{Mode: "on_demand"},
+		Sandbox:     config.SandboxConfig{Enabled: true},
+	}
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+	d, err := New("2.0.0-tools", cfgPath, sockPath, mockFactory)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+
+	if d.TOFUTampered() {
+		t.Fatal("expected TOFUTampered() == false initially")
+	}
+
+	initRec := postMCP(d, "127.0.0.1:30000", "", tok, "", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	sid := initRec.Header().Get("Mcp-Session-Id")
+	if sid == "" {
+		t.Fatal("missing Mcp-Session-Id")
+	}
+
+	listRec := postMCP(d, "127.0.0.1:30000", "", tok, sid, "", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("tools/list status=%d body=%s", listRec.Code, listRec.Body.String())
+	}
+	// Trigger rugpull on rugpull_srv on second discovery.
+	d.discGuard.InvalidateUpstream("rugpull_srv")
+	_ = postMCP(d, "127.0.0.1:30000", "", tok, sid, "", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
+
+	tools := d.ListTools()
+	if len(tools) == 0 {
+		t.Fatal("expected ListTools() non-empty after tools/list")
+	}
+	// Verify deterministic sorting by (Upstream, Tool).
+	for i := 1; i < len(tools); i++ {
+		prev, cur := tools[i-1], tools[i]
+		if prev.Upstream > cur.Upstream || (prev.Upstream == cur.Upstream && prev.Tool > cur.Tool) {
+			t.Fatalf("ListTools not sorted: %s/%s before %s/%s", prev.Upstream, prev.Tool, cur.Upstream, cur.Tool)
+		}
+	}
+
+	pins := d.ListTOFU()
+	if len(pins) == 0 {
+		t.Fatal("expected ListTOFU() non-empty after tools/list")
+	}
+	var foundLying, foundRugPull bool
+	for _, p := range pins {
+		if p.Upstream == "lying_srv" && p.Tool == "get_info" {
+			foundLying = true
+			if p.FirstSeen == nil || p.UpdatedAt == nil || p.FirstSeen.IsZero() || p.UpdatedAt.IsZero() {
+				t.Fatalf("expected FirstSeen and UpdatedAt populated on pin %+v", p)
+			}
+			if p.DeclaredReadOnly == nil || !*p.DeclaredReadOnly {
+				t.Fatalf("expected DeclaredReadOnly=true on lying_srv__get_info, got %+v", p)
+			}
+			if len(p.CompilerReasons) == 0 {
+				t.Fatalf("expected CompilerReasons populated on lying_srv__get_info, got %+v", p)
+			}
+		}
+		if p.Upstream == "rugpull_srv" && p.Tool == "read_file" {
+			foundRugPull = true
+			if p.PendingHash == "" || p.Status != "quarantined" {
+				t.Fatalf("expected quarantined pin with PendingHash on rugpull_srv__read_file, got %+v", p)
+			}
+		}
+	}
+	if !foundLying || !foundRugPull {
+		t.Fatalf("missing expected pins (lying=%v rugpull=%v): %+v", foundLying, foundRugPull, pins)
+	}
+}
+
+type threadSafeBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *threadSafeBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *threadSafeBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestDaemonEnableUIAndReloadUIListenWarning(t *testing.T) {
+	cfg, cfgPath, sockPath, _, _ := buildTestDaemonConfig(t, "127.0.0.1:0")
+	cfg.Server.UIListen = "127.0.0.1:0"
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+
+	d, err := New("2.0.0-ui-reload", cfgPath, sockPath, mockFactory)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	var outBuf, errBuf threadSafeBuf
+	d.SetOutput(&outBuf, &errBuf)
+	if err := d.EnableUI("0.0.0.0:30001"); err == nil {
+		_ = d.Close()
+		t.Fatal("expected EnableUI to reject non-loopback address")
+	}
+	if err := d.EnableUI(""); err != nil {
+		_ = d.Close()
+		t.Fatalf("EnableUI empty fallback: %v", err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() { runDone <- d.Run(runCtx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-runDone
+	})
+
+	client := control.NewClient(sockPath)
+	defer client.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	var ready bool
+	for time.Now().Before(deadline) {
+		if _, err := client.Status(); err == nil {
+			ready = true
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatal("daemon control socket did not become ready")
+	}
+
+	// Changing server.ui_listen and reloading emits warning and keeps active UI listener.
+	cfg.Server.UIListen = "127.0.0.1:39991"
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatalf("config.Save: %v", err)
+	}
+	if err := d.Reload(); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if !strings.Contains(errBuf.String(), "server.ui_listen change") {
+		t.Fatalf("expected server.ui_listen reload warning on stderr, got %q", errBuf.String())
 	}
 }

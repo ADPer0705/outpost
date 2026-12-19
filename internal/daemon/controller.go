@@ -5,17 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
+	"github.com/ADPer0705/outpost/internal/compiler"
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/control"
 	"github.com/ADPer0705/outpost/internal/secrets"
 )
 
-// Compile-time check that *Daemon satisfies control.Controller.
-var _ control.Controller = (*Daemon)(nil)
+// Compile-time checks that *Daemon satisfies control interfaces.
+var (
+	_ control.Controller    = (*Daemon)(nil)
+	_ control.TOFUInspector = (*Daemon)(nil)
+	_ control.ToolInspector = (*Daemon)(nil)
+)
 
 // === Status & Audit ==========================================================
 
@@ -114,18 +120,50 @@ func (d *Daemon) ListTOFU() []control.TOFUPin {
 	recs := d.tofuStore.List()
 	out := make([]control.TOFUPin, 0, len(recs))
 	for _, r := range recs {
-		out = append(out, control.TOFUPin{
+		pin := control.TOFUPin{
 			Upstream:         r.Upstream,
 			Tool:             r.Tool,
 			Status:           r.Status,
 			CanonicalHash:    r.CanonicalHash,
+			PendingHash:      r.PendingHash,
 			Tier:             string(r.Tier),
 			ExfilSink:        r.ExfilSink,
 			LyingHint:        r.LyingHint,
 			QuarantineReason: r.QuarantineReason,
-		})
+		}
+		if !r.FirstSeen.IsZero() {
+			fs := r.FirstSeen
+			pin.FirstSeen = &fs
+		}
+		if !r.UpdatedAt.IsZero() {
+			ua := r.UpdatedAt
+			pin.UpdatedAt = &ua
+		}
+		if d.discGuard != nil {
+			if m, ok := d.discGuard.LookupManifest(r.Upstream, r.Tool); ok {
+				pin.CompilerReasons = slices.Clone(m.Reasons)
+				pin.DeclaredReadOnly = m.DeclaredReadOnly
+				pin.DeclaredDestructive = m.DeclaredDestructive
+			}
+		}
+		out = append(out, pin)
 	}
 	return out
+}
+
+// TOFUTampered implements [control.TOFUInspector] by reporting whether the
+// backing TOFU store detected disk tampering.
+func (d *Daemon) TOFUTampered() bool {
+	return d != nil && d.tofuStore != nil && d.tofuStore.IsTampered()
+}
+
+// ListTools implements [control.ToolInspector] by returning all cached compiled
+// tool manifests from discovery, or nil when unavailable.
+func (d *Daemon) ListTools() []compiler.ToolManifest {
+	if d == nil || d.discGuard == nil {
+		return nil
+	}
+	return d.discGuard.ListManifests()
 }
 
 // ApproveTOFU implements [control.Controller] by approving a quarantined TOFU
@@ -281,6 +319,7 @@ func (d *Daemon) Reload() (retErr error) {
 		)
 		cfg.Server.AdminSocket = d.socketPath
 	}
+	d.preserveUIListenOnReload(cfg)
 
 	vault, err := secrets.OpenVault(
 		config.ExpandPath(cfg.Secrets.MasterKeyPath),

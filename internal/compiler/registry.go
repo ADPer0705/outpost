@@ -1,7 +1,9 @@
 package compiler
 
 import (
+	"cmp"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -88,6 +90,28 @@ func (r *Registry) Get(upstream, tool string) (ToolManifest, bool) {
 		return ToolManifest{}, false
 	}
 	return cloneManifest(m), true
+}
+
+// List returns defensive copies of all cached [ToolManifest] entries sorted
+// deterministically by `(Upstream, Tool)`.
+//
+// Safe for concurrent use and safe to call on a nil `*Registry` (returns nil).
+func (r *Registry) List() []ToolManifest {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	out := make([]ToolManifest, 0)
+	for _, byTool := range r.tools {
+		for _, m := range byTool {
+			out = append(out, cloneManifest(m))
+		}
+	}
+	r.mu.RUnlock()
+	slices.SortFunc(out, func(a, b ToolManifest) int {
+		return cmp.Or(strings.Compare(a.Upstream, b.Upstream), strings.Compare(a.Tool, b.Tool))
+	})
+	return out
 }
 
 // InvalidateUpstream deletes all cached [ToolManifest] entries belonging to

@@ -132,3 +132,56 @@ func TestRegistryDefensiveCloningIsolation(t *testing.T) {
 		t.Fatalf("expected cached Reasons unaffected by Get mutation, got %v", got2.Reasons)
 	}
 }
+
+func TestRegistryListDeterministicOrderingCloningAndNilSafety(t *testing.T) {
+	var nilReg *Registry
+	if got := nilReg.List(); got != nil {
+		t.Fatalf("expected nil Registry.List() == nil, got %+v", got)
+	}
+
+	reg := NewRegistry()
+	if got := reg.List(); len(got) != 0 {
+		t.Fatalf("expected empty Registry.List() to have length 0, got %+v", got)
+	}
+
+	ro := true
+	dest := false
+	reg.Put(ToolManifest{Upstream: "zeta", Tool: "b_tool", Tier: core.Tier0Read})
+	reg.Put(ToolManifest{
+		Upstream:            "alpha",
+		Tool:                "z_tool",
+		Tier:                core.Tier2Exec,
+		DeclaredReadOnly:    &ro,
+		DeclaredDestructive: &dest,
+		Reasons:             []string{"exec reason"},
+	})
+	reg.Put(ToolManifest{Upstream: "alpha", Tool: "a_tool", Tier: core.Tier1Write})
+
+	list := reg.List()
+	if len(list) != 3 {
+		t.Fatalf("expected 3 entries, got %d", len(list))
+	}
+	wantOrder := []string{"alpha/a_tool", "alpha/z_tool", "zeta/b_tool"}
+	for i, m := range list {
+		gotKey := m.Upstream + "/" + m.Tool
+		if gotKey != wantOrder[i] {
+			t.Fatalf("list[%d] = %q, want %q", i, gotKey, wantOrder[i])
+		}
+	}
+
+	// Mutating returned slice entries must not mutate cached registry state.
+	*list[1].DeclaredReadOnly = false
+	*list[1].DeclaredDestructive = true
+	list[1].Reasons[0] = "tampered"
+
+	again := reg.List()
+	if again[1].DeclaredReadOnly == nil || !*again[1].DeclaredReadOnly {
+		t.Fatalf("expected cloned DeclaredReadOnly=true, got %+v", again[1].DeclaredReadOnly)
+	}
+	if again[1].DeclaredDestructive == nil || *again[1].DeclaredDestructive {
+		t.Fatalf("expected cloned DeclaredDestructive=false, got %+v", again[1].DeclaredDestructive)
+	}
+	if !slices.Equal(again[1].Reasons, []string{"exec reason"}) {
+		t.Fatalf("expected cloned Reasons unaffected, got %v", again[1].Reasons)
+	}
+}

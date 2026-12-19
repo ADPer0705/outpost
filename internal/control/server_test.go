@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ADPer0705/outpost/internal/audit"
+	"github.com/ADPer0705/outpost/internal/compiler"
 )
 
 type fakeController struct {
@@ -609,4 +610,100 @@ func TestServer_SocketLifecycleAndHardening(t *testing.T) {
 			t.Fatal("expected error on Start after Shutdown")
 		}
 	})
+}
+
+type fakeInspectorController struct {
+	*fakeController
+	tampered bool
+	tools    []compiler.ToolManifest
+}
+
+func (f *fakeInspectorController) TOFUTampered() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.tampered
+}
+
+func (f *fakeInspectorController) ListTools() []compiler.ToolManifest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.tools == nil {
+		return nil
+	}
+	out := make([]compiler.ToolManifest, len(f.tools))
+	copy(out, f.tools)
+	return out
+}
+
+func TestServer_TOFUHeaderAndToolsEndpoint(t *testing.T) {
+	// Plain Controller without optional inspector interfaces.
+	plainCtrl := &fakeController{}
+	_, plainClient, plainSock := startTestServer(t, plainCtrl)
+
+	c := newRawUnixHTTPClient(plainSock)
+	defer c.CloseIdleConnections()
+	resp, err := c.Get("http://outpost.local/v1/tofu")
+	if err != nil {
+		t.Fatalf("GET /v1/tofu: %v", err)
+	}
+	_ = resp.Body.Close()
+	if got := resp.Header.Get("X-Outpost-TOFU-Tampered"); got != "" {
+		t.Fatalf("expected no X-Outpost-TOFU-Tampered header for plain Controller, got %q", got)
+	}
+	pins, tampered, err := plainClient.ListTOFUWithStatus()
+	if err != nil || tampered || len(pins) != 0 {
+		t.Fatalf("ListTOFUWithStatus plain = (%+v, %v, %v)", pins, tampered, err)
+	}
+	tools, err := plainClient.ListTools()
+	if err != nil || len(tools) != 0 {
+		t.Fatalf("ListTools plain = (%+v, %v)", tools, err)
+	}
+
+	// Extended Controller implementing TOFUInspector + ToolInspector.
+	extCtrl := &fakeInspectorController{
+		fakeController: &fakeController{
+			tofuPins: []TOFUPin{
+				{Upstream: "fs", Tool: "read_file", Status: "trusted", CanonicalHash: "h1"},
+			},
+		},
+		tampered: true,
+		tools:    nil, // verify nil normalized to []
+	}
+	_, extClient, extSock := startTestServer(t, extCtrl)
+
+	cExt := newRawUnixHTTPClient(extSock)
+	defer cExt.CloseIdleConnections()
+	respExt, err := cExt.Get("http://outpost.local/v1/tofu")
+	if err != nil {
+		t.Fatalf("GET /v1/tofu ext: %v", err)
+	}
+	_ = respExt.Body.Close()
+	if got := respExt.Header.Get("X-Outpost-TOFU-Tampered"); got != "true" {
+		t.Fatalf("X-Outpost-TOFU-Tampered = %q, want true", got)
+	}
+
+	pins, tampered, err = extClient.ListTOFUWithStatus()
+	if err != nil || !tampered || len(pins) != 1 || pins[0].Tool != "read_file" {
+		t.Fatalf("ListTOFUWithStatus ext = (%+v, %v, %v)", pins, tampered, err)
+	}
+	code, rawTools := rawUnixDo(t, extSock, http.MethodGet, "/v1/tools", nil)
+	if code != http.StatusOK || strings.TrimSpace(string(rawTools)) != "[]" {
+		t.Fatalf("GET /v1/tools nil slice: status=%d body=%q", code, rawTools)
+	}
+
+	extCtrl.mu.Lock()
+	extCtrl.tampered = false
+	extCtrl.tools = []compiler.ToolManifest{
+		{Upstream: "fs", Tool: "read_file", Reasons: []string{"read-only"}},
+	}
+	extCtrl.mu.Unlock()
+
+	_, tampered, err = extClient.ListTOFUWithStatus()
+	if err != nil || tampered {
+		t.Fatalf("ListTOFUWithStatus tampered=false got (%v, %v)", tampered, err)
+	}
+	tools, err = extClient.ListTools()
+	if err != nil || len(tools) != 1 || tools[0].Tool != "read_file" {
+		t.Fatalf("ListTools ext = (%+v, %v)", tools, err)
+	}
 }
