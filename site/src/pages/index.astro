@@ -1,245 +1,426 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { getAllWikiPages, getNavGroups, getPortalCategories } from "../lib/wiki";
+import { getAllPages, getOrderedSidebar, OUTPOST_VERSION, REPO_URL } from "../lib/wiki";
 
-const pages = await getAllWikiPages();
-const navGroups = getNavGroups(pages);
-const portalCategories = getPortalCategories(pages);
+const allPages = await getAllPages();
+const sidebar = await getOrderedSidebar();
+const totalDocs = allPages.filter((p) => !p.isSectionIndex && p.slug !== "").length;
 
-const commonTasks = [
-  { label: "Install on Linux", href: "/guides/installation-and-releases/" },
-  { label: "Connect OpenCode", href: "/guides/opencode-tutorial/" },
-  { label: "Configure outpost.yaml", href: "/guides/configuration/" },
-  { label: "Resolve TOFU quarantine", href: "/guides/operations/#5-tofu-quarantine--session-risk-remediation" },
-  { label: "Approve a suspended call", href: "/components/hitl-approvals/" },
-  { label: "Look up error codes", href: "/reference/errors/" },
+const sectionCount = (id: string) =>
+  sidebar.find((g) => g.meta.id === id)?.pages.length || 0;
+
+const escHtml = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+const renderTerminalLines = (lines: Array<{ type: string; text: string }>) =>
+  lines
+    .map((line) => {
+      if (line.type === "comment") return `<span class="t-comment">${escHtml(line.text)}</span>`;
+      if (line.type === "cmd") return `<span class="t-prompt">$ </span>${escHtml(line.text)}`;
+      return escHtml(line.text);
+    })
+    .join("\n");
+
+const sectionIcons: Record<string, string> = {
+  concepts: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
+  architecture: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>',
+  guides: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>',
+  security: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>',
+  reference: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>',
+};
+
+const terminalTabs = [
+  {
+    id: "install",
+    label: "Install",
+    raw: "curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/deploy/install.sh | sh\noutpost version",
+    lines: [
+      { type: "comment", text: "# Verify SHA-256 and install single pure-Go binary to ~/.local/bin" },
+      { type: "cmd", text: "curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/deploy/install.sh | sh" },
+      { type: "cmd", text: "outpost version" },
+      { type: "comment", text: "# Or build from source: make install (Go 1.26+ & Node 22+)" },
+    ],
+  },
+  {
+    id: "init",
+    label: "Init & Audit",
+    raw: "outpost init\noutpost doctor --strict",
+    lines: [
+      { type: "comment", text: "# Provision 0600 master key, AES-256-GCM vault & Ed25519 keys" },
+      { type: "cmd", text: "outpost init" },
+      { type: "comment", text: "# Verify bwrap, Landlock, file modes, and static security rules" },
+      { type: "cmd", text: "outpost doctor --strict" },
+    ],
+  },
+  {
+    id: "upstream",
+    label: "Upstream",
+    raw: "outpost upstream add fs --rw-bind /tmp/workspace -- \\\n  npx -y @modelcontextprotocol/server-filesystem /tmp/workspace\noutpost policy rule add dev-standard --upstream fs --tool 'read_*' --action allow\noutpost client add me --policy dev-standard",
+    lines: [
+      { type: "cmd", text: "outpost upstream add fs --rw-bind /tmp/workspace -- \\" },
+      { type: "plain", text: "  npx -y @modelcontextprotocol/server-filesystem /tmp/workspace" },
+      { type: "cmd", text: "outpost policy rule add dev-standard --upstream fs --tool 'read_*' --action allow" },
+      { type: "cmd", text: "outpost client add me --policy dev-standard" },
+      { type: "comment", text: "# Prints op_live_... bearer token ONCE — save it" },
+    ],
+  },
+  {
+    id: "ui",
+    label: "Web UI",
+    raw: "outpost ui\n# or embedded inside the daemon:\noutpost serve --ui --ui-listen 127.0.0.1:30001",
+    lines: [
+      { type: "comment", text: "# Launch loopback-only embedded console (live or offline)" },
+      { type: "cmd", text: "outpost ui" },
+      { type: "comment", text: "# Or serve alongside the MCP proxy daemon" },
+      { type: "cmd", text: "outpost serve --ui --ui-listen 127.0.0.1:30001" },
+    ],
+  },
 ];
 
 const pipelineStages = [
-  { idx: "01", name: "ratelimit", desc: "Per-(client, tool) token buckets, loop breaker, and TIER_1+ idempotency", code: "-32014", href: "/components/inspection-and-dlp/" },
-  { idx: "02", name: "policy", desc: "Deny-by-default glob rules and fail-closed max_tier enforcement", code: "-32001", href: "/components/authorization/" },
-  { idx: "03", name: "arg_inspector", desc: "Multi-encoding unwrap against traversal, SSRF, SQL DDL, and shell", code: "-32011", href: "/components/inspection-and-dlp/" },
-  { idx: "04", name: "taint", desc: "Entity, Salami, Winnowing shingle, and ONNX MaxSim exfil detection", code: "-32012", href: "/components/taint-and-session-risk/" },
-  { idx: "05", name: "session_fsm", desc: "Lethal Trifecta gate and monotonic session risk state machine", code: "SUSPEND", href: "/components/taint-and-session-risk/" },
-  { idx: "06", name: "dlp", desc: "Vault Aho-Corasick, regex, and entropy scrubbing with byte caps", code: "-32004", href: "/components/inspection-and-dlp/" },
-  { idx: "07", name: "sanitizer", desc: "Unicode tag, bidi, zero-width, and ANSI escape stripping", code: "MUTATE", href: "/components/discovery-and-tofu/" },
+  {
+    id: "ingress",
+    num: "01",
+    name: "Ingress",
+    title: "Harden the HTTP edge before JSON-RPC parsing",
+    summary: "Every MCP request lands on POST /mcp where Outpost validates Host/Origin against DNS rebinding, checks a single SHA-256-hashed Bearer token in constant time, caps request body size, and enforces client-bound sessions.",
+    link: "/reference/http-api/",
+    checks: [
+      { label: "Bearer auth & duplicate header rejection", code: "HTTP 401" },
+      { label: "Host / Origin DNS-rebinding check", code: "HTTP 403" },
+      { label: "Strict single-frame JSON-RPC & body cap", code: "HTTP 413" },
+    ],
+  },
+  {
+    id: "discovery",
+    num: "02",
+    name: "Discovery & TOFU",
+    title: "Sanitize metadata, compile real risk tiers, and pin schemas",
+    summary: "Before tools are callable, Outpost strips hidden Unicode and ANSI escapes, compiles each tool's actual blast radius (catching lying readOnlyHint annotations), and HMAC-pins its RFC 8785 canonical definition against rug-pulls.",
+    link: "/security/tool-trust-and-input-inspection/",
+    checks: [
+      { label: "Invisible Unicode / bidi / ANSI stripping", code: "SANITIZED" },
+      { label: "Adversarial TIER_0..TIER_3 & lying_hint", code: "COMPILED" },
+      { label: "Mutated tool schema quarantine", code: "-32010" },
+    ],
+  },
+  {
+    id: "forward",
+    num: "03",
+    name: "Forward Pipeline",
+    title: "Run deterministic validators before touching any upstream",
+    summary: "Seven ordered stages guard every tools/call: rate/loop limits, deny-by-default client policy with max_tier caps, recursive multi-encoding argument inspection, cross-turn taint matching, Lethal Trifecta gating, and outbound secret checks.",
+    link: "/architecture/request-lifecycle/",
+    checks: [
+      { label: "Policy deny or max_tier exceeded", code: "-32001" },
+      { label: "Traversal / SSRF / SQL / shell injection", code: "-32011" },
+      { label: "Cross-turn taint / Salami / MaxSim block", code: "-32012" },
+    ],
+  },
+  {
+    id: "hitl",
+    num: "04",
+    name: "HITL & Sandbox",
+    title: "Pause risky calls for humans and isolate stdio execution",
+    summary: "SUSPEND verdicts block in the HITL gate awaiting operator approval via CLI or Web UI (with replay-protected 6-digit TOTP for TIER_3_DESTRUCTIVE calls). Local stdio servers run inside Bubblewrap, seccomp-BPF, Landlock, and allowlisted egress proxies.",
+    link: "/security/human-oversight-audit-and-preflight/",
+    checks: [
+      { label: "Rejected, timed out, or disconnected HITL", code: "-32013" },
+      { label: "Rate limit / canonical loop breaker", code: "-32014" },
+      { label: "Unsolicited upstream-initiated RPC", code: "-32015" },
+    ],
+  },
+  {
+    id: "reverse",
+    num: "05",
+    name: "DLP & Signed Audit",
+    title: "Scrub responses, update session risk, and chain the proof",
+    summary: "Responses traverse the pipeline in reverse: Unicode sanitization, response-size enforcement, Aho-Corasick vault secret & high-entropy redaction, prompt-injection scoring, and Ed25519 hash-chained JSONL persistence.",
+    link: "/security/dlp-taint-and-session-risk/",
+    checks: [
+      { label: "Response exceeds max_response_bytes", code: "-32004" },
+      { label: "Vault secret / credential format scrubbing", code: "REDACTED" },
+      { label: "Contiguous Ed25519 hash-chain log", code: "VERIFIED" },
+    ],
+  },
 ];
-
-const installCmd = "curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/scripts/install.sh | sh";
 ---
 
 <BaseLayout
-  title="Outpost"
-  description="Documentation wiki for Outpost, an open-source zero-trust MCP security gateway and Linux kernel sandbox for AI coding agents."
-  canonicalPath="/"
-  navGroups={navGroups}
+  title="Outpost — Zero-Trust MCP Security Gateway"
+  description={`Official documentation for Outpost ${OUTPOST_VERSION}: architecture, security deep dives, CLI, embedded Web UI, and API reference.`}
 >
   <section class="hero">
-    <div class="container hero-grid">
+    <div class="hero__bg" aria-hidden="true"></div>
+    <div class="hero__glow" aria-hidden="true"></div>
+    <div class="hero__inner">
       <div>
-        <div class="hero-kicker">Zero-Trust MCP Security Gateway · v2.1.0</div>
-        <h1>Security gateway for AI agent tools.</h1>
-        <p class="hero-lead">
-          Outpost sits between AI agents (OpenCode, Claude, custom MCP clients) and MCP tool servers—keeping API secrets out of agent config, sandboxing local tools, and signing every audit entry.
+        <a class="hero__pill" href="/guides/web-ui/">
+          <span class="hero__pill-dot" aria-hidden="true"></span>
+          <span>New in {OUTPOST_VERSION}: embedded loopback Web UI</span>
+        </a>
+        <h1 class="hero__title">Zero-trust security for every MCP tool call.</h1>
+        <p class="hero__lead">
+          Front local and remote MCP servers behind one hardened endpoint. Compile real blast-radius tiers, quarantine rug-pulls, isolate stdio servers in Linux sandboxes, broker secrets, and sign every verdict.
         </p>
-
-        <button type="button" class="hero-search" data-open-search aria-label="Search the Outpost wiki">
-          <span class="hero-search-main">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.6" />
-              <path d="M10.75 10.75L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        <div class="hero__cta">
+          <a class="btn btn-primary" href="/quickstart/">
+            <span>Get started</span>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14" /><path d="m12 5 7 7-7 7" />
             </svg>
-            <span>Search {pages.length} wiki articles, CLI flags, config keys, or error codes...</span>
-          </span>
-          <span class="kbd">Ctrl K</span>
-        </button>
-
-        <div class="hero-actions">
-          <a href="/quickstart/" class="btn btn--primary">5-Minute Quickstart</a>
-          <a href="/guides/installation-and-releases/" class="btn">Install v2.1.0</a>
-          <a href="/all-pages/" class="btn">All {pages.length} Pages</a>
-        </div>
-
-        <div class="install-bar">
-          <code>{installCmd}</code>
-          <button type="button" class="btn btn--sm" data-copy-text={installCmd} aria-label="Copy install command">Copy</button>
+          </a>
+          <a class="btn btn-secondary" href="/architecture/overview/">Explore architecture</a>
         </div>
       </div>
 
-      <div class="stack-card" aria-label="How Outpost fits into your stack">
-        <div class="stack-card-head">
-          <span>How Outpost sits in your stack</span>
-          <span>v2.1.0</span>
+      <div class="terminal-card" aria-label="Quickstart commands">
+        <div class="terminal-tabs" role="tablist">
+          {terminalTabs.map((tab, idx) => (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={idx === 0 ? "true" : "false"}
+              class={`terminal-tab${idx === 0 ? " is-active" : ""}`}
+              data-term-tab={tab.id}
+            >
+              {tab.label}
+            </button>
+          ))}
+          <button type="button" class="terminal-copy" data-term-copy>Copy</button>
         </div>
 
-        <div class="stack-steps">
-          <div class="stack-step">
-            <span class="stack-num">01</span>
-            <div>
-              <div class="stack-title">Your AI Agents</div>
-              <p class="stack-desc">OpenCode, Claude, or custom clients connect to one local <code>POST /mcp</code> endpoint with one Bearer token.</p>
-            </div>
-          </div>
-          <div class="stack-step">
-            <span class="stack-num">02</span>
-            <div>
-              <div class="stack-title">Outpost Security Gateway</div>
-              <p class="stack-desc">Enforces policies, TOFU schema pins, argument checks, DLP redaction, HITL approvals, and Ed25519 audit logs.</p>
-            </div>
-          </div>
-          <div class="stack-step">
-            <span class="stack-num">03</span>
-            <div>
-              <div class="stack-title">Sandboxed MCP Tool Servers</div>
-              <p class="stack-desc">Local <code>stdio</code> tools run inside Bubblewrap, seccomp, and Landlock; remote HTTP servers use anti-SSRF <code>SafeDialer</code> and OAuth 2.1.</p>
-            </div>
-          </div>
+        <div class="terminal-body">
+          {terminalTabs.map((tab, idx) => (
+            <pre
+              class={`terminal-pane${idx === 0 ? " is-active" : ""}`}
+              data-term-pane={tab.id}
+              data-raw={tab.raw}
+              set:html={renderTerminalLines(tab.lines)}
+            />
+          ))}
         </div>
 
-        <div class="stack-facts">
-          <span>Single Go binary</span>
-          <span>Optional Rust ONNX sidecar</span>
-          <span>Linux x86_64</span>
-          <span>Apache 2.0</span>
+        <div class="terminal-foot">
+          <span>{totalDocs} docs pages · Linux (bwrap, Landlock, seccomp)</span>
+          <a href={`${REPO_URL}/releases/tag/${OUTPOST_VERSION}`} target="_blank" rel="noopener noreferrer">
+            Release {OUTPOST_VERSION}
+          </a>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="band">
-    <div class="container">
-      <div class="section-head">
-        <div>
-          <h2>Who it is for &amp; what it solves</h2>
-          <p>Built for anyone running local or remote MCP tools who wants least-privilege containment without rewriting upstream servers.</p>
-        </div>
+  <div class="invariants-strip">
+    <div class="invariants-grid">
+      <div class="invariant-item">
+        <div class="invariant-val">CGO_ENABLED=0</div>
+        <div class="invariant-desc">Single pure-Go binary with in-process detector &amp; embedded Web UI.</div>
       </div>
-
-      <div class="orient-grid">
-        <div class="audience-list">
-          <div class="audience-row">
-            <h3>AI agent developers (OpenCode &amp; Claude)</h3>
-            <p>Expose multiple MCP servers behind one authenticated endpoint without putting raw GitHub, database, or API tokens into client config files.</p>
-          </div>
-          <div class="audience-row">
-            <h3>Security &amp; platform engineers</h3>
-            <p>Cap tool blast radius (<code>max_tier</code>), quarantine silent rug-pull schema edits via TOFU, pause destructive calls for TOTP approval, and redact leaked secrets.</p>
-          </div>
-          <div class="audience-row">
-            <h3>Linux operators &amp; auditors</h3>
-            <p>Confine <code>stdio</code> child processes with Bubblewrap, seccomp-bpf, Landlock VFS, and allowlisted egress proxies while verifying tamper-evident audit trails offline.</p>
-          </div>
-        </div>
-
-        <div class="compare-card">
-          <div class="compare-head">Without Outpost vs. With Outpost</div>
-          <div class="table-wrap">
-            <table class="compare-table">
-              <thead>
-                <tr>
-                  <th>Surface</th>
-                  <th>Direct MCP setup</th>
-                  <th>Behind Outpost</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>API credentials</td>
-                  <td>Plaintext in <code>opencode.json</code> or process args</td>
-                  <td>Encrypted AES-256-GCM vault injected via <code>cmd.Env</code></td>
-                </tr>
-                <tr>
-                  <td>Local <code>stdio</code> tools</td>
-                  <td>Unrestricted host filesystem and network access</td>
-                  <td>Bubblewrap + seccomp + Landlock + domain allowlist</td>
-                </tr>
-                <tr>
-                  <td>Tool schema changes</td>
-                  <td>Upstream server can silently alter tool prompts</td>
-                  <td>RFC 8785 TOFU HMAC pins quarantine mutations (<code>-32010</code>)</td>
-                </tr>
-                <tr>
-                  <td>Destructive calls</td>
-                  <td>Executed immediately if the model invokes them</td>
-                  <td>Suspended for live <code>outpost approve</code> + RFC 6238 TOTP</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+      <div class="invariant-item">
+        <div class="invariant-val">bwrap + seccomp + Landlock</div>
+        <div class="invariant-desc">Kernel isolation and allowlisted UDS egress proxies for stdio servers.</div>
+      </div>
+      <div class="invariant-item">
+        <div class="invariant-val">JCS + HMAC TOFU</div>
+        <div class="invariant-desc">Canonical schema pinning quarantines mutated tool definitions instantly.</div>
+      </div>
+      <div class="invariant-item">
+        <div class="invariant-val">Ed25519 Audit Chain</div>
+        <div class="invariant-desc">Tamper-evident hash-chained JSONL verified offline with audit.pub.</div>
       </div>
     </div>
-  </section>
+  </div>
 
-  <section class="band band--subtle">
-    <div class="container">
-      <div class="section-head">
-        <div>
-          <h2>Documentation portal</h2>
-          <p>Organized by workflow and subsystem. Every article links directly to verified source files in the repository.</p>
-        </div>
+  <section class="home-band">
+    <div class="band-head">
+      <div>
+        <h2 class="band-title">Trace a tool call end-to-end</h2>
+        <p class="band-sub">
+          Every MCP call passes through five defense layers before and after reaching an upstream server. Select a stage to inspect its guarantees and error codes.
+        </p>
       </div>
+      <a class="btn btn-secondary" href="/architecture/request-lifecycle/">Full lifecycle</a>
+    </div>
 
-      <div class="tasks-strip" aria-label="Common tasks">
-        <span class="tasks-label">Common tasks</span>
-        {commonTasks.map((t) => (
-          <a href={t.href} class="task-link">{t.label}</a>
+    <div class="pipeline-shell">
+      <div class="pipeline-steps" role="tablist" aria-label="Security pipeline stages">
+        {pipelineStages.map((st, idx) => (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={idx === 0 ? "true" : "false"}
+            class={`pipeline-step${idx === 0 ? " is-active" : ""}`}
+            data-pipe-tab={st.id}
+          >
+            <span class="pipeline-step__num">{st.num}</span>
+            <span class="pipeline-step__name">{st.name}</span>
+          </button>
         ))}
       </div>
 
-      <div class="portal-grid">
-        {portalCategories.map((cat) => (
-          <section class="portal-card" aria-labelledby={`portal-${cat.id}`}>
-            <div class="portal-card-head">
-              <div>
-                <h3 id={`portal-${cat.id}`}>{cat.title}</h3>
-                <p class="portal-card-desc">{cat.description}</p>
-              </div>
-              <a href={cat.href} class="portal-card-more">{cat.linkLabel} ({cat.items.length})</a>
+      <div class="pipeline-detail">
+        {pipelineStages.map((st, idx) => (
+          <div class={`pipeline-pane${idx === 0 ? " is-active" : ""}`} data-pipe-pane={st.id}>
+            <div>
+              <h3>{st.title}</h3>
+              <p>{st.summary}</p>
+              <a class="btn btn-secondary" href={st.link} style="height: 38px; font-size: 0.85rem;">
+                Read deep dive
+              </a>
             </div>
-            <ul class="portal-list">
-              {cat.items.map(({ page, summary }) => (
+            <ul class="pipeline-checks">
+              {st.checks.map((c) => (
                 <li>
-                  <a href={page.url} class="portal-item">
-                    <span class="portal-item-title">{page.title}</span>
-                    <span class="portal-item-desc">{summary}</span>
-                  </a>
+                  <span>{c.label}</span>
+                  <span class="pipeline-code">{c.code}</span>
                 </li>
               ))}
             </ul>
-          </section>
+          </div>
         ))}
-      </div>
-
-      <div class="portal-footer-bar">
-        <a href="/all-pages/" class="btn">Browse all {pages.length} articles (A-Z) &amp; topic tags</a>
-        <a href="/llms.txt" class="btn">Machine-readable index (llms.txt)</a>
       </div>
     </div>
   </section>
 
-  <section class="band">
-    <div class="container">
-      <div class="section-head">
-        <div>
-          <h2>Seven-stage inspection pipeline</h2>
-          <p>Every tool call passes through deterministic forward validators before execution, then reverses through sanitization and DLP before returning.</p>
+  <section class="home-band home-band--ruled">
+    <div class="band-head">
+      <div>
+        <h2 class="band-title">Browse the documentation</h2>
+        <p class="band-sub">
+          Structured across concepts, architecture, task-oriented guides, security deep dives, and exact API references.
+        </p>
+      </div>
+      <a class="btn btn-secondary" href="/all-pages/">All {totalDocs} pages</a>
+    </div>
+
+    <div class="bento-grid">
+      <article class="bento-card bento-card--wide">
+        <div class="bento-card__top">
+          <div class="bento-icon" aria-hidden="true" set:html={sectionIcons.guides} />
+          <span class="bento-count">{sectionCount("guides")} guides</span>
         </div>
-        <a href="/architecture/request-lifecycle/" class="btn btn--sm">Read request lifecycle</a>
-      </div>
+        <h3><a href="/guides/">Guides &amp; Operations</a></h3>
+        <p>Step-by-step walkthroughs from installing the SHA-256-verified release to sandboxing upstreams, configuring policies, running the embedded Web UI, reloading safely, and responding to incidents.</p>
+        <div class="bento-links">
+          <a class="bento-chip" href="/quickstart/">Quickstart</a>
+          <a class="bento-chip" href="/guides/installation/">Install</a>
+          <a class="bento-chip" href="/guides/add-an-upstream/">Add upstream</a>
+          <a class="bento-chip" href="/guides/web-ui/">Web UI</a>
+          <a class="bento-chip" href="/guides/troubleshooting/">Troubleshooting</a>
+          <a class="bento-chip" href="/guides/incident-response/">Incident response</a>
+        </div>
+      </article>
 
-      <div class="pipeline-list">
-        {pipelineStages.map((s) => (
-          <a href={s.href} class="pipeline-item">
-            <span class="pipeline-idx">{s.idx}</span>
-            <div class="pipeline-main">
-              <span class="pipeline-name">{s.name}</span>
-              <span class="pipeline-desc">{s.desc}</span>
-            </div>
-            <span class="pipeline-code">{s.code}</span>
-          </a>
-        ))}
-      </div>
+      <article class="bento-card">
+        <div class="bento-card__top">
+          <div class="bento-icon" aria-hidden="true" set:html={sectionIcons.concepts} />
+          <span class="bento-count">{sectionCount("concepts")} concept</span>
+        </div>
+        <h3><a href="/concepts/">Concepts</a></h3>
+        <p>Threat model, trust boundaries, fail-closed invariants, and the IFC lattice powering taint and session risk.</p>
+        <div class="bento-links">
+          <a class="bento-chip" href="/concepts/security-model/">Security model</a>
+        </div>
+      </article>
+
+      <article class="bento-card">
+        <div class="bento-card__top">
+          <div class="bento-icon" aria-hidden="true" set:html={sectionIcons.architecture} />
+          <span class="bento-count">{sectionCount("architecture")} pages</span>
+        </div>
+        <h3><a href="/architecture/">Architecture</a></h3>
+        <p>Data, control, and admin/UI planes, end-to-end request flow, and reload vs. restart state boundaries.</p>
+        <div class="bento-links">
+          <a class="bento-chip" href="/architecture/overview/">Overview</a>
+          <a class="bento-chip" href="/architecture/request-lifecycle/">Request lifecycle</a>
+          <a class="bento-chip" href="/architecture/configuration-and-state/">State</a>
+        </div>
+      </article>
+
+      <article class="bento-card">
+        <div class="bento-card__top">
+          <div class="bento-icon" aria-hidden="true" set:html={sectionIcons.security} />
+          <span class="bento-count">{sectionCount("security")} deep dives</span>
+        </div>
+        <h3><a href="/security/">Security</a></h3>
+        <p>Every defense layer examined in detail, including explicit caveats and design bounds.</p>
+        <div class="bento-links">
+          <a class="bento-chip" href="/security/identity-and-access/">IAM</a>
+          <a class="bento-chip" href="/security/tool-trust-and-input-inspection/">TOFU</a>
+          <a class="bento-chip" href="/security/dlp-taint-and-session-risk/">DLP &amp; taint</a>
+          <a class="bento-chip" href="/security/sandbox-network-and-runtime-limits/">Sandbox</a>
+        </div>
+      </article>
+
+      <article class="bento-card">
+        <div class="bento-card__top">
+          <div class="bento-icon" aria-hidden="true" set:html={sectionIcons.reference} />
+          <span class="bento-count">{sectionCount("reference")} references</span>
+        </div>
+        <h3><a href="/reference/">Reference</a></h3>
+        <p>Exact CLI flags, YAML schema, MCP HTTP wire contract, control socket, Web UI API, and error tables.</p>
+        <div class="bento-links">
+          <a class="bento-chip" href="/reference/cli/">CLI</a>
+          <a class="bento-chip" href="/reference/configuration/">Config</a>
+          <a class="bento-chip" href="/reference/web-ui-api/">Web UI API</a>
+          <a class="bento-chip" href="/reference/errors-and-limits/">Errors</a>
+        </div>
+      </article>
     </div>
   </section>
+
+  <script is:inline>
+    (() => {
+      // Terminal tabs
+      const tTabs = document.querySelectorAll("[data-term-tab]");
+      const tPanes = document.querySelectorAll("[data-term-pane]");
+      const copyBtn = document.querySelector("[data-term-copy]");
+
+      tTabs.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-term-tab");
+          tTabs.forEach((t) => {
+            const active = t === btn;
+            t.classList.toggle("is-active", active);
+            t.setAttribute("aria-selected", active ? "true" : "false");
+          });
+          tPanes.forEach((p) => {
+            p.classList.toggle("is-active", p.getAttribute("data-term-pane") === id);
+          });
+        });
+      });
+
+      copyBtn?.addEventListener("click", async () => {
+        const active = document.querySelector(".terminal-pane.is-active");
+        const raw = active?.getAttribute("data-raw") || "";
+        try {
+          await navigator.clipboard.writeText(raw);
+          copyBtn.textContent = "Copied";
+          copyBtn.classList.add("is-copied");
+          setTimeout(() => {
+            copyBtn.textContent = "Copy";
+            copyBtn.classList.remove("is-copied");
+          }, 1600);
+        } catch {}
+      });
+
+      // Interactive 5-stage pipeline explorer
+      const pTabs = document.querySelectorAll("[data-pipe-tab]");
+      const pPanes = document.querySelectorAll("[data-pipe-pane]");
+      pTabs.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-pipe-tab");
+          pTabs.forEach((t) => {
+            const active = t === btn;
+            t.classList.toggle("is-active", active);
+            t.setAttribute("aria-selected", active ? "true" : "false");
+          });
+          pPanes.forEach((p) => {
+            p.classList.toggle("is-active", p.getAttribute("data-pipe-pane") === id);
+          });
+        });
+      });
+    })();
+  </script>
 </BaseLayout>

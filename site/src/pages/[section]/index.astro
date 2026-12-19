@@ -1,91 +1,74 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
-import { getAllWikiPages, getNavGroups, SECTION_META, type SectionMeta, type WikiPage } from "../../lib/wiki";
+import { getOrderedSidebar, SECTIONS, type SectionMeta } from "../../lib/wiki";
 
 export async function getStaticPaths() {
-  const pages = await getAllWikiPages();
-  const navGroups = getNavGroups(pages);
-
-  return Object.values(SECTION_META).map((meta) => {
-    const group = navGroups.find((g) => g.id === meta.id);
-    const items = group?.items ?? pages.filter((p) => p.section === meta.id);
-    return {
-      params: { section: meta.id },
-      props: { meta, items, navGroups },
-    };
-  });
+  return SECTIONS.map((meta) => ({
+    params: { section: meta.id },
+    props: { meta },
+  }));
 }
 
 interface Props {
   meta: SectionMeta;
-  items: WikiPage[];
-  navGroups: ReturnType<typeof getNavGroups>;
 }
 
-const { meta, items, navGroups } = Astro.props;
+const { meta } = Astro.props;
+const sidebarGroups = await getOrderedSidebar();
+const currentGroup = sidebarGroups.find((g) => g.meta.id === meta.id);
+const pages = currentGroup?.pages || [];
 ---
 
-<BaseLayout
-  title={meta.label}
-  description={meta.description}
-  canonicalPath={meta.href}
-  currentSlug={`${meta.id}/`}
-  navGroups={navGroups}
->
-  <div class="container docs-shell docs-shell--index">
-    <aside class="docs-sidebar" aria-label="Wiki navigation">
-      {navGroups.map((group) => (
+<BaseLayout title={meta.title} description={meta.description} activeSection={meta.id}>
+  <div class="doc-shell">
+    <aside class="doc-sidebar" aria-label="Documentation sidebar">
+      <div class="sidebar-group">
+        <ul class="sidebar-list">
+          <li><a class="sidebar-link" href="/quickstart/">Quickstart</a></li>
+        </ul>
+      </div>
+      {sidebarGroups.map((group) => (
         <div class="sidebar-group">
-          <div class="sidebar-heading">
-            <a href={group.sectionHref}>{group.label}</a>
-          </div>
-          <ul class="sidebar-nav">
-            {group.items.map((item) => (
-              <li>
-                <a href={item.url}>{item.title}</a>
-              </li>
+          <a class="sidebar-group__title" href={`/${group.meta.id}/`}>
+            <span>{group.meta.title}</span>
+          </a>
+          <ul class="sidebar-list">
+            {group.pages.map((item) => (
+              <li><a class="sidebar-link" href={item.url}>{item.title}</a></li>
             ))}
           </ul>
         </div>
       ))}
     </aside>
 
-    <section class="docs-article">
-      <nav class="breadcrumbs" aria-label="Breadcrumb">
-        <a href="/">Home</a>
-        <span>/</span>
-        <span aria-current="page">{meta.label}</span>
+    <article class="doc-article">
+      <nav class="doc-breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Docs</a>
+        <span class="doc-breadcrumbs__sep">/</span>
+        <span style="color: var(--ink-1);">{meta.title}</span>
       </nav>
 
-      <header class="article-header">
-        <h1>{meta.label}</h1>
-        <p class="article-lead">{meta.description}</p>
-        <div class="article-meta">
-          <div class="tag-row">
-            <span class="chip chip--accent">{items.length} articles</span>
-          </div>
-          <div class="article-actions">
-            <a href="/all-pages/" class="btn btn--sm">Browse All Pages</a>
-          </div>
+      <header class="doc-header">
+        <h1 class="doc-title">{meta.title}</h1>
+        <p class="doc-desc">{meta.description}</p>
+        <div class="doc-meta">
+          <span class="meta-pill meta-pill--accent">{pages.length} {pages.length === 1 ? "page" : "pages"}</span>
         </div>
       </header>
 
-      <div class="category-list">
-        {items.map((item) => (
-          <a href={item.url} class="category-row">
-            <div class="category-row-main">
-              <h2 class="category-row-title">{item.title}</h2>
-              <p class="category-row-desc">{item.description}</p>
-            </div>
-            <div class="category-row-meta">
-              <span class="chip">{item.readingMinutes} min read</span>
-              {item.tags.slice(0, 3).map((tag) => (
-                <span class="chip">{tag}</span>
-              ))}
-            </div>
+      <div class="section-grid">
+        {pages.map((p) => (
+          <a class="section-card" href={p.url}>
+            <span class="section-card__title">{p.title}</span>
+            <span class="section-card__desc">{p.description}</span>
+            <span style="margin-top: auto; font-size: 0.78rem; color: var(--accent-text); font-weight: 500;">
+              {p.readingTimeMin} min read →
+            </span>
           </a>
         ))}
       </div>
-    </section>
+    </article>
+
+    <aside class="doc-toc" aria-hidden="true"></aside>
   </div>
 </BaseLayout>

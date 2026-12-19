@@ -1,58 +1,66 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { getAllWikiPages, getNavGroups, formatSourceHref, type WikiPage } from "../lib/wiki";
+import {
+  getAllPages,
+  getOrderedDocSequence,
+  getOrderedSidebar,
+  getSectionMeta,
+  REPO_URL,
+  type WikiPage,
+} from "../lib/wiki";
 
 export async function getStaticPaths() {
-  const pages = await getAllWikiPages();
-  const navGroups = getNavGroups(pages);
-  const ordered = navGroups.flatMap((g) => g.items);
-
-  return pages.map((page) => {
-    const idx = ordered.findIndex((p) => p.slug === page.slug);
-    const prevPage = idx > 0 ? ordered[idx - 1] : null;
-    const nextPage = idx >= 0 && idx < ordered.length - 1 ? ordered[idx + 1] : null;
-    const group = navGroups.find((g) => g.items.some((i) => i.slug === page.slug));
-    const sectionLabel = group?.label ?? "Documentation";
-    const sectionHref = group?.sectionHref ?? "/all-pages/";
-    return {
+  const all = await getAllPages();
+  return all
+    .filter((p) => p.slug !== "" && !p.isSectionIndex)
+    .map((page) => ({
       params: { slug: page.slug },
-      props: { page, navGroups, prevPage, nextPage, sectionLabel, sectionHref },
-    };
-  });
+      props: { page },
+    }));
 }
 
 interface Props {
   page: WikiPage;
-  navGroups: ReturnType<typeof getNavGroups>;
-  prevPage: WikiPage | null;
-  nextPage: WikiPage | null;
-  sectionLabel: string;
-  sectionHref: string;
 }
 
-const { page, navGroups, prevPage, nextPage, sectionLabel, sectionHref } = Astro.props;
-const verifiedDate = page.verifiedAt ? page.verifiedAt.slice(0, 10) : "2026-12-07";
-const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
+const { page } = Astro.props;
+const sidebarGroups = await getOrderedSidebar();
+const sequence = await getOrderedDocSequence();
+const sectionMeta = page.section ? await getSectionMeta(page.section) : undefined;
+
+const seqIdx = sequence.findIndex((p) => p.url === page.url);
+const prevPage = seqIdx > 0 ? sequence[seqIdx - 1] : undefined;
+const nextPage = seqIdx >= 0 && seqIdx < sequence.length - 1 ? sequence[seqIdx + 1] : undefined;
+const editUrl = `${REPO_URL}/edit/main/openwiki/${page.relPath}`;
 ---
 
 <BaseLayout
   title={page.title}
   description={page.description}
-  canonicalPath={page.url}
-  currentSlug={page.slug}
-  navGroups={navGroups}
+  activeSection={page.section || page.slug}
+  showProgress={true}
 >
-  <div class="container docs-shell">
-    <aside class="docs-sidebar" aria-label="Wiki navigation">
-      {navGroups.map((group) => (
+  <div class="doc-shell">
+    <aside class="doc-sidebar" aria-label="Documentation sidebar">
+      <div class="sidebar-group">
+        <ul class="sidebar-list">
+          <li>
+            <a class={`sidebar-link${page.url === "/quickstart/" ? " is-active" : ""}`} href="/quickstart/">
+              Quickstart
+            </a>
+          </li>
+        </ul>
+      </div>
+
+      {sidebarGroups.map((group) => (
         <div class="sidebar-group">
-          <div class="sidebar-heading">
-            <a href={group.sectionHref}>{group.label}</a>
-          </div>
-          <ul class="sidebar-nav">
-            {group.items.map((item) => (
+          <a class="sidebar-group__title" href={`/${group.meta.id}/`}>
+            <span>{group.meta.title}</span>
+          </a>
+          <ul class="sidebar-list">
+            {group.pages.map((item) => (
               <li>
-                <a href={item.url} aria-current={item.slug === page.slug ? "page" : undefined}>
+                <a class={`sidebar-link${page.url === item.url ? " is-active" : ""}`} href={item.url}>
                   {item.title}
                 </a>
               </li>
@@ -62,148 +70,72 @@ const tocHeadings = page.headings.filter((h) => h.depth === 2 || h.depth === 3);
       ))}
     </aside>
 
-    <article class="docs-article" data-pagefind-body>
-      <nav class="breadcrumbs" aria-label="Breadcrumb">
-        <a href="/">Home</a>
-        <span>/</span>
-        <a href={sectionHref}>{sectionLabel}</a>
-        <span>/</span>
-        <span aria-current="page">{page.title}</span>
+    <article class="doc-article" data-pagefind-body>
+      <nav class="doc-breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Docs</a>
+        {sectionMeta && (
+          <>
+            <span class="doc-breadcrumbs__sep">/</span>
+            <a href={`/${sectionMeta.id}/`}>{sectionMeta.title}</a>
+          </>
+        )}
+        <span class="doc-breadcrumbs__sep">/</span>
+        <span style="color: var(--ink-1);">{page.title}</span>
       </nav>
 
-      <header class="article-header">
-        <h1>{page.title}</h1>
-        {page.description && <p class="article-lead">{page.description}</p>}
-
-        <div class="article-meta">
-          <div class="tag-row">
-            <span class="chip">{page.readingMinutes} min read</span>
-            <span class="chip chip--accent">Verified {verifiedDate}</span>
-            {page.tags.slice(0, 4).map((t) => (
-              <span class="chip">{t}</span>
-            ))}
-          </div>
-
-          <div class="article-actions" data-pagefind-ignore>
-            <button
-              type="button"
-              class="btn btn--sm"
-              id="copy-markdown-btn"
-              data-raw-md={page.rawBody}
-            >
-              Copy Markdown
-            </button>
-            <a
-              href={page.githubEditUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn btn--sm"
-            >
-              View source
-            </a>
-          </div>
+      <header class="doc-header">
+        <h1 class="doc-title">{page.title}</h1>
+        <p class="doc-desc">{page.description}</p>
+        <div class="doc-meta">
+          <span class="meta-pill meta-pill--accent">{page.type}</span>
+          <span class="meta-pill">{page.readingTimeMin} min read</span>
+          {page.verifiedAt && <span class="meta-pill">Verified {page.verifiedAt}</span>}
         </div>
-
-        {page.sources.length > 0 && (
-          <details class="provenance-details" data-pagefind-ignore>
-            <summary>
-              OpenWiki verified source files ({page.sources.length}) · {page.verifiedBy}
-            </summary>
-            <ul class="provenance-list">
-              {page.sources.map((src) => {
-                const { label, href } = formatSourceHref(src.resource);
-                return (
-                  <li>
-                    <a href={href} target="_blank" rel="noopener noreferrer">{label}</a>
-                  </li>
-                );
-              })}
-            </ul>
-          </details>
-        )}
       </header>
 
       <div class="prose" set:html={page.html} />
 
-      <nav class="pager-grid" aria-label="Page pagination" data-pagefind-ignore>
-        <div>
+      <div class="doc-footer-meta">
+        <span>openwiki/{page.relPath}</span>
+        <a href={editUrl} target="_blank" rel="noopener noreferrer">Edit this page on GitHub</a>
+      </div>
+
+      {(prevPage || nextPage) && (
+        <nav class="doc-pager" aria-label="Adjacent pages">
           {prevPage && (
-            <a href={prevPage.url} class="pager-link">
-              <span class="pager-dir">Previous</span>
-              <span class="pager-title">{prevPage.title}</span>
+            <a class="pager-card" href={prevPage.url}>
+              <span class="pager-card__dir">← Previous</span>
+              <span class="pager-card__title">{prevPage.title}</span>
             </a>
           )}
-        </div>
-        <div>
           {nextPage && (
-            <a href={nextPage.url} class="pager-link pager-link--next">
-              <span class="pager-dir">Next</span>
-              <span class="pager-title">{nextPage.title}</span>
+            <a class="pager-card pager-card--next" href={nextPage.url}>
+              <span class="pager-card__dir">Next →</span>
+              <span class="pager-card__title">{nextPage.title}</span>
             </a>
           )}
-        </div>
-      </nav>
+        </nav>
+      )}
     </article>
 
-    <aside class="docs-toc" aria-label="On this page" data-pagefind-ignore>
-      <div class="toc-title">On this page</div>
-      {tocHeadings.length > 0 ? (
-        <ul class="toc-list" id="toc-list">
-          {tocHeadings.map((h) => (
-            <li>
-              <a href={`#${h.slug}`} class={h.depth === 3 ? "toc-sub" : ""}>
-                {h.text}
-              </a>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p style="font-size:0.8125rem;color:var(--fg-muted);">Top-level overview</p>
+    <aside class="doc-toc" aria-label="On this page">
+      {page.headings.length > 0 && (
+        <>
+          <p class="doc-toc__title">On this page</p>
+          <ul class="toc-list">
+            {page.headings.map((h) => (
+              <li>
+                <a
+                  class={`toc-link${h.depth === 3 ? " toc-link--h3" : ""}`}
+                  href={`#${h.slug}`}
+                >
+                  {h.text}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </aside>
   </div>
-
-  <script is:inline>
-    (() => {
-      // Copy raw markdown button
-      const copyMdBtn = document.getElementById("copy-markdown-btn");
-      if (copyMdBtn) {
-        copyMdBtn.addEventListener("click", async () => {
-          const md = copyMdBtn.getAttribute("data-raw-md") || "";
-          try {
-            await navigator.clipboard.writeText(md);
-            const prev = copyMdBtn.textContent;
-            copyMdBtn.textContent = "Copied";
-            setTimeout(() => { copyMdBtn.textContent = prev || "Copy Markdown"; }, 1400);
-          } catch {}
-        });
-      }
-
-      // TOC Scrollspy
-      const tocLinks = Array.from(document.querySelectorAll("#toc-list a"));
-      if (!tocLinks.length) return;
-
-      const byId = new Map();
-      tocLinks.forEach((a) => {
-        const id = a.getAttribute("href")?.slice(1);
-        if (id) byId.set(id, a);
-      });
-
-      const headings = Array.from(document.querySelectorAll(".prose h2[id], .prose h3[id]"));
-      const observer = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (entry.isIntersecting) {
-              tocLinks.forEach((a) => a.classList.remove("is-active"));
-              const active = byId.get(entry.target.id);
-              if (active) active.classList.add("is-active");
-              break;
-            }
-          }
-        },
-        { rootMargin: "-80px 0px -70% 0px", threshold: 0.1 }
-      );
-      headings.forEach((h) => observer.observe(h));
-    })();
-  </script>
 </BaseLayout>

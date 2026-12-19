@@ -1,75 +1,113 @@
+/* Outpost Wiki — Strict Three-Tone Design System
+ *
+ * Every visual surface, border, ink ramp, glass panel, code frame, callout,
+ * badge, spotlight border, and diagram derives strictly from THREE solid
+ * color tokens per mode (two shades + one accent) via color-mix().
+ */
+
 :root {
   color-scheme: light;
 
-  /* Strictly three tones: Base 1 (background), Base 2 (foreground), Accent */
-  --tone-bg: #fafafa;
-  --tone-fg: #121417;
-  --tone-accent: #2563eb;
+  /* ── Light Mode Triad ────────────────────────────────────────── */
+  --c-base: #f7f6f2;   /* Shade 1: warm architectural alabaster */
+  --c-ink: #111216;    /* Shade 2: deep carbon ink */
+  --c-accent: #1d4ed8; /* Accent:  electric cobalt */
 
-  /* Derived surfaces & inks (pure color-mix blends of the 3 tones) */
-  --bg: var(--tone-bg);
-  --bg-subtle: color-mix(in srgb, var(--tone-fg) 3.5%, var(--tone-bg));
-  --bg-elevated: color-mix(in srgb, var(--tone-fg) 6%, var(--tone-bg));
-  --bg-hover: color-mix(in srgb, var(--tone-fg) 9%, var(--tone-bg));
+  /* ── Derived Surfaces & Hairlines ────────────────────────────── */
+  --surface-0: var(--c-base);
+  --surface-1: color-mix(in srgb, var(--c-base) 95%, var(--c-ink));
+  --surface-2: color-mix(in srgb, var(--c-base) 90%, var(--c-ink));
+  --surface-elevated: color-mix(in srgb, var(--c-base) 98%, var(--c-base));
+  --surface-glass: color-mix(in srgb, var(--c-base) 80%, transparent);
+  --surface-code: color-mix(in srgb, var(--c-base) 93%, var(--c-ink));
+  --surface-code-bar: color-mix(in srgb, var(--c-base) 87%, var(--c-ink));
+  --surface-accent-soft: color-mix(in srgb, var(--c-accent) 9%, var(--c-base));
+  --surface-accent-med: color-mix(in srgb, var(--c-accent) 16%, var(--c-base));
+  --surface-ink-soft: color-mix(in srgb, var(--c-ink) 5%, var(--c-base));
 
-  --fg: var(--tone-fg);
-  --fg-secondary: color-mix(in srgb, var(--tone-fg) 76%, var(--tone-bg));
-  --fg-muted: color-mix(in srgb, var(--tone-fg) 62%, var(--tone-bg));
+  /* ── Derived Ink Ramp ────────────────────────────────────────── */
+  --ink-1: var(--c-ink);
+  --ink-2: color-mix(in srgb, var(--c-ink) 80%, var(--c-base));
+  --ink-3: color-mix(in srgb, var(--c-ink) 58%, var(--c-base));
+  --ink-4: color-mix(in srgb, var(--c-ink) 42%, var(--c-base));
+  --accent-ink: var(--c-base);
+  --accent-text: var(--c-accent);
 
-  --border: color-mix(in srgb, var(--tone-fg) 11%, var(--tone-bg));
-  --border-strong: color-mix(in srgb, var(--tone-fg) 22%, var(--tone-bg));
+  /* ── Borders & Focus ─────────────────────────────────────────── */
+  --border: color-mix(in srgb, var(--c-ink) 11%, var(--c-base));
+  --border-strong: color-mix(in srgb, var(--c-ink) 20%, var(--c-base));
+  --border-accent: color-mix(in srgb, var(--c-accent) 42%, var(--c-base));
+  --ring: color-mix(in srgb, var(--c-accent) 75%, var(--c-ink));
 
-  --accent: var(--tone-accent);
-  --accent-soft: color-mix(in srgb, var(--tone-accent) 10%, var(--tone-bg));
-  --accent-border: color-mix(in srgb, var(--tone-accent) 30%, var(--tone-bg));
-  --accent-ink: var(--tone-bg);
-  --accent-hover: color-mix(in srgb, var(--tone-accent) 88%, var(--tone-fg));
+  /* ── Subtle Atmospheric Lighting (Three-Tone Only) ───────────── */
+  --grid-dot: color-mix(in srgb, var(--c-ink) 12%, transparent);
+  --spot-accent: color-mix(in srgb, var(--c-accent) 13%, transparent);
+  --spot-border: color-mix(in srgb, var(--c-accent) 48%, transparent);
+  --shadow-sm: 0 1px 2px color-mix(in srgb, var(--c-ink) 6%, transparent);
+  --shadow-md: 0 12px 32px -12px color-mix(in srgb, var(--c-ink) 10%, transparent);
+  --shadow-lg: 0 28px 72px -24px color-mix(in srgb, var(--c-ink) 18%, transparent);
 
-  /* Shiki syntax tokens (strictly 3-tone) */
-  --shiki-color-text: var(--fg);
-  --shiki-color-background: transparent;
-  --shiki-token-constant: var(--accent);
-  --shiki-token-string: color-mix(in srgb, var(--tone-fg) 78%, var(--tone-accent));
-  --shiki-token-comment: var(--fg-muted);
-  --shiki-token-keyword: var(--accent);
-  --shiki-token-parameter: var(--fg);
-  --shiki-token-function: var(--fg);
-  --shiki-token-string-expression: color-mix(in srgb, var(--tone-fg) 78%, var(--tone-accent));
-  --shiki-token-punctuation: var(--fg-muted);
-  --shiki-token-link: var(--accent);
-
-  /* Typography */
+  /* ── Typography ──────────────────────────────────────────────── */
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Spacing & Layout */
-  --container: 1360px;
-  --nav-height: 58px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  /* ── Layout & Radii ──────────────────────────────────────────── */
+  --header-h: 60px;
+  --sidebar-w: 264px;
+  --toc-w: 224px;
+  --container-max: 1360px;
+  --measure: 72ch;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
   --radius-pill: 999px;
 
-  /* Motion */
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
-  --dur: 160ms;
+  /* ── Motion ──────────────────────────────────────────────────── */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-med: 240ms;
+  --dur-slow: 420ms;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --tone-bg: #0d0f12;
-  --tone-fg: #f2f4f7;
-  --tone-accent: #5b8def;
+  /* ── Dark Mode Triad ─────────────────────────────────────────── */
+  --c-base: #0e1014;   /* Shade 1: deep obsidian slate */
+  --c-ink: #efece6;    /* Shade 2: warm bone mist */
+  --c-accent: #6092ff; /* Accent:  luminous cobalt */
 
-  --bg-subtle: color-mix(in srgb, var(--tone-fg) 4%, var(--tone-bg));
-  --bg-elevated: color-mix(in srgb, var(--tone-fg) 7.5%, var(--tone-bg));
-  --bg-hover: color-mix(in srgb, var(--tone-fg) 11%, var(--tone-bg));
+  /* ── Dark Elevation Re-Derivation (lighter = higher) ─────────── */
+  --surface-0: var(--c-base);
+  --surface-1: color-mix(in srgb, var(--c-base) 95%, var(--c-ink));
+  --surface-2: color-mix(in srgb, var(--c-base) 90%, var(--c-ink));
+  --surface-elevated: color-mix(in srgb, var(--c-base) 93%, var(--c-ink));
+  --surface-glass: color-mix(in srgb, var(--c-base) 76%, transparent);
+  --surface-code: color-mix(in srgb, var(--c-base) 92%, var(--c-ink));
+  --surface-code-bar: color-mix(in srgb, var(--c-base) 86%, var(--c-ink));
+  --surface-accent-soft: color-mix(in srgb, var(--c-accent) 13%, var(--c-base));
+  --surface-accent-med: color-mix(in srgb, var(--c-accent) 22%, var(--c-base));
+  --surface-ink-soft: color-mix(in srgb, var(--c-ink) 7%, var(--c-base));
 
-  --border: color-mix(in srgb, var(--tone-fg) 12%, var(--tone-bg));
-  --border-strong: color-mix(in srgb, var(--tone-fg) 24%, var(--tone-bg));
+  --ink-1: var(--c-ink);
+  --ink-2: color-mix(in srgb, var(--c-ink) 82%, var(--c-base));
+  --ink-3: color-mix(in srgb, var(--c-ink) 58%, var(--c-base));
+  --ink-4: color-mix(in srgb, var(--c-ink) 40%, var(--c-base));
+  --accent-ink: var(--c-base);
+  --accent-text: var(--c-accent);
 
-  --accent-soft: color-mix(in srgb, var(--tone-accent) 14%, var(--tone-bg));
-  --accent-border: color-mix(in srgb, var(--tone-accent) 34%, var(--tone-bg));
-  --accent-hover: color-mix(in srgb, var(--tone-accent) 88%, var(--tone-fg));
+  --border: color-mix(in srgb, var(--c-ink) 12%, var(--c-base));
+  --border-strong: color-mix(in srgb, var(--c-ink) 22%, var(--c-base));
+  --border-accent: color-mix(in srgb, var(--c-accent) 46%, var(--c-base));
+  --ring: var(--c-accent);
+
+  --grid-dot: color-mix(in srgb, var(--c-ink) 10%, transparent);
+  --spot-accent: color-mix(in srgb, var(--c-accent) 18%, transparent);
+  --spot-border: color-mix(in srgb, var(--c-accent) 55%, transparent);
+  --shadow-sm: none;
+  --shadow-md: 0 0 0 1px var(--border);
+  --shadow-lg: 0 32px 80px -24px color-mix(in srgb, var(--c-base) 85%, transparent);
 }

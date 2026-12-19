@@ -7,508 +7,304 @@ import remarkGfm from "remark-gfm";
 import remarkRehype from "remark-rehype";
 import rehypeRaw from "rehype-raw";
 import rehypeSlug from "rehype-slug";
-import rehypeStringify from "rehype-stringify";
 import rehypeShiki from "@shikijs/rehype";
-import { createCssVariablesTheme } from "shiki";
+import rehypeStringify from "rehype-stringify";
+import { visit } from "unist-util-visit";
 import {
+  remarkOutpostAlerts,
   remarkOutpostLinks,
-  remarkCallouts,
-  remarkMermaidBlocks,
+  remarkOutpostMermaid,
   rehypeOutpostPolish,
 } from "./remark-outpost.mjs";
 
-export interface WikiSource {
-  id: string;
-  resource: string;
-}
+export const WIKI_ROOT = path.resolve(process.cwd(), "../openwiki");
+export const REPO_URL = "https://github.com/ADPer0705/outpost";
+export const OUTPOST_VERSION = "v2.2.0";
 
-export interface WikiHeading {
-  depth: number;
+export interface TocHeading {
+  depth: 2 | 3;
   slug: string;
   text: string;
 }
 
 export interface WikiPage {
-  slug: string;
-  url: string;
   relPath: string;
-  section: string;
+  slug: string; // e.g. "quickstart", "guides/web-ui", "" for home
+  url: string; // e.g. "/quickstart/", "/guides/web-ui/"
+  section: string; // "" for root pages, else "concepts"|"architecture"|...
+  isSectionIndex: boolean;
   title: string;
   description: string;
   type: string;
   tags: string[];
   verifiedAt: string;
-  verifiedBy: string;
-  sources: WikiSource[];
-  rawBody: string;
+  readingTimeMin: number;
+  rawMarkdown: string;
+  headings: TocHeading[];
   html: string;
-  headings: WikiHeading[];
-  readingMinutes: number;
-  wordCount: number;
-  githubEditUrl: string;
-}
-
-export interface NavGroup {
-  id: string;
-  label: string;
-  sectionHref: string;
-  items: WikiPage[];
 }
 
 export interface SectionMeta {
   id: string;
-  label: string;
-  description: string;
-  href: string;
-}
-
-export interface PortalItem {
-  page: WikiPage;
-  summary: string;
-}
-
-export interface PortalCategory {
-  id: string;
   title: string;
+  shortTitle: string;
   description: string;
-  href: string;
-  linkLabel: string;
-  items: PortalItem[];
+  order: string[];
 }
 
-export interface TagCount {
-  tag: string;
-  count: number;
-}
-
-export const SECTION_META: Record<string, SectionMeta> = {
-  architecture: {
-    id: "architecture",
-    label: "Architecture",
-    description:
-      "System topology, threat boundaries, request pipeline sequence, and daemon concurrency model.",
-    href: "/architecture/",
-  },
-  guides: {
-    id: "guides",
-    label: "Guides",
-    description:
-      "Practical setup, installation, OpenCode integration, YAML configuration, day-2 operations, and contributor workflows.",
-    href: "/guides/",
-  },
-  components: {
-    id: "components",
-    label: "Security Components",
-    description:
-      "Deep-dive contracts for every subsystem inside Outpost, from HTTP ingress and TOFU pinning to Bubblewrap sandboxing.",
-    href: "/components/",
-  },
-  reference: {
-    id: "reference",
-    label: "Reference",
-    description:
-      "Authoritative CLI command tree, HTTP and Unix control APIs, JSON-RPC error codes, and security glossary.",
-    href: "/reference/",
-  },
-};
-
-const SHORT_SUMMARIES: Record<string, string> = {
-  quickstart: "Install Outpost, initialize keys, and proxy your first MCP call in 5 minutes.",
-  "guides/installation-and-releases": "Linux release installer, SHA-256 verification, tarballs, and systemd setup.",
-  "guides/opencode-tutorial": "Connect OpenCode to Outpost with vault secrets, policies, and HITL approvals.",
-  "architecture/overview": "How the Go daemon, Rust ONNX sidecar, and sandbox layers fit together.",
-  "guides/configuration": "Field-by-field YAML reference for servers, upstreams, sandboxes, and policies.",
-  "components/config-loader": "Strict schema validation, path expansion, and preflight static checks.",
-  "guides/operations": "Runbooks for SIGHUP hot reloads, secret rotation, TOFU, and audit verification.",
-  "guides/troubleshooting": "Diagnose startup blockers, HTTP errors, sandbox denies, and detector issues.",
-  "guides/development": "Build targets, race-enabled Go tests, Rust tests, and Tier-1/Tier-2 E2E suites.",
-  "architecture/security-model": "Trust boundaries, BlastRadius tiers, Lethal Trifecta IFC, and crypto guarantees.",
-  "architecture/request-lifecycle": "End-to-end POST /mcp flow across forward and reverse interceptor stages.",
-  "components/authorization": "Deny-by-default glob matching, first-match-wins rules, and max_tier caps.",
-  "components/discovery-and-tofu": "Unicode/ANSI scrubbing, adversarial tiering, and rug-pull quarantine.",
-  "components/hitl-approvals": "Yield-and-resume approval gate and replay-protected TOTP for destructive ops.",
-  "components/inspection-and-dlp": "Rate limits, multi-encoding argument checks, and outbound secret redaction.",
-  "components/taint-and-session-risk": "Cross-turn entity/Salami/Winnowing taint, ONNX MaxSim, and risk FSM.",
-  "components/secrets-vault": "AES-256-GCM credential vault, secret:// expansion, and HKDF subkeys.",
-  "components/audit-and-telemetry": "Ed25519 hash-chained JSONL audit log and W3C traceparent OTLP spans.",
-  "components/control-plane": "0600 Unix domain socket API (/v1/*) powering live CLI administration.",
-  "components/sandbox-and-egress": "Bubblewrap namespaces, seccomp-bpf, Landlock VFS, and UDS egress proxy.",
-  "components/transport": "Stdio and Streamable HTTP drivers, anti-SSRF SafeDialer, mTLS, and OAuth 2.1.",
-  "components/ingress": "Host/Origin DNS-rebinding defense, Bearer auth, and client-bound sessions.",
-  "components/multiplexer": "Tool namespacing (<upstream>__<tool>), ID remapping, and server-RPC isolation.",
-  "components/supervisor": "Upstream lifecycle, exponential backoff, circuit breaker, and idle reaping.",
-  "architecture/runtime-model": "Goroutines, lock hierarchy, child process groups, and graceful shutdown.",
-  "reference/cli": "Every outpost subcommand, global flag, offline fallback, and JSON output.",
-  "reference/http-api": "POST /mcp wire format, headers, and admin.sock control endpoints.",
-  "reference/errors": "Lookup table for JSON-RPC codes (-32001 to -32015) and HTTP statuses.",
-  "reference/glossary": "Canonical definitions of Outpost security primitives and MCP concepts.",
-};
-
-const SECTION_ORDER: Array<{ id: string; label: string; sectionHref: string; slugs: string[] }> = [
+export const SECTIONS: SectionMeta[] = [
   {
-    id: "start",
-    label: "Start Here",
-    sectionHref: "/all-pages/",
-    slugs: ["quickstart", "guides/installation-and-releases", "guides/opencode-tutorial"],
+    id: "concepts",
+    title: "Concepts",
+    shortTitle: "Concepts",
+    description: "Threat model, trust boundaries, fail-closed principles, and the information-flow lattice.",
+    order: ["security-model"],
   },
   {
     id: "architecture",
-    label: "Architecture",
-    sectionHref: "/architecture/",
-    slugs: [
-      "architecture/overview",
-      "architecture/security-model",
-      "architecture/request-lifecycle",
-      "architecture/runtime-model",
-    ],
+    title: "Architecture",
+    shortTitle: "Architecture",
+    description: "Three planes, the onion security pipeline, discovery guard, and configuration/state boundaries.",
+    order: ["overview", "request-lifecycle", "configuration-and-state"],
   },
   {
     id: "guides",
-    label: "Guides",
-    sectionHref: "/guides/",
-    slugs: [
-      "guides/configuration",
-      "guides/operations",
-      "guides/troubleshooting",
-      "guides/development",
+    title: "Guides",
+    shortTitle: "Guides",
+    description: "Practical walkthroughs for installing, configuring upstreams, policies, secrets, Web UI, and operations.",
+    order: [
+      "installation",
+      "add-an-upstream",
+      "clients-and-policies",
+      "secrets-and-credentials",
+      "connect-an-agent",
+      "web-ui",
+      "operations-and-reloads",
+      "troubleshooting",
+      "incident-response",
+      "development",
     ],
   },
   {
-    id: "components",
-    label: "Security Components",
-    sectionHref: "/components/",
-    slugs: [
-      "components/ingress",
-      "components/multiplexer",
-      "components/authorization",
-      "components/discovery-and-tofu",
-      "components/inspection-and-dlp",
-      "components/taint-and-session-risk",
-      "components/hitl-approvals",
-      "components/sandbox-and-egress",
-      "components/secrets-vault",
-      "components/transport",
-      "components/supervisor",
-      "components/config-loader",
-      "components/control-plane",
-      "components/audit-and-telemetry",
-    ],
-  },
-  {
-    id: "reference",
-    label: "Reference",
-    sectionHref: "/reference/",
-    slugs: ["reference/cli", "reference/http-api", "reference/errors", "reference/glossary"],
-  },
-];
-
-const PORTAL_SPEC: Array<{
-  id: string;
-  title: string;
-  description: string;
-  href: string;
-  linkLabel: string;
-  slugs: string[];
-}> = [
-  {
-    id: "getting-started",
-    title: "Getting Started",
-    description: "Install binaries, initialize keys, and wire your first AI coding agent.",
-    href: "/guides/",
-    linkLabel: "All guides",
-    slugs: [
-      "quickstart",
-      "guides/installation-and-releases",
-      "guides/opencode-tutorial",
-      "architecture/overview",
-    ],
-  },
-  {
-    id: "config-ops",
-    title: "Configuration & Operations",
-    description: "Configure outpost.yaml, hot-reload policies, and troubleshoot deployments.",
-    href: "/guides/",
-    linkLabel: "Guides index",
-    slugs: [
-      "guides/configuration",
-      "components/config-loader",
-      "guides/operations",
-      "guides/troubleshooting",
-      "guides/development",
-    ],
-  },
-  {
-    id: "security-policy",
-    title: "Security Architecture & Policy",
-    description: "Threat boundaries, least-privilege rules, TOFU pins, and HITL approvals.",
-    href: "/architecture/",
-    linkLabel: "Architecture",
-    slugs: [
-      "architecture/security-model",
-      "architecture/request-lifecycle",
-      "components/authorization",
-      "components/discovery-and-tofu",
-      "components/hitl-approvals",
-    ],
-  },
-  {
-    id: "inspection-audit",
-    title: "Inspection, Taint & Auditing",
-    description: "Argument filtering, cross-turn taint tracking, vault secrets, and audit logs.",
-    href: "/components/",
-    linkLabel: "Components",
-    slugs: [
-      "components/inspection-and-dlp",
-      "components/taint-and-session-risk",
-      "components/secrets-vault",
-      "components/audit-and-telemetry",
-      "components/control-plane",
-    ],
-  },
-  {
-    id: "sandbox-runtime",
-    title: "Sandboxing, Transports & Runtime",
-    description: "Linux kernel containment, upstream routing, process lifecycle, and HTTP ingress.",
-    href: "/components/",
-    linkLabel: "Components",
-    slugs: [
-      "components/sandbox-and-egress",
-      "components/transport",
-      "components/ingress",
-      "components/multiplexer",
-      "components/supervisor",
-      "architecture/runtime-model",
+    id: "security",
+    title: "Security",
+    shortTitle: "Security",
+    description: "Deep dives into IAM, TOFU pinning, DLP/taint/session risk, Linux sandboxing, OAuth brokering, and audit.",
+    order: [
+      "identity-and-access",
+      "tool-trust-and-input-inspection",
+      "dlp-taint-and-session-risk",
+      "sandbox-network-and-runtime-limits",
+      "secrets-and-credential-brokering",
+      "human-oversight-audit-and-preflight",
     ],
   },
   {
     id: "reference",
-    title: "Reference & Lookup",
-    description: "Commands, endpoints, JSON-RPC error codes, and security definitions.",
-    href: "/reference/",
-    linkLabel: "Reference",
-    slugs: [
-      "reference/cli",
-      "reference/http-api",
-      "reference/errors",
-      "reference/glossary",
+    title: "Reference",
+    shortTitle: "Reference",
+    description: "Exact contracts for CLI flags, YAML config keys, MCP HTTP, control socket, Web UI API, and error codes.",
+    order: [
+      "cli",
+      "configuration",
+      "http-api",
+      "control-plane-api",
+      "web-ui-api",
+      "errors-and-limits",
+      "package-map",
+      "glossary",
     ],
   },
 ];
 
-function resolveOpenWikiDir(): string {
-  const candidates = [
-    path.resolve(process.cwd(), "..", "openwiki"),
-    path.resolve(process.cwd(), "openwiki"),
-  ];
-  for (const dir of candidates) {
-    if (fs.existsSync(dir)) return dir;
-  }
-  throw new Error(`Could not locate openwiki directory from ${process.cwd()}`);
-}
+const SECTION_MAP = new Map(SECTIONS.map((s) => [s.id, s]));
 
-function walkMarkdownFiles(dir: string, root: string, out: string[] = []): string[] {
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  for (const entry of entries) {
+function collectMarkdownFiles(dir: string, base = dir): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name.startsWith(".")) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === "misc") continue;
-      walkMarkdownFiles(full, root, out);
-      continue;
+      out.push(...collectMarkdownFiles(full, base));
+    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+      out.push(path.relative(base, full).split(path.sep).join("/"));
     }
-    if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-    if (entry.name === "index.md") continue;
-    out.push(path.relative(root, full).split(path.sep).join("/"));
   }
-  return out;
+  return out.sort();
 }
 
-let cachedPagesPromise: Promise<WikiPage[]> | null = null;
-
-export async function getAllWikiPages(): Promise<WikiPage[]> {
-  if (!cachedPagesPromise) {
-    cachedPagesPromise = loadAndRenderAll();
-  }
-  return cachedPagesPromise;
+function extractNodeText(node: unknown): string {
+  if (!node || typeof node !== "object") return "";
+  const n = node as { type?: string; value?: string; children?: unknown[] };
+  if (n.type === "text" || n.type === "inlineCode") return n.value || "";
+  if (Array.isArray(n.children)) return n.children.map(extractNodeText).join("");
+  return "";
 }
 
-async function loadAndRenderAll(): Promise<WikiPage[]> {
-  const openwikiDir = resolveOpenWikiDir();
-  const relFiles = walkMarkdownFiles(openwikiDir, openwikiDir);
+function extractTitle(markdown: string, fallback: string): string {
+  const m = markdown.match(/^#\s+(.+)$/m);
+  return m ? m[1].trim() : fallback;
+}
 
+function stripLeadingH1(markdown: string): string {
+  return markdown.replace(/^\s*#\s+.+\r?\n+/, "");
+}
+
+function estimateReadingTime(markdown: string): number {
+  const words = markdown
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`]*`/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+  return Math.max(1, Math.round(words / 220));
+}
+
+function extractDescription(markdown: string, fmDesc?: string): string {
+  if (fmDesc && fmDesc.trim()) return fmDesc.trim();
+  const lines = stripLeadingH1(markdown)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#") && !l.startsWith(">") && !l.startsWith("```") && !l.startsWith("|"));
+  return (lines[0] || "Outpost zero-trust MCP security gateway documentation.").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+}
+
+function buildProcessor(relPath: string, headings: TocHeading[]) {
+  return unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkOutpostLinks(relPath))
+    .use(remarkOutpostAlerts())
+    .use(remarkOutpostMermaid())
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(rehypeRaw)
+    .use(rehypeSlug)
+    .use(() => (tree) => {
+      visit(tree, "element", (node: { tagName?: string; properties?: Record<string, unknown>; children?: unknown[] }) => {
+        if ((node.tagName === "h2" || node.tagName === "h3") && node.properties?.id) {
+          const text = extractNodeText(node).trim();
+          if (text) {
+            headings.push({
+              depth: node.tagName === "h2" ? 2 : 3,
+              slug: String(node.properties.id),
+              text,
+            });
+          }
+        }
+      });
+    })
+    .use(rehypeShiki, {
+      themes: {
+        light: "github-light",
+        dark: "github-dark-dimmed",
+      },
+      defaultColor: false,
+    })
+    .use(rehypeOutpostPolish())
+    .use(rehypeStringify, { allowDangerousHtml: true });
+}
+
+let cachedPages: WikiPage[] | null = null;
+
+export async function getAllPages(): Promise<WikiPage[]> {
+  if (cachedPages) return cachedPages;
+
+  const files = collectMarkdownFiles(WIKI_ROOT);
   const pages: WikiPage[] = [];
-  for (const relPath of relFiles) {
-    const absPath = path.join(openwikiDir, relPath);
-    const raw = fs.readFileSync(absPath, "utf8");
-    const parsed = matter(raw);
+
+  for (const relPath of files) {
+    const rawFile = fs.readFileSync(path.join(WIKI_ROOT, relPath), "utf8");
+    const parsed = matter(rawFile);
     const data = parsed.data as Record<string, unknown>;
-    const slug = relPath.replace(/\.md$/, "");
-    const section = slug.includes("/") ? slug.split("/")[0] : "start";
+    const bodyRaw = parsed.content;
 
-    const verifiedList = Array.isArray(data.verified) ? data.verified : [];
-    const firstVerified = (verifiedList[0] ?? {}) as Record<string, unknown>;
-    const rawVerifiedAt = firstVerified.at;
+    const isRootIndex = relPath === "index.md";
+    const isSectionIndex = !isRootIndex && relPath.endsWith("/index.md");
+    const parts = relPath.split("/");
+    const section = parts.length > 1 ? parts[0] : "";
+
+    let slug = relPath.replace(/\.md$/, "");
+    if (isRootIndex) slug = "";
+    else if (isSectionIndex) slug = section;
+
+    const url = slug ? `/${slug}/` : "/";
+    const fallbackTitle = isSectionIndex
+      ? SECTION_MAP.get(section)?.title || section
+      : path.basename(relPath, ".md").replace(/-/g, " ");
+
+    const title = (typeof data.title === "string" && data.title.trim()) || extractTitle(bodyRaw, fallbackTitle);
+    const description = extractDescription(
+      bodyRaw,
+      typeof data.description === "string" ? data.description : undefined,
+    );
+    const type = typeof data.type === "string" ? data.type : isSectionIndex ? "index" : "guide";
+    const tags = Array.isArray(data.tags) ? data.tags.map(String) : [];
+
     let verifiedAt = "";
-    if (rawVerifiedAt instanceof Date) {
-      verifiedAt = rawVerifiedAt.toISOString().slice(0, 10);
-    } else if (rawVerifiedAt) {
-      const d = new Date(String(rawVerifiedAt));
-      verifiedAt = Number.isNaN(d.getTime()) ? String(rawVerifiedAt).slice(0, 10) : d.toISOString().slice(0, 10);
+    if (Array.isArray(data.verified) && data.verified[0] && typeof data.verified[0].at === "string") {
+      verifiedAt = data.verified[0].at.slice(0, 10);
+    } else if (data.generated && typeof (data.generated as { at?: string }).at === "string") {
+      verifiedAt = String((data.generated as { at: string }).at).slice(0, 10);
     }
-    const verifiedBy = firstVerified.by ? String(firstVerified.by) : "openwiki";
 
-    const sourcesRaw = Array.isArray(data.sources) ? data.sources : [];
-    const sources: WikiSource[] = sourcesRaw
-      .map((s) => {
-        const rec = s as Record<string, unknown>;
-        return {
-          id: String(rec.id ?? ""),
-          resource: String(rec.resource ?? ""),
-        };
-      })
-      .filter((s) => s.resource.length > 0);
-
-    const cssVarsTheme = createCssVariablesTheme({
-      name: "outpost-three-tone",
-      variablePrefix: "--shiki-",
-      variableDefaults: {},
-      fontStyle: true,
-    });
-
-    const headings: WikiHeading[] = [];
-    const processor = unified()
-      .use(remarkParse)
-      .use(remarkGfm)
-      .use(remarkOutpostLinks, { openwikiRelPath: relPath })
-      .use(remarkCallouts)
-      .use(remarkMermaidBlocks)
-      .use(remarkRehype, { allowDangerousHtml: true })
-      .use(rehypeRaw)
-      .use(rehypeSlug)
-      .use(rehypeShiki, {
-        theme: cssVarsTheme,
-        addLanguageClass: true,
-        transformers: [
-          {
-            pre(node) {
-              if (this.options.lang) {
-                node.properties["data-language"] = this.options.lang;
-              }
-            },
-          },
-        ],
-      })
-      .use(rehypeOutpostPolish, { headings })
-      .use(rehypeStringify, { allowDangerousHtml: true });
-
-    const file = await processor.process(parsed.content);
-    const words = parsed.content.trim().split(/\s+/).filter(Boolean).length;
-    const readingMinutes = Math.max(1, Math.round(words / 210));
+    const contentForRender = stripLeadingH1(bodyRaw);
+    const headings: TocHeading[] = [];
+    const html = String(await buildProcessor(relPath, headings).process(contentForRender));
 
     pages.push({
-      slug,
-      url: `/${slug}/`,
       relPath,
+      slug,
+      url,
       section,
-      title: String(data.title ?? slug),
-      description: String(data.description ?? ""),
-      type: String(data.type ?? "doc"),
-      tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
+      isSectionIndex,
+      title,
+      description,
+      type,
+      tags,
       verifiedAt,
-      verifiedBy,
-      sources,
-      rawBody: parsed.content.trim(),
-      html: String(file),
+      readingTimeMin: estimateReadingTime(bodyRaw),
+      rawMarkdown: bodyRaw,
       headings,
-      readingMinutes,
-      wordCount: words,
-      githubEditUrl: `https://github.com/ADPer0705/outpost/blob/main/openwiki/${relPath}`,
+      html,
     });
   }
 
-  // Sort deterministically according to SECTION_ORDER
-  const rankMap = new Map<string, number>();
-  let idx = 0;
-  for (const grp of SECTION_ORDER) {
-    for (const s of grp.slugs) {
-      rankMap.set(s, idx++);
-    }
-  }
-
-  pages.sort((a, b) => {
-    const ra = rankMap.get(a.slug) ?? 9999;
-    const rb = rankMap.get(b.slug) ?? 9999;
-    if (ra !== rb) return ra - rb;
-    return a.slug.localeCompare(b.slug);
-  });
-
+  cachedPages = pages;
   return pages;
 }
 
-export function getNavGroups(pages: WikiPage[]): NavGroup[] {
-  const bySlug = new Map(pages.map((p) => [p.slug, p]));
-  const used = new Set<string>();
-  const groups: NavGroup[] = [];
+export async function getOrderedSidebar(): Promise<
+  Array<{ meta: SectionMeta; pages: WikiPage[] }>
+> {
+  const all = await getAllPages();
+  return SECTIONS.map((meta) => {
+    const sectionPages = all.filter((p) => p.section === meta.id && !p.isSectionIndex);
+    sectionPages.sort((a, b) => {
+      const aName = path.basename(a.relPath, ".md");
+      const bName = path.basename(b.relPath, ".md");
+      const ai = meta.order.indexOf(aName);
+      const bi = meta.order.indexOf(bName);
+      if (ai >= 0 && bi >= 0) return ai - bi;
+      if (ai >= 0) return -1;
+      if (bi >= 0) return 1;
+      return a.title.localeCompare(b.title);
+    });
+    return { meta, pages: sectionPages };
+  });
+}
 
-  for (const spec of SECTION_ORDER) {
-    const items: WikiPage[] = [];
-    for (const s of spec.slugs) {
-      const p = bySlug.get(s);
-      if (p) {
-        items.push(p);
-        used.add(s);
-      }
-    }
-    if (items.length > 0) {
-      groups.push({ id: spec.id, label: spec.label, sectionHref: spec.sectionHref, items });
-    }
+export async function getOrderedDocSequence(): Promise<WikiPage[]> {
+  const all = await getAllPages();
+  const seq: WikiPage[] = [];
+  const quickstart = all.find((p) => p.slug === "quickstart");
+  if (quickstart) seq.push(quickstart);
+  const sidebar = await getOrderedSidebar();
+  for (const group of sidebar) {
+    seq.push(...group.pages);
   }
-
-  const remaining = pages.filter((p) => !used.has(p.slug));
-  if (remaining.length > 0) {
-    groups.push({ id: "other", label: "Additional Pages", sectionHref: "/all-pages/", items: remaining });
-  }
-  return groups;
+  return seq;
 }
 
-export function getShortSummary(page: WikiPage): string {
-  return SHORT_SUMMARIES[page.slug] || page.description;
-}
-
-export function getPortalCategories(pages: WikiPage[]): PortalCategory[] {
-  const bySlug = new Map(pages.map((p) => [p.slug, p]));
-  return PORTAL_SPEC.map((spec) => ({
-    id: spec.id,
-    title: spec.title,
-    description: spec.description,
-    href: spec.href,
-    linkLabel: spec.linkLabel,
-    items: spec.slugs
-      .map((s) => bySlug.get(s))
-      .filter((p): p is WikiPage => Boolean(p))
-      .map((page) => ({
-        page,
-        summary: getShortSummary(page),
-      })),
-  })).filter((cat) => cat.items.length > 0);
-}
-
-export function getAllTags(pages: WikiPage[]): TagCount[] {
-  const counts = new Map<string, number>();
-  for (const page of pages) {
-    for (const tag of page.tags) {
-      counts.set(tag, (counts.get(tag) ?? 0) + 1);
-    }
-  }
-  return Array.from(counts.entries())
-    .map(([tag, count]) => ({ tag, count }))
-    .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.tag.localeCompare(b.tag)));
-}
-
-export function formatSourceHref(resource: string): { label: string; href: string } {
-  const clean = resource.replace(/^repo:\/\//, "");
-  return {
-    label: clean,
-    href: `https://github.com/ADPer0705/outpost/blob/main/${clean}`,
-  };
+export async function getSectionMeta(sectionId: string): Promise<SectionMeta | undefined> {
+  return SECTION_MAP.get(sectionId);
 }

@@ -1,30 +1,30 @@
 import type { APIRoute } from "astro";
-import { getAllWikiPages, getNavGroups } from "../lib/wiki";
+import { getOrderedDocSequence, OUTPOST_VERSION } from "../lib/wiki";
 
-export const GET: APIRoute = async () => {
-  const pages = await getAllWikiPages();
-  const groups = getNavGroups(pages);
-  const ordered = groups.flatMap((g) => g.items);
+export const GET: APIRoute = async ({ site }) => {
+  const origin = (site?.toString() || "https://outpost.dearanayji.rocks").replace(/\/$/, "");
+  const seq = await getOrderedDocSequence();
 
-  const blocks: string[] = [
-    "# Outpost v2.1.0 Complete Documentation",
-    "URL: https://outpost.dearanayji.rocks/",
+  const chunks: string[] = [
+    `# Outpost Full Documentation (${OUTPOST_VERSION})`,
+    "",
+    `Source: ${origin}`,
     "",
   ];
 
-  for (const page of ordered) {
-    blocks.push("================================================================================");
-    blocks.push(`PAGE: ${page.title}`);
-    blocks.push(`URL: https://outpost.dearanayji.rocks${page.url}`);
-    blocks.push(`SOURCE: openwiki/${page.relPath}`);
-    if (page.description) blocks.push(`SUMMARY: ${page.description}`);
-    blocks.push("================================================================================");
-    blocks.push("");
-    blocks.push(page.rawBody);
-    blocks.push("");
+  for (const p of seq) {
+    chunks.push(
+      "---",
+      "",
+      `# ${p.title}`,
+      `URL: ${origin}${p.url}`,
+      "",
+      p.rawMarkdown.trim().replace(/^#\s+.+\r?\n+/, ""),
+      "",
+    );
   }
 
-  return new Response(blocks.join("\n"), {
+  return new Response(chunks.join("\n"), {
     headers: { "Content-Type": "text/plain; charset=utf-8" },
   });
 };

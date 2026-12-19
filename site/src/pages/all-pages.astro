@@ -1,136 +1,46 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
-import { getAllWikiPages, getNavGroups, getAllTags } from "../lib/wiki";
+import { getAllPages, getOrderedSidebar } from "../lib/wiki";
 
-const pages = await getAllWikiPages();
-const navGroups = getNavGroups(pages);
-const sortedAlpha = [...pages].sort((a, b) => a.title.localeCompare(b.title));
-const allTags = getAllTags(pages);
-const topTags = allTags.slice(0, 14);
+const all = await getAllPages();
+const sidebarGroups = await getOrderedSidebar();
+const quickstart = all.find((p) => p.slug === "quickstart");
+const total = all.filter((p) => !p.isSectionIndex && p.slug !== "").length;
 ---
 
-<BaseLayout
-  title="All Pages & Topics"
-  description={`Alphabetical directory and topic tag index of all ${sortedAlpha.length} Outpost v2.1.0 documentation pages.`}
-  canonicalPath="/all-pages/"
-  currentSlug="all-pages"
-  navGroups={navGroups}
->
-  <div class="container docs-shell docs-shell--index">
-    <aside class="docs-sidebar" aria-label="Wiki navigation">
-      {navGroups.map((group) => (
-        <div class="sidebar-group">
-          <div class="sidebar-heading">
-            <a href={group.sectionHref}>{group.label}</a>
-          </div>
-          <ul class="sidebar-nav">
-            {group.items.map((item) => (
-              <li>
-                <a href={item.url}>{item.title}</a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </aside>
+<BaseLayout title="All documentation pages" description="Complete directory of Outpost documentation.">
+  <section class="home-band">
+    <div class="band-head">
+      <div>
+        <h1 class="doc-title">All documentation pages</h1>
+        <p class="band-sub">{total} pages organized across concepts, architecture, guides, security deep dives, and exact references.</p>
+      </div>
+    </div>
 
-    <section class="docs-article">
-      <nav class="breadcrumbs" aria-label="Breadcrumb">
-        <a href="/">Home</a>
-        <span>/</span>
-        <span aria-current="page">All Pages</span>
-      </nav>
+    {quickstart && (
+      <div style="margin-bottom: 28px;">
+        <a class="section-card" href={quickstart.url}>
+          <span class="section-card__title">{quickstart.title}</span>
+          <span class="section-card__desc">{quickstart.description}</span>
+        </a>
+      </div>
+    )}
 
-      <header class="article-header">
-        <h1>All Pages &amp; Topics</h1>
-        <p class="article-lead">
-          Complete A-Z directory of all {sortedAlpha.length} Outpost wiki pages. Filter by keyword or topic tag.
-        </p>
-
-        <div class="dir-controls">
-          <label for="dir-filter" class="visually-hidden">Filter documentation pages</label>
-          <input
-            id="dir-filter"
-            type="search"
-            class="dir-input"
-            placeholder="Filter pages by title, summary, or tag..."
-            autocomplete="off"
-          />
-          <span class="dir-count" id="dir-count">{sortedAlpha.length} of {sortedAlpha.length} pages</span>
-        </div>
-
-        <div class="tag-filter-bar" role="group" aria-label="Filter by topic tag">
-          <button type="button" class="tag-filter-btn is-active" data-tag="all">
-            All ({sortedAlpha.length})
-          </button>
-          {topTags.map((t) => (
-            <button type="button" class="tag-filter-btn" data-tag={t.tag}>
-              {t.tag} ({t.count})
-            </button>
+    {sidebarGroups.map((group) => (
+      <section style="margin-bottom: 36px;">
+        <h2 style="margin: 0 0 6px; font-size: 1.3rem; letter-spacing: -0.02em;">
+          <a href={`/${group.meta.id}/`} style="color: var(--ink-1);">{group.meta.title}</a>
+        </h2>
+        <p style="margin: 0 0 12px; color: var(--ink-3); font-size: 0.92rem;">{group.meta.description}</p>
+        <div class="section-grid">
+          {group.pages.map((p) => (
+            <a class="section-card" href={p.url}>
+              <span class="section-card__title">{p.title}</span>
+              <span class="section-card__desc">{p.description}</span>
+            </a>
           ))}
         </div>
-      </header>
-
-      <div class="category-list" id="dir-list">
-        {sortedAlpha.map((item) => (
-          <a
-            href={item.url}
-            class="category-row"
-            data-title={item.title.toLowerCase()}
-            data-desc={item.description.toLowerCase()}
-            data-tags={item.tags.join(" ").toLowerCase()}
-          >
-            <div class="category-row-main">
-              <h2 class="category-row-title">{item.title}</h2>
-              <p class="category-row-desc">{item.description}</p>
-            </div>
-            <div class="category-row-meta">
-              <span class="chip chip--accent">{item.section}</span>
-              <span class="chip">{item.readingMinutes} min read</span>
-            </div>
-          </a>
-        ))}
-      </div>
-    </section>
-  </div>
-
-  <script is:inline>
-    (() => {
-      const input = document.getElementById("dir-filter");
-      const countEl = document.getElementById("dir-count");
-      const rows = Array.from(document.querySelectorAll("#dir-list .category-row"));
-      const tagBtns = Array.from(document.querySelectorAll(".tag-filter-btn"));
-      if (!rows.length) return;
-
-      let activeTag = "all";
-
-      function applyFilter() {
-        const q = (input?.value || "").trim().toLowerCase();
-        let shown = 0;
-        for (const row of rows) {
-          const title = row.getAttribute("data-title") || "";
-          const desc = row.getAttribute("data-desc") || "";
-          const tags = row.getAttribute("data-tags") || "";
-          const tagList = tags.split(/\s+/).filter(Boolean);
-          const matchesTag = activeTag === "all" || tagList.includes(activeTag);
-          const matchesQuery = !q || title.includes(q) || desc.includes(q) || tags.includes(q);
-          const visible = matchesTag && matchesQuery;
-          row.hidden = !visible;
-          if (visible) shown++;
-        }
-        if (countEl) {
-          countEl.textContent = `${shown} of ${rows.length} pages`;
-        }
-      }
-
-      if (input) input.addEventListener("input", applyFilter);
-      tagBtns.forEach((btn) => {
-        btn.addEventListener("click", () => {
-          activeTag = btn.getAttribute("data-tag") || "all";
-          tagBtns.forEach((b) => b.classList.toggle("is-active", b === btn));
-          applyFilter();
-        });
-      });
-    })();
-  </script>
+      </section>
+    ))}
+  </section>
 </BaseLayout>
