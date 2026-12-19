@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:b8eae92c934543f9a2ef2db68ab41c61cb6acf00b1f5f48d50e03530326b440c",
+  "claims": [
+    {
+      "id": "claim_30d864839b82440298bc082073806dea",
+      "statement": "outpost ui validates a loopback listen address, mints a bootstrap URL, prints listening output (JSON event shape with --json), opens a browser unless --no-open, and shuts down on SIGINT/SIGTERM.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/ui.go#L30-L105",
+          "version": "repo-lines-v1:sha256:ba6c00b9b4fc750e6ec9945c1f50061cc9d32ac41a718d2447d86f9d6bb1ee3f:eyJzZWxlY3RlZExpbmVDb3VudCI6NzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ0NjA0MmUyZDliOWQyZWQxZjhjOGQxYzRkYmEyMWZkNjQ5MjllOGU1YzczZDFlNTI1N2RkMWQ1YzE0NWQyYjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU2ODA2ZjE1NWM1YWMxYWUyNzIyY2EwNmYyYWM5Y2FkY2I4ODFiOTEyM2NiNjI0YTNjMTA0NzViNDQ0OWRjMmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI1YTc4ZWJmYTY0MWZlMDIwMjcyYjNjYWQ0NWIxNDdhMDI4MTkzZjZiMDM5ODc0ZGIyZjIwY2IxMDZiMWMyNjEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_9a9376fb2f1d4cf7b1723f1f641e6d5d",
+      "statement": "ValidateLoopbackAddr accepts only localhost, 127.0.0.1 or ::1 with a valid port.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ui/middleware.go#L23-L38",
+          "version": "repo-lines-v1:sha256:64181897919e7f6b97e6cc4a8995d86c84b32792b1e6b3e3fad8bff27ffd1977:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNmNDQzOTZmN2I0ZjIzMDRhM2QzYjkwZDJhZGRmNmJjZTgyY2VlNDk1YjFhOWY5ZDgwN2M4YjdiOTVhMTc5MjYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ5ODNiNGJhMWMxYWYzYzExODE2ZmNkNjk3MjFjM2M3ZDgzYjk1ZGY4Y2MyN2M2NmU2ODgzNTA3NjRkMGVlOTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImI0MDA2NGRiNTAzZWY3YzM3YTdiNWEzYTNkM2E5YzM2MTdlYTQzZjY2MDA3ZWJjODVjZTM1MWRlOGE3ZjJlMzMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_9e1f156941b4402487b3344b839aea33",
+      "statement": "Bootstrap tokens are 32 CSPRNG bytes with 5-minute TTL (max 64 outstanding); UI sessions slide on a 12-hour idle TTL.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ui/auth.go#L19-L30",
+          "version": "repo-lines-v1:sha256:5b90ba0fa0ed94b29061f4f62f8d33637702a5091208e1447d6b10b3a5529779:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUwOWVkOTAyMjcwNzdmMmQ3ODVkZWYxODRiZGM3MDcwOWExNjUyY2VkMmM1MTdkZWNmNzQ5ZDlkMjgyYjJjZTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk2MjkwYzcwNmJlMzU5MWVhODgwOWVkNTE1YmEzMWM1NjE1M2ZmMjY0ZGYxMTAxMjNiNjhhNDBmMjkxZmMxMGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVlN2RiZjVhZjc2NTQ4NTUxZWMzYmVhMzk0NGNhY2Y0ZGYxMjA5OWEwNWE3YWM1MTFhZjAwNDI4NTk1ZmExNDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhlODM0YmJmMzU5NTQ0M2E1ZmI5OTA3NTA4MWI2ZmVlODYxMjYyOTBhZjA1MGYxY2FjNDI3YzlhOTUyOGQyOWIifQ"
+        },
+        {
+          "resource": "repo://internal/ui/auth.go#L85-L105",
+          "version": "repo-lines-v1:sha256:2683332db1162471d04c12e980aab597a6c0f11324cfe9855ec6bb40efc30d6a:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0ZWZjNDk0MThkMjZkY2YxMjliMjJhNmFhMjExMDhjZWVjMzc2NzdhMzJkMDhlOWQ1ZmVlMzVkZGE2NmJiOWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkyODUxODU1NGMzMjk0MGIwY2QyZTQwNjI3YjhkNmYzZjQyYmU1Mzk3MzE4MTIyNWViNDEzYmFiNWE2MWM0YTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdjMTA3NWM1ZDY4ODkzNmNiZWJlMjIzNDRkYWM2YWQ2ODM2ZjViMzIyMTZlNDI5OTU4YmZjZTUyM2ExODVjZTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjliMDM1YmYyNTZiM2ZmNzRhZThiMTkzMTk5Y2E5N2QyOGEzZGQ5YmE5OTAyYWYzMzcyOTczZmY2ZGE5ZmVlODYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_0a27d3447f0e476894d35ec3c53672a0",
+      "statement": "UI server stacks securityHeaders over host/origin guard and auth+CSRF middleware; session cookie is HttpOnly named outpost_ui_session and mutations require X-Outpost-CSRF.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ui/auth.go#L10-L18",
+          "version": "repo-lines-v1:sha256:b45b390da2cc46c7eb7fcfb1cdd337f67dbfd856f4253d655481926ebe19f403:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjI2ZjM3ZGE1MzZiMTJiODZhZjcwZTNiNTc3Nzg3N2FjNTg4ODJhNmIwZTMwYmUxZDlmYzU5MWJhZGY4NDllMiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYWM5OGZjMjMxMzU0YTA3NTEwYzcwZWM3N2RmZDNhNzQ3MTYwYjlmNDVlM2JhNzk3YmY4MzI0NTBmNDY3NzYyZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMmI1ZDkzMmVkMWJlNzM5Y2M0ZTYwNjE1YTFjYWYxYmJjODZhNjRjOGJlMjJlOGRlYzhkNDdlNjFjZGMyYWUxNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjg3ZDMyNWYxNTk2MDU0ZTk1OGVjYTljNjQwYWJlYTljMWZkOWYyNDU0OTgyMDI5MmU2ZjdmMWJhNWEwOTFhMiJ9"
+        },
+        {
+          "resource": "repo://internal/ui/server.go#L55-L68",
+          "version": "repo-lines-v1:sha256:37877991b300753eb4ca49c83fa01d491ce78825f5e03085bb6b9eee6a00fb68:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY1MDFmZGY4ZjRmMzRjYWM2YjY2ZTJjYTVkNjE5NmFlNWQzMTFlNTIwNzUxMGExZGJlZWI0ZjU0ZjBjNjE2MWIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk5MTJlYWJlZTNhMmRiNjE1MDUwMWUwMGQyOTg2YmNmNjQ1ZTNhNzNjZTA0MWE5OTlhZWM3NTUwMzkyMTE3ODQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFjNDg5M2IwOGUxNzM3YWJkZDhlOTE1YTVkMjdmNDkyMTkzMDVjMzJiM2NiODg3MTBiMDc4YjRjODk2M2JmN2MifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_1672d5aaf60943b68ce634fd6c848ff0",
+      "statement": "serve --ui-listen implies the embedded UI; server.ui_listen enables it in the daemon with an ephemeral loopback default when empty.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/serve.go#L48-L70",
+          "version": "repo-lines-v1:sha256:28e4f70c094c7b53cd25cb8bcc9c9a8bab235e1e595321f5d241b1c7f4890e48:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyYjkzZjhmZmFhNGU4OGE1MjQ0M2NlNzg3N2I0NTUyMjA2NTMwYjI2YTVmNDk4NDU2NjI5OTZlZDhjMmNhYTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZkY2Y4OTgxZjYxNjdkMzQ4MDcyZjgzYTVlMmJmMmNiODJkZTc5OTg5NmE1MDhmY2EwOGFiMGM2OTE4NDkzZDQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjExMTM0ZWU2YmNmOWM0YmM2OGY4OTc5MmEyYWJjMTNiNjYyYWViZTRkNDFkMDJmNTk2ZTcyOWZhYWYxNDQ2ODYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFlMGY5OGQ2YjMyNDIzYTE4NDdiNzNjMmYxYjlmOTEwNTE5YTI3NmVlNjdjODRhYjVjNGRkYjdmZGEyY2YzOTQifQ"
+        },
+        {
+          "resource": "repo://internal/daemon/daemon.go#L445-L456",
+          "version": "repo-lines-v1:sha256:f670721631565892243a2ba3f8b65e5e0507db0ba49f30886f944841af0c9277:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFhMmExMTAwOTcxN2QwNGFmMWUxNDVkNmIzY2IxOWEwN2IyZWRjMzllYTdmYWE2M2E5MWFlMWZhYzljYjZiMGIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU3ODUzMjc2OGY3NWZjYWIyODdhNmZmNmU5ZmMzYWNmYWNmMzkwYzAxMzNkZDc4ODNhYzY2MmM1YmVkYTVmNGIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY0M2VkOWVhNTlkMzA2NzZjNThjZjI5YjcwMjcxYWYwNDhlZDI3ZTRiNzBiOWE5MmMyYzRjMzUyM2JjOWRkOGIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjUwNDJmMjI5ZjA3YjI2Njc4NTM1NjMwNzc0YzA5MzYxMTgxOTI4NjZmMzRhODc2MzM2NzBjNjJhY2NiNDgwYmQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_94dfc73d01fd4ca487ae969f057c01f0",
+      "statement": "The embedded SPA serves web.DistFS with a fallback stub when the UI has not been built.",
+      "evidence": [
+        {
+          "resource": "repo://web/embed.go#L13-L22",
+          "version": "repo-lines-v1:sha256:5fe927538a6b4c252aa0896291dfc8f1921b5624444b36399fd938efd6ed580f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhhOTBjMzYzZGE3ODczYTRkZWQzYzg1YjdkNjM1MzRmODY5ZWU0YWMyNmZiMDg2MmYzOTc4OTAxMWFlOGVkYzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY1NzRjMWY2NjcwODU0ZmM0Y2U3ZWU4MzQ0MWNhNjljMzYzMDVmNTg2M2RlOTQwNWJkNDAzODA3MDdhNWY3ZGEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNjNGZhOTdkMDIzMzM2MmRlNjczN2FmNDMyNTZmYzAzY2RiYjc4MDY4OGI2OTdjMzFlN2UyNDVmYzQzMTBlZGEifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

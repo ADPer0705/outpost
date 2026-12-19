@@ -1,8 +1,8 @@
 {
-  "updatedAt": "2026-12-07T06:33:53.961Z",
-  "command": "update",
-  "gitHead": "1a108c9c10be9a8b9b89eb8d76f3cadca259502c",
-  "model": "host-agent/antigravity",
+  "updatedAt": "2026-12-19T09:30:19.615Z",
+  "command": "init",
+  "gitHead": "c878ac385f60f660497a3be591cddbc5b982cf10",
+  "model": "host-agent/opencode",
   "status": "complete",
   "language": "en"
 }

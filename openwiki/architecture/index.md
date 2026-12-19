@@ -1,6 +1,11 @@
-# Files
+# Architecture
 
-- [Architecture overview](overview.md) - How Outpost v2.1.0 is assembled into a zero-trust MCP security gateway across core, firewall pipeline, sandbox/transport, ONNX detector sidecar, and daemon composition root.
-- [Request lifecycle](request-lifecycle.md) - Step-by-step path of a POST /mcp call in Outpost v2.1.0 through Host/Origin validation, bearer auth, strict JSON-RPC parsing, session binding, lazy TOFU discovery, forward pipeline, HITL suspend/resume, upstream execution, reverse onion sanitization/DLP/taint, and Ed25519 audit recording.
-- [Runtime model, concurrency and shutdown](runtime-model.md) - Goroutines, lock hierarchy, channel backpressure, child process groups (upstream stdio, egress proxy, ONNX detector), hot-reload semantics, and safe shutdown ordering in Outpost v2.1.0.
-- [Security Model & Threat Architecture](security-model.md) - Threat model, trust boundaries, adversarial BlastRadius compilation, Lethal Trifecta IFC state machine, fail-closed invariants, cryptographic guarantees, and explicit release bounds in Outpost v2.1.0.
+How Outpost is structured internally, how every MCP request moves through the security pipeline, and where configuration and runtime state live.
+
+**Recommended reading order:**
+
+1. **[Architecture overview](overview.md)** — The three planes (data, control, admin/UI), trust boundaries, package layering, and runtime model.
+2. **[Request lifecycle](request-lifecycle.md)** — End-to-end flow of `tools/list` and `tools/call` through discovery, the forward/reverse onion pipeline, HITL suspension, and upstream dispatch.
+3. **[Configuration and state](configuration-and-state.md)** — On-disk files (`outpost.yaml`, keys, vault, audit log, TOFU pins), in-memory state, and what survives reload versus restart.
+
+Related: [Security model](../concepts/security-model.md) · [Package map](../reference/package-map.md) · [Wiki home](../index.md)

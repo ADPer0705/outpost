@@ -1,85 +1,78 @@
 ---
-type: guide
+type: how-to
 title: Troubleshooting
-description: Symptom-first diagnosis and remediation for Outpost startup blockers, HTTP/auth rejections, TOFU quarantines, argument/taint/HITL blocks, sandbox egress failures, and ONNX detector fallbacks.
-tags:
-  - troubleshooting
-  - errors
-  - debugging
-  - sandbox
-  - tofu
-  - hitl
-  - detector
+description: Symptom-first diagnosis using JSON-RPC error codes, HTTP statuses, doctor findings, and audit events.
+tags: [guide, troubleshooting, errors, doctor]
 verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+  - by: openwiki/0.10.0
+    at: 2026-12-19T09:21:32.749Z
 sources:
-  - id: openwiki-source-a72c94796bf1dc5b5c9dba20
-    resource: repo://internal/daemon/daemon.go
-  - id: openwiki-source-d6955b245fb36c89fd7f42d2
-    resource: repo://internal/detector/detector.go
-  - id: openwiki-source-b9ff622f0944741add023183
-    resource: repo://internal/ingress/http.go
-  - id: openwiki-source-853d399e79342e565153e3ec
-    resource: repo://internal/inspector/args.go
-  - id: openwiki-source-b055190e9812aca4e5c98ca8
-    resource: repo://internal/multiplexer/multiplexer.go
-  - id: openwiki-source-14f0172631fa42d3eccbf638
-    resource: repo://internal/preflight/preflight.go
-  - id: openwiki-source-6ae57f54e129dbd55b7d47f7
-    resource: repo://internal/sandbox/egress_proxy.go
-  - id: openwiki-source-1fe4fb9414ad022e4518aa5c
-    resource: repo://internal/secrets/vault.go
-  - id: openwiki-source-7156667619b20e53a03289b1
-    resource: repo://internal/supervisor/supervisor.go
-  - id: openwiki-source-7ecb1b8afbe71e927a09eab4
-    resource: repo://internal/tofu/store.go
-  - id: openwiki-source-1dca73cf8a97dfdf27dd85c2
-    resource: repo://internal/transport/http.go
-  - id: openwiki-source-350759265f86b0737c9660b8
-    resource: repo://internal/transport/stdio.go
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+  - id: openwiki-source-2cd8b3df87cf1621c867d8d6
+    resource: repo://internal/detector/doc.go
+  - id: openwiki-source-423183bc9d7f5656e8b78837
+    resource: repo://internal/dlp/doc.go
+  - id: openwiki-source-97e6b817dd8b91e2312a2551
+    resource: repo://internal/ingress/doc.go
+  - id: openwiki-source-f981c06d813dd02807c2fcb4
+    resource: repo://internal/ratelimit/doc.go
+  - id: openwiki-source-eed24f57a4c29b4e7d056d53
+    resource: repo://internal/taint/doc.go
+  - id: openwiki-source-23775c3de52f3ab95a13cb8b
+    resource: repo://README.md
+generated: { by: "opencode", at: "2026-12-19T09:21:32.749Z" }
 ---
 
 # Troubleshooting
 
-## Startup & configuration blockers
+> [!TIP]
+> **Fastest triage path:** run `outpost doctor --strict` first (catches static config, sandbox, key, and permission issues), then `outpost audit tail --lines 30` (shows what the runtime actually decided and why). Match your symptom below; full code tables live in [Errors and limits](../reference/errors-and-limits.md).
 
-| Symptom | Cause & source | Fix |
-| --- | --- | --- |
-| `strict_audit_boot rejected insecure config` | `security.strict_audit_boot: true` detected `CRITICAL` findings (`PLAINTEXT_SECRET`, `UNSANDBOXED_STDIO`, `TOXIC_EXEC_NETWORK_COMBO`, `BROAD_RW_BIND`, [`daemon.go`](../../internal/daemon/daemon.go#L100-L120), [`preflight.go`](../../internal/preflight/preflight.go#L1-L250)) | Run `outpost preflight` to list findings; replace plaintext env/header secrets with `secret://<name>`, enable sandboxing, restrict `allowed_domains`, and narrow `rw_binds` |
-| `unresolved secret reference "secret://..."` | Key missing from AES-GCM vault ([`vault.go`](../../internal/secrets/vault.go#L402-L460)). Note both standalone `"secret://k"` and inline `"Bearer secret://k"` expand via `ResolveMap`/`ResolveValue`; inline names must match `[A-Za-z0-9_.-]+` | Run `outpost secret set <name>` and reload (`outpost reload` / restart) |
-| `detector enabled but no ONNX model or embed_model_dir artifacts found` with `fail_mode: "closed"` | `security.detector.enabled: true` launched with missing ONNX weights ([`detector.go`](../../internal/detector/detector.go#L1-L250)) | Run `outpost models pull`, set `model_dir`/`embed_model_dir`, or switch `fail_mode` to `"escalate"` or `"open"` |
-| `another outpost daemon is already listening on ...` | Live control socket answered dial probe ([`control/server.go`](../../internal/control/server.go#L120-L235)) | Stop the active daemon or point `--socket` to a separate runtime path |
+## `401` / `-32001` — authentication or policy
 
-## Ingress HTTP errors (`401`, `403`, `404`, `413`, `405`)
+- **401 with `WWW-Authenticate: Bearer realm="outpost"`:** missing, malformed, or wrong bearer token; duplicate `Authorization` headers are also rejected. Re-mint with `outpost client rotate <id>` and update the agent.
+- **403:** `Host`/`Origin` failed the DNS-rebinding check — add the host/origin your client actually sends to `server.allowed_hosts`/`allowed_origins`, or keep the client on loopback.
+- **`-32001` on a specific tool:** policy deny, `max_tier` exceeded, or a QUARANTINE session. Run `outpost policy check <client> <upstream> <tool>` (static rules only), then `outpost session ls` for live risk.
 
-- **`401 Unauthorized` (`-32001` `"unauthorized: invalid or missing bearer token"`):** Token header lacks exact `"Bearer "` prefix or SHA-256 hash disagrees with `auth.clients[].token_hash` ([`ingress/http.go`](../../internal/ingress/http.go#L1-L400)). Provision a new client via `outpost client add`.
-- **`403 Forbidden` (`forbidden Host header` / `forbidden Origin header`):** Non-loopback host or browser `Origin` missing from `server.allowed_hosts` / `server.allowed_origins` ([`hardening.go`](../../internal/ingress/hardening.go#L1-L91)). Add explicit allowlist entries when tunneling or proxying from browsers.
-- **`404 Not Found` (`unknown or unauthorized Mcp-Session-Id`):** Session expired after 30 minutes idle or belongs to a different client ID ([`ingress/http.go`](../../internal/ingress/http.go#L1-L400)); re-run `initialize`.
-- **`413 Request Entity Too Large`:** Request exceeds `server.max_body_bytes` (`4 MiB` default, [`ingress/http.go`](../../internal/ingress/http.go#L1-L400)). Raise `server.max_body_bytes` if legitimate large tool arguments are sent.
-- **`405 Method Not Allowed` (`GET /mcp`):** Outpost is POST-only request/response; clients attempting legacy SSE on `GET /mcp` receive `Allow: POST` ([`ingress/http.go`](../../internal/ingress/http.go#L1-L400)).
+## `400` / `-32700` / `-32600` — malformed request
 
-## Tool discovery & JSON-RPC security blocks (`-32601`..`-32015`)
+Batch arrays, non-`"2.0"` versions, fractional/non-scalar IDs, `Mcp-Method` mismatch, duplicate `Mcp-Session-Id`, or a missing session header when `server.require_session_id` is on. Bodies over `max_body_bytes` (default 4 MiB) return **413**, not truncation.
 
-- **Empty `tools/list` result:** Upstreams that timed out (`30s`) are skipped silently, and any tool hidden by policy rules OR quarantined by TOFU is omitted without an error marker ([`multiplexer.go`](../../internal/multiplexer/multiplexer.go#L1-L400)). Check `outpost policy check <client> <upstream> <tool>` and `outpost tofu ls`.
-- **`-32602` (`invalid tool name %q: expected <upstream>__<tool>`):** Unprefixed tool name sent, or upstream key contains `__` since `tools/call` splits on the first `__` ([`multiplexer.go`](../../internal/multiplexer/multiplexer.go#L1-L400)).
-- **`-32601` (`method not supported by gateway`):** Outpost rejects prompts/resources/completions cleanly and supports only `initialize`, `ping`, `tools/list`, and `tools/call` ([`multiplexer.go`](../../internal/multiplexer/multiplexer.go#L1-L400)).
-- **`-32010` (`TOFU rug-pull quarantined`):** Upstream tool schema/description mutated after initial pin, or `tofu.json` HMAC failed ([`tofu/store.go`](../../internal/tofu/store.go#L1-L300)). Inspect diff reason with `outpost tofu ls`, then approve via `outpost tofu trust <upstream>__<tool>`.
-- **`-32011` (`ArgInspector` block):** Unwrapped argument contained null byte, `..` traversal, symlink escape outside `rw_binds` (`/ro_binds` allowed on `TIER_0_READ` only), disallowed URI/metadata/private IP, stacked/non-read SQL on `TIER_0_READ` tool, or shell metacharacters on non-freeform parameters ([`inspector/args.go`](../../internal/inspector/args.go#L1-L200)).
-- **`-32012` (`taint` block):** Outbound argument matched confidential entities, cumulative Salami chunks, Winnowed shingles, or semantic MaxSim similarity ([`taint/store.go`](../../internal/taint/store.go)). Clear stale session taint via `outpost session reset <session-id>` if safe.
-- **`-32013` (`HITL rejected` / timed out / OTP invalid):** Operator denied, failed TOTP replay check (`"TOTP code already used"`), or `security.hitl.timeout` expired ([`hitl/gate.go`](../../internal/hitl/gate.go), [`hitl/totp.go`](../../internal/hitl/totp.go)).
-- **`-32014` (`rate limit exceeded` / `loop breaker tripped`):** Client exceeded token bucket or repeated identical canonical calls `>= loop_threshold` within `loop_window` ([`ratelimit/limiter.go`](../../internal/ratelimit/limiter.go)).
+## `-32002` / `-32003` — upstream unavailable or failing
 
-## Sandboxes & transports
+`outpost upstream ls` + `outpost status` show state (`failed` after the restart circuit-breaker). For stdio: check the command exists and survives the sandbox (try `--no-sandbox` briefly in dev to separate sandbox faults from server faults; inspect stderr in the audit log). For HTTP: check URL, TLS CA/mTLS files, and whether the dialer is SSRF-blocking a private/loopback address (`allow_loopback` is the dev-only escape hatch).
 
-- **`sandbox enabled but bwrap not found`:** `StdioTransport` fails closed rather than running unsandboxed ([`transport/stdio.go`](../../internal/transport/stdio.go)). Install `bubblewrap` and verify `outpost doctor` passes `bwrap_sandbox`.
-- **Upstream fails outbound HTTP inside sandbox (`403 Forbidden`):** `EgressProxy` rejected an unlisted host or `SafeDialer` blocked private/loopback/metadata IP resolution ([`egress_proxy.go`](../../internal/sandbox/egress_proxy.go#L1-L200)). Add exact/wildcard domain entries to `sandbox.allowed_domains` or enable `allow_loopback` for local development.
-- **Landlock unsupported notice in `doctor`:** Kernels without Landlock ABI still run Bubblewrap namespaces + seccomp-bpf cleanly (`LandlockABIVersion() == 0`, [`doctor.go`](../../internal/cli/doctor.go#L1-L100)).
-- **HTTP upstream errors (`upstream HTTP <code>`):** Error response bodies are truncated to 4096 bytes and remote requests enforce a `60s` client timeout ([`transport/http.go`](../../internal/transport/http.go#L130-L265)).
-- **Sudden `ELEVATED` risk prompts with `detector.enabled: true`:** When the ONNX sidecar stops or times out (`150ms`), `fail_mode: "escalate"` raises baseline injection scores to `0.40` so risky tools prompt for HITL approval until restored ([`detector.go`](../../internal/detector/detector.go#L1-L300)).
+## `-32004` — response blocked
 
-## See also
+The response (plus error text) exceeded `security.dlp.max_response_bytes` (default 512 KiB). Raise the cap deliberately or fix the upstream to paginate — the cap is a safety bound, not a suggestion.
 
-- [Error codes](../reference/errors.md) — full status and JSON-RPC error tables.
-- [Operations guide](operations.md) — remediation commands (`preflight`, `tofu`, `session`, `models`).
+## `-32010` — tool quarantined (TOFU)
+
+The tool definition changed since pinning, or new tools pin as quarantined. Review with `outpost tofu ls`; trust only verified changes. See [Incident response](incident-response.md#1-tool-quarantined-after-a-definition-change-possible-rug-pull).
+
+## `-32011` — argument inspection
+
+A decoded argument variant looked like traversal, a sensitive path, an SSRF/metadata URI, writable SQL on a read tool, or shell injection. Remember inspection runs on *unwrapped* variants (Base64/URL/hex/HTML/fullwidth/nested JSON) — the raw argument can look innocent.
+
+## `-32012` — taint exfiltration block
+
+Sensitive content from earlier turns matched this call's arguments (entity/Base64/Salami/shingle match, or semantic similarity ≥ 0.80 suspend / ≥ 0.88 deny). Check `outpost session ls`; the fix is usually a session reset after review, or re-scoping the upstream's `sensitivity`.
+
+## `-32013` — HITL rejection/timeout
+
+Nobody approved within the timeout (default 120 s), the approval was denied, a required TOTP was wrong/replayed, or the 256-pending cap was hit. `outpost approval ls` shows what is waiting right now.
+
+## `-32014` — rate limit or loop breaker
+
+Token bucket exhausted (per client/upstream/tool; defaults 20 req/s, burst 40), or the same canonical arguments repeated `loop_threshold` times (default 3) within `loop_window` (default 10 s). Idempotent retries with `X-Idempotency-Key` replay cached `TIER_1_WRITE`+ results instead of re-executing — use them for write retries.
+
+## `-32015` — unsolicited upstream RPC
+
+The upstream tried to initiate sampling/elicitation/etc. Outpost rejects these by design; an upstream that *requires* them is incompatible with the gateway's tools-only, client-initiated model.
+
+## Daemon/surface oddities
+
+- **`outpost status` cannot connect:** the control socket path resolution order is `--socket` flag → `server.admin_socket` → default socket path. Check `outpost config path` and that the daemon is actually running with that socket.
+- **Reload warning about `server.listen`/`ui_listen`:** listeners bind once at startup; restart the daemon (or UI) to move them.
+- **`doctor` finds CRITICALs but the daemon runs:** `strict_audit_boot` is off; findings are advisory until you enable it (then only exact `(code,target)` waivers in `accepted_risks` pass, and hard invariants — invalid names, reserved refs, plaintext secrets — can never be waived).
+- **UI page loads but actions 401/403:** the UI session expired (12 h idle) or the CSRF header is missing — reload the page and re-exchange the bootstrap token via `outpost ui`.
+- **Semantic features behave differently than expected:** check `outpost model ls`; with `fail_mode: escalate|closed`, missing weights raise injection scores (closed also errors). Heuristic scoring always runs.

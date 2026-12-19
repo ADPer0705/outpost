@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:4bb721c14f2aa1d305c562c7c0f4b8541c41bfcbf36c8c78de1af87bc15b0417",
+  "claims": [
+    {
+      "id": "claim_5121dd631a0b486285a35f20f71ef509",
+      "statement": "DLP response pass applies size ceiling (-32004), vault Aho-Corasick across plaintext/Base64/URL/hex forms, frozen credential regexes, bounded Base64 leaf scrubbing, then high-entropy redaction (default 4.5).",
+      "evidence": [
+        {
+          "resource": "repo://internal/dlp/doc.go#L28-L58",
+          "version": "repo-lines-v1:sha256:7fd7f1796ab72f76f6761358b1fe021d9a82defb6466c663c92d0b90b0659785:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg1OWExM2M5M2JiMDJiY2ZkOGQ1ZjEwMjJjNmZkZGUzYjRjMzg5MDI0ZTZkNjM3ZGIyMWI4ZTc0YzU1Y2FhZDUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjMwNGE3ODcyM2E4YmRmOTk2MTI2MzRlMTkzMjdkMDJkMmQxNjhiNjRmNGVjNWY5NzUxZGQ0ZWJhMWRmOTVhMmIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdjOGMyNjAzNWY0YWRmZTEwZjMxOWQwODJjZjVkMzhhOTdmNmUwZjVjZDMwOWE3NWQxODFjYmRkMDQ1MTdhNzUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8c4ec3de2d2145a89a74f87971609d73",
+      "statement": "DLP request side blocks vault secrets, op_live_ tokens and PEM keys toward untrusted/ExfilSink targets; RedactText also scrubs HITL/multiplexer/audit reasons.",
+      "evidence": [
+        {
+          "resource": "repo://internal/dlp/doc.go#L15-L28",
+          "version": "repo-lines-v1:sha256:3aceeeabe66c91a7a46a86b93275a99d4ed1d35c790fbc1cd13380fb7fb137d4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY1MWRhY2I2ZTI1OTQ5N2JlZmNlMzcyM2UxZjgzZDg4ZjA5ZWRiNmFjZDdiMDEwODRmNjhkZDVmN2RhYzRmYzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg1OWExM2M5M2JiMDJiY2ZkOGQ1ZjEwMjJjNmZkZGUzYjRjMzg5MDI0ZTZkNjM3ZGIyMWI4ZTc0YzU1Y2FhZDUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBjNWE1N2QyZTkyZTFhMTlmZTQ2OTM5ZmRjZjNjMTZlMDhjM2Y2NWQ4ZDBlZjRmMTEwZGIwNDNkNTliMjg1NDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQxN2M1MTBjODcyMzU2Nzk4OGEyNTlkZjM3MDVjZTRkMjYyZTVlOTgyY2JlODQwZTRmOWQyNTI5MzVhYjIwMWMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_60d10085219e47de8ef25ea7cd50a4dc",
+      "statement": "Taint Tier-2 semantic MaxSim suspends at >=0.80 and denies at >=0.88 (configurable, defaults applied for zero/non-finite).",
+      "evidence": [
+        {
+          "resource": "repo://internal/taint/semantic.go#L145-L160",
+          "version": "repo-lines-v1:sha256:d17d29d47b884463a051ff6faa64b676de51242e4d36c0888b45964977065a7b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM4YzUxOTM5OGYzZGJjYTMxYmJkYTQ4ZTYxNmU4ZGZjMjc4ZDYxODgzYjQ2NzZiNzEyMzIxYjc3ZDJlNzFiOWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQyNWM3NzFmODBmZWJjZGY2ZWM5NWZjODlhNDBhYWUzMjMwNDI4OWZkNmEyMjk0ZjNiY2MyMzZmMDY1NmYxMjciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjczMDcyYjA4YWIwYWRlYzkwMTM1YTllN2I3MjIxMzRmNTc1NDdiYTJhNzhjYmI5MmFiZDA1MzM1ZTZjYzE0YzIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU1ZDMxNWEwYzY0MTk3ZmQyOGYzNDgzNWRmMDBiN2ViM2VkNTQxY2QzZDMwODA0Yzk2MWM5MDBmNzI1ODJlNDYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_c35aa9d786e642fda29337c739c3ffbf",
+      "statement": "Taint Salami buffers commit only after request checks and HITL approval succeed, so denied attempts do not poison later calls; bounds are 1024 sessions / 512 entities / 4096 shingles / 30-min TTL.",
+      "evidence": [
+        {
+          "resource": "repo://internal/taint/doc.go#L55-L71",
+          "version": "repo-lines-v1:sha256:93c76dc5ee7c0fea93fe7289194cd09ea479c4d40f1e36339a0657b920c274eb:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM2Njc3M2I1ZDA1NWU3MGRiOWQ3OTAwZTRkYTllMzlmMDMwMGU0Y2ZhODcyYjgwN2E5ZGM4NTA4YmRhZmFlZWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0MGMzOGQwMzc0MGFiY2Q2YmZlMTQxOWZlNTNkNWQ3MDNkYTNhOGQ1YjI0YWZlYmZmODhiYzBmZjNiYzBiZTQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk5NWQxNzliZTIxZWUxMjVlNzA5YTdkZmY0Y2M5ZjI1MWZkNTQ1MzliMWI4Nzg1ZTdiMzViYzU1YzhlNmQzZTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_c7611ccaa59346f9aa759d30623a03cb",
+      "statement": "Session FSM thresholds are CLEAN<30, ELEVATED 30-69 (suspend ExfilSink/TIER_1+), QUARANTINE>=70 (deny), monotonic until reset or 30-min idle.",
+      "evidence": [
+        {
+          "resource": "repo://internal/session/doc.go#L18-L34",
+          "version": "repo-lines-v1:sha256:84eca990b86f52602453acca7931edacd20c8b5bb4900a0e4daac95469c8ef77:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI2MGE5N2QyMzNkZjNmMGY5ZWIwOWRlMDhkMzgwYmY4ODM1MzQ1YWQ4OWFkNzUyYWNkZDA3NGU2YTc3ZjRiMjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY4YzZlZTZiZjI1ZjBlZmY1ZTI0YWQxNGIwMGFjZmQ3MDkwODI1YTE1Nzc4NDE4ODJkMTA4ZWU4YjQyNTZhMGIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU0MTQ1Y2VjYmE0MTZkMWQ1NDk3MjFiZjZkZGYyZTY0NTRkZTY5NTFlNjRiZGNmYjQ3M2ZmMWQ4MDAwODk1ODAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_83e24099fe604166a0e25e29d5010a65",
+      "statement": "Detector combines always-on heuristics with optional in-process Model2Vec potion-base-8M embeddings; fail_mode escalate/closed floors scores at 0.50 when unavailable, open falls back to heuristics.",
+      "evidence": [
+        {
+          "resource": "repo://internal/detector/detector.go#L460-L475",
+          "version": "repo-lines-v1:sha256:e20c96955b77d6ac5f68116e66e35c5ffe82f2222e4f57f75931a933c7c533b8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0ZWZjNDk0MThkMjZkY2YxMjliMjJhNmFhMjExMDhjZWVjMzc2NzdhMzJkMDhlOWQ1ZmVlMzVkZGE2NmJiOWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkzMWE1YjM2ZWM2MDk5NGI0NmNiOGQ3NWU4MmIxYTExOTI4YzFkMGVmM2FiZTQ0NGMxYThkNjBhMzY4NjEyOWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoyLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQwMzk5NDVmNzEzY2VjY2MyYTJiZTk4MWFiNWM1ZWVhMzdmOTVmOTc2OWU1NzVjZDhlZDlhOWZjYmFmZGYwNmEifQ"
+        },
+        {
+          "resource": "repo://internal/detector/doc.go#L22-L44",
+          "version": "repo-lines-v1:sha256:c51ffa4a4db31a33beaf2cb07f8cae1c4cc641d2b2f2f2e046287214406c4bb7:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5MGU2NzIxYzg1YTEwNjY1YTA1YmVmZjljM2U0N2NlZjhkZjVmNGZjYWM3NzJkN2IxMDdmMmM1ZDI4YTMyYjIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQzYmIwZGM4OWNmMWFkNGY2NmJkMmZmNGZhZjFiNzdlMGY1MGE3YWEwNzk4OWY5ZjZhMDRiZDliMGQwYWIxNzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk3YzJiYzVlMWZmMjM2OWViYzIzYTI3MDRjMzJlMTQ0OGVkMzAyODE1ODA4ZGQ0Y2Y5ZmExZjcxMDg1ZjY2NDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY5NTg3Y2JmZjM2NjZmMDg1ZDM4YTkxMWE2MTdlODIwZGIwNTBkOTFhZjQ2YTk2ODBkMDExMjVlMzZkNzk0YWQifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

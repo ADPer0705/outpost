@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:952ee3256f75e81d8ee518857feeaa75c687b2ce8de07f4af7860cbca899dcd4",
+  "claims": [
+    {
+      "id": "claim_e76ccd781cae49e0a83a019bf846bd4e",
+      "statement": "Ingress authenticates by SHA-256 hashing the presented bearer token into sha256:<hex> form for comparison against stored client token_hash values.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ingress/http.go#L495-L510",
+          "version": "repo-lines-v1:sha256:e5ef0438bd714e002d7fcd33267b35ea972983e78b5641fedac2fbe186f1ae2a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgzOGMwMzY1MDU4OTc0ZWUwNGRkMTQ1ZWU0YzRkYTYxYTYyMDE2ZDBhODM5OTZmYjU2ODc4ZmU1ZTM3MGE3NWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImExNzkzZWQ0NmUzYjZjOTQ3MTg1MTk0OTBjMzA2OWNiYWYyYWNhZDczMTBiZjg3OTY2M2QyMWY2ODRhNWNiZTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUxMjJjN2IwMTU1YTA5OWRmNmM1OGQ5ZmFlY2E4MzQyZWJmZDM1NjI3ZmZhMDdiNDRmMmYwNWEwZjI1ZmQ5NWMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_7c9a08e29d294193978ef3b98eb4b73a",
+      "statement": "Policy rules match upstream/tool globs first-match-wins, fall back to profile default (deny when unrecognized), and enforce optional max_tier caps against the compiled blast radius, failing closed on missing/invalid values.",
+      "evidence": [
+        {
+          "resource": "repo://internal/interceptor/doc.go#L44-L57",
+          "version": "repo-lines-v1:sha256:5a86cedfb3acf60afdab89edbe4158d3c4d90b9a2bac8946f589c5dc694c5b60:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4MDA4MmUyNGVjOTcxMjE3NmE0YzkwMWM0NGZhMWIyZDM5YmEyNTYzMWJhZTRlNDVmN2ZkMGNjYTNkZmZjMzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiZTMxYmY5ZjcwZjY4MWQ5ODA4MDJlYTZiMTVkMWE1ZjA0ZWIwYzA2OThiNjA4ZjY3Yzg3OWViMzc2OTIxYmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNkY2EyYzFiZmQyNzg3ZjRkZjY0YzU4MzNjNTMwZDY2ZmViYmZiNDEzNzY5OWFiZTVhNzlmNmUzY2QyZTBlNmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ec788c52fb514ecab7f105e72b97b0f8",
+      "statement": "ask rules suspend for HITL and require OTP on TIER_3_DESTRUCTIVE; a matched max_tier rule lacking a compiled tier fails closed at runtime.",
+      "evidence": [
+        {
+          "resource": "repo://internal/interceptor/policy.go#L13-L45",
+          "version": "repo-lines-v1:sha256:bf54969606b4a6862e1ef5a12e3d5011a32e3c04ca0232d161efe3bd1944ed9d:eyJzZWxlY3RlZExpbmVDb3VudCI6MzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMyY2UwZjhhNDY5MDQ1NzFlNDg5ZGYwMTUwMTlhZGE0YjNjZTg2ZTZkN2E3OWFiZDllZTUyMWEyMTM3YmUwYzQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVmYjRkODQzNjBhMTE2OTVjNjk0YjEzMDZlNWI5Yzk0ZGVkODNiNzEyODJkZWNlNDYzNWUzYTE0MzJjYjQ4MTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIxN2ZjMjVhY2IzN2I5MTcwYzU4ODRjMzVmNmI2NTA1Nzg1ZjhjZTU2MTI5NDg1NTVjYzQwYjAyOWZmODJhYWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU1ZDY2MjgxNDE3ZWVhMGNkYmE2NzI4MWMyNTA2ZGNiNjM4MzU2ODVjYjIzMjY1ZTMyNTZkMWU1Mzg0MmY3NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_37a9dee8cc3342e5b3f50cd220effd8a",
+      "statement": "policy check dry-runs static config with an empty runtime tier, so it does not reflect live compiled max_tier limits.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/doc.go#L95-L115",
+          "version": "repo-lines-v1:sha256:4c05ab1a8684f1038b517c415a6979ea7d1277ee26f313e30a4162b4e7cbfe8a:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI3MTQxYzNjMzFlOGJmMjRjZWQ2OGYwMTY1MDkyYTNlZTE0OGU4NTRlZmM3MWIxOWMzZWJiMzZiMmExY2YzMTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjEwMWYwZWVlOGY2MTM1YmEyODk1ODEwYWU5MzY4NTM4Y2E1NTMxZTM1NzI3MjQyOTM3Y2FlNDJmZDFmNGQ0MGUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM4YTQyZDA2MzY5ZjgxNmM1YmI3NTMyYzJjZDhjNmVjMmU5ZjJhYzVmYmIzMDAwMGQ2NzAyMzZhY2I0ZTA3ODgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_844c33ab74264d7db13868a807b2442c",
+      "statement": "Tools denied by policy are hidden from the client's tools/list via EvaluatePolicyWithTier during discovery.",
+      "evidence": [
+        {
+          "resource": "repo://internal/interceptor/doc.go#L18-L26",
+          "version": "repo-lines-v1:sha256:249d1b30ae16edb93b701cd1a81dcda4590e23c9ab1024f38da85d28e8809829:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYmE3MGZmODMwNTQ4OGUyMDNmYmU0MGFhMTEzODVjNzdmMjNjNmVjZWNiYzQ5NzExNDQyNzUyODI0OTI2YzNlZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMWUzNzBjMTUwODhiNzI2OGM3MGJjOGZkMTkxNmQ5ZjI5ZTc3YjM5YjQ1YmYxYmZkYzhhMjczMjJlY2E1MjU2MCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiM2RmMWY1MWE1NTQzY2VjZmRiOGIxZTgxNTU1OTViMGNkODkzZTViNWI3ZjNmZTgxYWFjZjRiZGYwODA0ZTYwZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzA1ZjUxZjZhMWNiMDMzZDM3ZDcxMTc4MmUzYzMyN2Q5NTgwOGNhZTFmNjFmMzUxOWJjYjlkY2RkYjdlODY1NCJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

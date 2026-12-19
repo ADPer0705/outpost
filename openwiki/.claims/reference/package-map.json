@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:36dbdf3776c42700955b15aaa7417b3ae4c3190dac020a87498f741cb5746f92",
+  "claims": [
+    {
+      "id": "claim_120af604b98743e79e61fa6b4b3742af",
+      "statement": "cmd/outpost is the single entrypoint delegating to internal/cli NewRootCmd, with build metadata from internal/version.",
+      "evidence": [
+        {
+          "resource": "repo://cmd/outpost/doc.go#L1-L15",
+          "version": "repo-lines-v1:sha256:452ec5de4bca4f327b56057354a3d1ed8e5b7bf7f037da80fc6e2345f7362f7b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEzZDczOGM3MmIzNWQxYmNkY2RmMTBkN2EyNWM3NDVjMzA4YzhhZGJmZmNlZGI4NGMxMjUzZDdiOGQ2ZDA4MGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRmMWQwMzZjYmJmM2RmNDZlMjA0NTA3MWUwODIyNDVlY2UyMDRjN2Y1M2VjZjBhNGUwMjJiZmY5YmIyMjhmNDciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_231bbbf8a8484b78ae9f294498f4230c",
+      "statement": "Leaf packages core/config/secrets/version depend on no other internal packages; daemon is the composition root.",
+      "evidence": [
+        {
+          "resource": "repo://internal/core/doc.go#L5-L10",
+          "version": "repo-lines-v1:sha256:7c4693c3cea74489dcd871d16947d88cb239cfa5358d3ee8ad6c7176b3e09067:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTAxZWFkOTM2YTIyODFkNTNkY2MwNjRiN2UyYTJhYjBkNTNiOTJlZjNlZjdiMzRiNjY4NjczMDA3ODk1Yzg2MCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMTAxZWFkOTM2YTIyODFkNTNkY2MwNjRiN2UyYTJhYjBkNTNiOTJlZjNlZjdiMzRiNjY4NjczMDA3ODk1Yzg2MCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmE5ODVmOWIxMjhiYmUyOTEzYjMzZGEzNDk3MGRmZGRkMTJkNWI1MTIxZjlmODA0ZTIxMGE3NDNjNmQzODk0ZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiM2Q4MGQ2YWJhZjkwZmM2NjEwYjBiZDM3ZjU5MmNhYmY5YzdjOThiZTJmZmE2NTdhMzU3ZTNjZjFmZDBmM2NiYiJ9"
+        },
+        {
+          "resource": "repo://internal/daemon/doc.go#L5-L12",
+          "version": "repo-lines-v1:sha256:81d9e485a30a55bc887929135d6dcdc8067f635380f4a5ae71a7e1a4c3338cd0:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzAwNDNlZWMyNzg1MjA2MGY3NWU2NjllZGIwOGVmNDU1Mzg1NTYzNDZiMDc0MmJkMzZmODBlYTM5Y2EzYzEzZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYzM4YmZhYzg4MjBiY2NiMmRhMmMxNzMwMDkzYWQ1N2YwZTA1MmZhM2ZlMDE1NTlkODAzMTJjNzhiNDRjZDgyYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNDZhMTNkNGI0NmVmYTc4ZjQxMzdhMDRlY2U4ZGIwYTcxNDJiZTRlZjlhYzdmNzUyYzJjNTg4N2MzY2MyNmQyNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZjQxZDFlNWNiMTBkNTlhYzliMTExNjBmYWU3ZjhmYTE1NWUxYjFhNzg0NTA4YTc4OWJiOWRmZWQ0OTlmOWRmNyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_a51fb7ee261c41a3a311e0c53a0cd393",
+      "statement": "admin.Service provides shared administrative operations consumed by both internal/cli and internal/ui.",
+      "evidence": [
+        {
+          "resource": "repo://internal/admin/service.go#L20-L35",
+          "version": "repo-lines-v1:sha256:1541c1129d8f7157bc6f879c7cc2b03ea0052fc0673db3279e762b03f8292838:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFhOTBiNGUzMGUzNjcyNGY0NTY0ZTYyMmU4NDU5NWM1NTJlNjk4YmI5MzViMjkwOWZkMjY4MzM1MmNiMDg1NzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcwMzI1ZWJiMTg5NDVmNzE4YmNmZjE4MDhiM2ZmYzBlYjViMDFlYzRkMzcwYTI4N2Q5NDBkNzcyNWViNzVmNjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ5YmIwN2U1YWZhMzUyZjJkMDZiYTRjYjE0YTE1ZmMzNDk5NWYwYTAyNDI1NjI5OWQ3ZGUyMDQxMjk5MDVlZDAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_0a9dd2010d7748748e6c4d7ce38d7bce",
+      "statement": "Multiplexer hooks (ToolGuard, ApprovalWaiter) and transport HeaderProvider/SandboxHook are consumer-side interfaces wired by daemon to avoid import cycles.",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/doc.go#L15-L28",
+          "version": "repo-lines-v1:sha256:f2fd36edf9f94d028230b65b2b5569aee3e7b710b1951f76c56e683bf3deb6b1:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJjNDFhMmYwMzQ3NGM2MmI2OTI3NzBkZWQxZjQ0NzE0NmI2ODA1ZTBiY2QwN2NhMjRhNmExYzNhMDc1NTA2NmEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMxNzVhMzM3YWExNDBkYzRiYjc2M2M4OTcyODlhMmJlYjE1MmE4Njk0NmViMGFjOGQ5M2RkMTdkNGRmMzQzODAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY1NGUyZTA2NGJjNDUwZTk1NzQ0YTY3Y2NiNWY3Y2E4YjdiMmE1NjkyOGNjNmIzZjU4ZWQ4MTQ4YzAwNzVhOTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjllYzRhYWU3MzA0ODRjZWVlODQ4YWUxZmVjYjA3OTk0NWM3NTUwM2I4YTE2ZjI0MTVjYmU4NWI3NWRiYzE1YmQifQ"
+        },
+        {
+          "resource": "repo://internal/transport/doc.go#L10-L25",
+          "version": "repo-lines-v1:sha256:d4f999a20e7268ca9efca50151cc8d382d4384797cbb06c2fe026d108f3dd1be:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcwODkzMDRkYmM5MzM2NDcwNmQyODMwNjU4YzY5NjE0YWFhOWQ1ZWViOTkzMDJmMGUxOTZkNGU4MTJhOWZhYmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZhZTdlMTIwZTFlNTEzYWRjNGI5NzViNjI2MzJjMjg5MjMyMTk1NTIxYjNhMDBmMTVmZDMyMjVkZGY4MTY3MTIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc1MmY5MmVhZjk0YTM5NzFmZWJiMTgwMzE4OGIwMzcxMTVkMGVmN2ZhNTFjNzNlNjExMmNhMTEyZmJlODI4MDEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdkMTdiMmY4NDAzMWYxMThhZThiOWI3NzdhODRmNGZiNmE4ZTMwNTk0ZmU2ZjJjNTRiYTM4OTZiNmM3NTJkOTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

@@ -1,140 +1,90 @@
 ---
 type: reference
 title: CLI reference
-description: Complete Cobra command tree for outpost, covering global flags, security/TOFU/HITL/model commands, offline fallbacks, exit behavior, and JSON output contracts.
-tags:
-  - cli
-  - reference
-  - commands
-  - flags
-  - json-output
+description: Complete outpost command tree with global flags, JSON output contract, and config-mutation/reload behavior.
+tags: [reference, cli, cobra]
 verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-03T06:34:42.962Z
+  - by: openwiki/0.10.0
+    at: 2026-12-19T09:21:32.749Z
 sources:
-  - id: openwiki-source-af9b71c9cf0a0ea48bb9bd95
-    resource: repo://cmd/outpost/main.go
-  - id: openwiki-source-2d9891d1b660dae261c1e640
-    resource: repo://internal/cli/approvals.go
-  - id: openwiki-source-c668ab2b8ba91e0384027acd
-    resource: repo://internal/cli/audit.go
-  - id: openwiki-source-4a8f7707a363504d88814b7a
-    resource: repo://internal/cli/client.go
-  - id: openwiki-source-ac119c0855d1d563e7d08e04
-    resource: repo://internal/cli/models.go
-  - id: openwiki-source-3b25d5e2242cba34aedba12a
-    resource: repo://internal/cli/policy.go
-  - id: openwiki-source-4cf5a97c5e673f74f920edb3
-    resource: repo://internal/cli/preflight.go
+  - id: openwiki-source-e333a12d47f3b860e7447115
+    resource: repo://internal/cli/approval.go
+  - id: openwiki-source-f2dfa02964b3dd2757436dbe
+    resource: repo://internal/cli/doc.go
+  - id: openwiki-source-64a58bb7e2162e625cfc122b
+    resource: repo://internal/cli/doctor.go
   - id: openwiki-source-d87060bdb883c1564b38939b
     resource: repo://internal/cli/root.go
-  - id: openwiki-source-ab272a1491562d4040ec6a11
-    resource: repo://internal/cli/sandbox.go
-  - id: openwiki-source-e30e1a4fc9fd25024e88be04
-    resource: repo://internal/cli/secret.go
-  - id: openwiki-source-f44b58c0627cf352e3d8261a
-    resource: repo://internal/cli/session.go
   - id: openwiki-source-821021de1d694925fbe87ac3
     resource: repo://internal/cli/tofu.go
   - id: openwiki-source-591baa1cb6983ac2a753ddbd
     resource: repo://internal/cli/upstream.go
-generated: { by: "antigravity", at: "2026-12-03T06:34:42.962Z" }
+generated: { by: "opencode", at: "2026-12-19T09:21:32.749Z" }
 ---
 
 # CLI reference
 
-`outpost` is a single Cobra CLI binary with no plugin system. All security, control-plane, audit verification, and in-sandbox shim commands live under the root command in [`internal/cli/root.go`](../../internal/cli/root.go#L79-L130).
+Global persistent flags: `--config/-c <path>` (default `~/.config/outpost/outpost.yaml`), `--socket/-s <path>` (control socket; see [Configuration and state](../architecture/configuration-and-state.md) for resolution order), `--json` (machine-readable output), plus Cobra's `--version`/`--help`/`completion`.
 
-## Global flags
+**JSON contract:** with `--json`, commands emit 2-space-indented JSON (`SetEscapeHTML(false)`); empty lists render as `[]`, never `null`. Commands that print a structured report before failing (`doctor --json`, `audit verify --json`) emit exactly one JSON object and exit non-zero via a structured exit error. Errors otherwise render once at the root: `{"error": …}` on stdout under `--json`, `error: …` on stderr in human mode.
 
-Accepted on every command ([`root.go`](../../internal/cli/root.go#L94-L98)):
+**Mutation contract:** config-changing commands (`upstream add|set|rm`, `client add|rm|rotate|set`, `policy add|set|rm|rule add|rm`, `config edit`) run under lock, refuse new CRITICAL preflight findings when `security.strict_audit_boot` is enabled, save atomically, and live-reload a reachable daemon unless `--no-reload` is passed (JSON reports `"reloaded": true|false`).
 
-| Flag | Short | Default | Meaning |
-| --- | --- | --- | --- |
-| `--config` | `-c` | `os.UserConfigDir()/outpost/outpost.yaml` | configuration file (expanded via `config.ExpandPath`) |
-| `--socket` | `-s` | `$XDG_RUNTIME_DIR/outpost/admin.sock`, else `os.TempDir()/outpost-<uid>.sock` | control socket |
-| `--json` | — | `false` | pretty-printed machine-readable JSON on stdout (`SetEscapeHTML(false)`) |
-| `--version` | `-v` | — | print version string and exit |
-| `--help` | `-h` | — | command help |
+## Getting started
 
-## Command tree
+| Command | Purpose |
+|---|---|
+| `outpost init [--force]` | Create config, `0600` master key, empty vault, Ed25519 audit keypair. `--force` overwrites keys/vault and warns about breaking audit continuity. |
+| `outpost doctor [--strict] [--mcp-json PATH] [--only host,config,detector,security]` | Host checks (`bwrap`, Landlock), config/permissions, vault/audit keys, detector model, and static security findings. `--strict` also fails on HIGH. |
+| `outpost version` | Print build version/commit injected via ldflags. |
 
-[`NewRootCmd`](../../internal/cli/root.go#L79-L130) registers 20 explicit subcommands (19 user commands plus hidden `__sandbox-exec`) alongside Cobra's `completion` and `help`:
+## Daemon
 
-```
-outpost
-├── approvals [ls]
-├── approve <approval-id>      [--otp <code>]
-├── audit
-│   ├── tail                   [--lines N] [--follow]
-│   └── verify                 [--file PATH] [--pub PATH]
-├── client add|ls|rm
-├── completion                 bash|zsh|fish|powershell
-├── deny <approval-id>         [--reason TEXT]
-├── doctor
-├── help                       [command]
-├── init                       [--force]
-├── models
-│   ├── ls
-│   └── pull [model-id]        [--variant fp32|int8]
-├── policy check <client> <upstream> <tool>
-├── preflight                  [--strict] [--mcp-json PATH]
-├── reload
-├── secret set|ls|rm
-├── serve
-├── session
-│   ├── ls
-│   └── reset <session-id>
-├── status
-├── tofu
-│   ├── ls
-│   ├── reset [upstream]       [--yes]
-│   ├── revoke <upstream__tool>
-│   └── trust <upstream__tool>
-├── totp init                  [--account NAME] [--force]
-├── upstream ls|start|stop|restart
-├── version
-└── __sandbox-exec             (hidden Linux in-sandbox shim)
-```
+| Command | Purpose |
+|---|---|
+| `outpost serve [--ui] [--ui-listen ADDR]` | Run the MCP gateway, control socket, and optionally the embedded UI (loopback only). |
+| `outpost ui [--listen ADDR] [--no-open]` | Run the standalone Web UI; prints a bootstrap URL. |
+| `outpost status` | Live daemon/upstream health via the control socket. |
+| `outpost reload` | Hot-reload config + vault (`SIGHUP` equivalent). |
 
-## Daemon dependency & offline fallback
+## Upstreams & access
 
-- **Control-socket required:** `status`, `upstream`, `reload`, `audit tail`, `approvals`/`approvals ls`, `approve`, `deny`, `session ls`, `session reset`.
-- **Live-first with offline store fallback:** `tofu ls|trust|revoke|reset` ([`cli/tofu.go`](../../internal/cli/tofu.go#L80-L269)) try `control.Client` on `admin.sock` first and fall back to opening `tofu.json` directly using the encrypted vault's HKDF HMAC key when the daemon is offline (unless `--socket`/`-s` was explicitly specified).
-- **Local / offline only:** `init`, `doctor`, `preflight`, `audit verify`, `client`, `secret`, `policy check`, `totp init`, `models ls|pull`, `version`, `completion`, `help`, and hidden `__sandbox-exec`.
+| Command | Purpose |
+|---|---|
+| `outpost upstream ls\|show <name>` | List/inspect configured upstreams. |
+| `outpost upstream add <name> (--url URL \| -- <cmd> [args...])` | Register an upstream (sandbox defaults on for stdio; see [Add an upstream](../guides/add-an-upstream.md)). |
+| `outpost upstream set <name> [-- <cmd> [args...]]` | Update fields; `--unset-env`/`--unset-header` remove keys. URL↔transport switches are rejected. |
+| `outpost upstream rm <name>` | Remove. |
+| `outpost upstream start\|stop\|restart <name>` | Live lifecycle actions over the control socket. |
+| `outpost client add <id> [--policy P]` / `ls` / `rm` / `rotate` / `set` | Manage clients; `add`/`rotate` print the one-time `op_live_…` token. |
+| `outpost policy ls\|show\|add\|set\|rm` | Manage policy profiles. |
+| `outpost policy rule add <policy> …` / `rule rm <policy> <index>` | Append/remove ordered rules. |
+| `outpost policy check <client> <upstream> <tool>` | Offline dry-run (static rules; no live `max_tier`). |
+| `outpost secret set <name> [value]` / `ls` / `rm` | Vault CRUD; omit value to read masked stdin. Names/refs only listed — never values. |
 
-## Core setup & diagnostic commands
+## Runtime security
 
-- **`outpost init [--force]`** ([`cli/init.go`](../../internal/cli/init.go#L30-L150)): Creates `outpost.yaml`, `0600` `master.key`, empty `secrets.enc`, and `audit.key`/`audit.pub` Ed25519 keys. JSON keys: `status`, `config`, `master_key`, `vault`, `audit_pub`.
-- **`outpost doctor`** ([`cli/doctor.go`](../../internal/cli/doctor.go#L48-L100)): Checks `bwrap_binary`, `bwrap_sandbox`, `landlock_abi`, `config_file`, `config_dir`, `config_perms`, `master_key`, `secret_vault`, `audit_key`, `audit_pub`, `detector_binary`, `detector_model`, and `detector_embed_model`, printing JSON `{healthy, checks}` and returning non-zero when unhealthy.
-- **`outpost preflight [--strict] [--mcp-json PATH]`** ([`cli/preflight.go`](../../internal/cli/preflight.go#L1-L75)): Runs static security checks across `outpost.yaml` (and optional external `mcp.json`). JSON: `{critical, count, findings}`. With `--strict`, exits 1 if any `CRITICAL` finding exists.
+| Command | Purpose |
+|---|---|
+| `outpost approval ls` | Pending HITL approvals. |
+| `outpost approval allow <id>` / `deny <id>` | Decide; destructive approvals may require a 6-digit `--otp` code (deny never does; `--reason` optional). |
+| `outpost approval totp init` | Provision the vault TOTP seed (prints `otpauth://` provisioning). |
+| `outpost session ls` / `session reset <id>` | Inspect/reset session risk + taint state. |
+| `outpost tofu ls` | List pins (shows quarantined + pending). |
+| `outpost tofu trust <upstream__tool>` | Promote the pending mutated definition to trusted. |
+| `outpost tofu quarantine <upstream__tool>` | Force-quarantine a pin. |
+| `outpost tofu reset [upstream]` | Clear pins for one upstream (or all). Live-first with offline fallback when the daemon is unreachable. |
+| `outpost audit tail [-n N] [-f]` | Print/stream signed audit events. |
+| `outpost audit verify` | Offline Ed25519 hash-chain verification (`--json` supported). |
 
-## Policy & runtime administration
+## Configuration & models
 
-- **`outpost policy check <client> <upstream> <tool>`** ([`cli/policy.go`](../../internal/cli/policy.go#L1-L89)): Reads config from disk and calls `interceptor.EvaluatePolicy`, printing `ALLOW`, `ASK`, or `DENY` with `profile`, `matched_rule`, and `reason` (note: offline checks omit runtime compiler `BlastRadius`).
-- **`outpost client add|ls|rm`**, **`outpost secret set|ls|rm`**, **`outpost upstream ls|start|stop|restart`**, **`outpost status`**, **`outpost reload`**, **`outpost serve`**, **`outpost version`**.
+| Command | Purpose |
+|---|---|
+| `outpost config path` | Print the resolved config path. |
+| `outpost config show` | Print effective YAML. |
+| `outpost config edit` | Validated edit (visudo-style): temp-file edit, strict-boot gate, atomic save + reload. |
+| `outpost model ls` | Show pinned detector model (`potion-base-8M`) state and digests. |
+| `outpost model pull` | Download + SHA-256/size-verify weights atomically. |
 
-## Security & audit commands
-
-- **TOFU manifest quarantine (`cli/tofu.go`):** `tofu ls`, `tofu trust <upstream__tool>`, `tofu revoke <upstream__tool>`, and `tofu reset [upstream] [--yes]`.
-- **HITL approvals & TOTP ([`cli/approvals.go`](../../internal/cli/approvals.go#L19-L208)):**
-  - `approvals` / `approvals ls` lists suspended requests (`approval_id`, client, tool, `tier`, `[OTP REQUIRED]`, `redacted_args`).
-  - `approve <approval-id> [--otp <code>]` and `deny <approval-id> [--reason TEXT]` resolve suspended requests.
-  - `totp init [--account NAME] [--force]` generates a 160-bit Base32 secret stored under `__outpost_totp_secret` and prints an `otpauth://` provisioning URI.
-- **Session risk & IFC ([`cli/session.go`](../../internal/cli/session.go#L1-L90)):** `session ls` inspects monotonic risk scores and `max_sensitivity_read`; `session reset <session-id>` clears FSM risk and taint state.
-- **ONNX detector weights ([`cli/models.go`](../../internal/cli/models.go#L1-L153)):** `models ls` reports cached model installation status; `models pull [model-id] [--variant fp32|int8]` downloads and SHA-256 verifies artifacts.
-- **Audit streaming & verification ([`cli/audit.go`](../../internal/cli/audit.go#L1-L160)):**
-  - `audit tail [--lines/-n N] [--follow/-f]` defaults `N` to `20` and exits cleanly on `SIGINT`/`SIGTERM`.
-  - `audit verify [--file PATH] [--pub PATH]` validates the full hash chain and Ed25519 signatures from line 1 (`{valid, verified_events, file}` in JSON).
-- **Hidden sandbox entrypoint ([`cli/sandbox.go`](../../internal/cli/sandbox.go#L1-L42)):** `__sandbox-exec` executes inside Bubblewrap (`/.outpost-exec`) to enforce rlimits, Landlock, and the local HTTP proxy bridge before execing the MCP server.
-
-## Exit behavior
-
-Command errors exit with `cli.ExitError.Code` when returned (defaulting to exit code `1` for general errors) after printing `error: <message>` to stderr (or `{"error":"<message>"}` to stdout with `--json`) in [`cmd/outpost/main.go`](../../cmd/outpost/main.go#L1-L48). `SilenceUsage` and `SilenceErrors` suppress Cobra's usage banners.
-
-## See also
-
-- [Using Outpost with OpenCode](../guides/opencode-tutorial.md) — end-to-end OpenCode setup using these commands.
-- [Control plane](../components/control-plane.md) — Unix socket endpoints backing daemon CLI commands.
-- [Operations guide](../guides/operations.md) — workflows for TOFU, HITL, secrets, and audit verification.
-- [Error codes](errors.md) — JSON-RPC and HTTP error lookup table.
+Hidden: `__sandbox-exec` is the internal Bubblewrap shim entrypoint (not a user command). Shell completions: `outpost completion <bash|zsh|fish|powershell>` (Cobra-generated).

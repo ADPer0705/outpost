@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:ef1cc0d097172912fc23ebd09840289c8ece1706f9aaa4754167aa963e84c6f3",
+  "claims": [
+    {
+      "id": "claim_821fe519345a4017ae42f58debdb1228",
+      "statement": "TOFU mutations quarantine tools with pending HMAC/hash retained for operator approve/revoke/reset; a failed store HMAC marks the store tampered and quarantines every pin in memory without overwriting disk.",
+      "evidence": [
+        {
+          "resource": "repo://internal/tofu/doc.go#L30-L52",
+          "version": "repo-lines-v1:sha256:d9904041f337db0eee55c77c915c0bb6814fca79f1c7187ca8c8b554b6eed7df:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAzNDcxYjJlYzdmYTNmMWIyMzdhMzQ5YjMyY2YzNzc0ZGUwMmZjMzdjNDM5NjVmNDZkNzFmMTZmMTkwOGIyMGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE5NmNkZDc5MTMwYmRjNzcyYTY2OTBiMDFkNzdiZDY5NTJkMDMyZjc2ZGE1NDQzMzE3OTQzYmEwMDhhYTkzNGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE0ODQ1ZTY5ODI4MzcyN2UwYjVmZDU3NzQxMzNhOTZlNDEwNWZhZTU3MmYxODhiY2ZjZGUzYjZiZDA2NmFiZjUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8cd49e0e092b4817ac4988e1b971c2bb",
+      "statement": "Session risk clears only on explicit reset (which also resets taint via callback) or 30-minute idle.",
+      "evidence": [
+        {
+          "resource": "repo://internal/session/doc.go#L18-L24",
+          "version": "repo-lines-v1:sha256:5c206319cea86b8a572a440e1296aa0524659ee6d686a20408c803cf70e03264:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTAxZWFkOTM2YTIyODFkNTNkY2MwNjRiN2UyYTJhYjBkNTNiOTJlZjNlZjdiMzRiNjY4NjczMDA3ODk1Yzg2MCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYzJhZjFiNzAyMzg3MDVhZDYwZTMwOGZiOTE0MzFlNGYwMGUzMDc4YTUzOTBkZmFlY2RkODY3Mjg4NWI1M2IwNCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjhjNmVlNmJmMjVmMGVmZjVlMjRhZDE0YjAwYWNmZDcwOTA4MjVhMTU3Nzg0MTg4MmQxMDhlZThiNDI1NmEwYiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzI2N2EwZTA3ZTNkMmVhNmZhNDU4ODE2MjkxZTZlMTdkN2FkYjI5NzE5NGM4YjVlYWVhOTczOTgzZTAxZDY5ZiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_1b4648eb69e04d38af9131c1aa91d0f5",
+      "statement": "HITL pending approvals are capped at 256 and fail closed; denying never requires TOTP while approving TIER_3_DESTRUCTIVE can.",
+      "evidence": [
+        {
+          "resource": "repo://internal/hitl/doc.go#L30-L52",
+          "version": "repo-lines-v1:sha256:6455efc453e6263316b361f5c506f40d317c761f625e77552d15a41af1aa3f52:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUwZDBiMGYzYzlmODFmOGUwZmMyOTlkNGUyZTk2MTkwNGJmMmU3NjJiMjc2OTIyZDJjZTBkYjZkMzZkM2RhZTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg3ZjY4MTVlY2M5Yzc4MDMzOGQ0NTRmOTFkM2IwODZhMTZiOTA2MTAyYzQxYTFiZjBhY2FmZjFiZDZhY2E1ZjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImJmYmViYzVhN2JmMTY2Yjg3YTQ2MWE2ZDg5M2I0MDQ4ODM3OWNjZmYxODU4N2U0OTk1NTgwZmYwODE4YmU5ZDkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_04da403a0f65450aa10e16c9df532a1a",
+      "statement": "Audit VerifyChain expects a contiguous seq 1..N chain under one key; rotating audit keys without rotating the log breaks verification, and writes are not fsynced.",
+      "evidence": [
+        {
+          "resource": "repo://internal/audit/doc.go#L44-L52",
+          "version": "repo-lines-v1:sha256:3484672eef8f31eaa7831e43e632ebd8d228bc940002e8cd1632c20eac7880b0:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiODM1MTQ1MGQwMzM0Nzc1ZDk1ZWNmMzhhZWE5OTIyM2E4MzA2Mzk2YzBiMmYxNmU5NjU3Y2Q3OGEwZTNkZWM4NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiN2Y1ZmE0MDNiMWUzYTE0ZjMwNmRjM2NjZDVkZmJkZGM0ZTRlMWM1YjVmNWM4Nzk1ZjA5NmUzY2I3ZTUxYTA1NSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjNkYThjNTlhODNkOTg0NTExZTVlNzVhNjgwMmQ1MmYwMjkzMTA4MTQzZGQ3NGNmZDgzZjlhZmE1ZDRhZGQ2ZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjk4MTAxNGE2ZmViZTczZmFlMDQzZjEzMTkzMjNlY2U5ZTI1NzFkZGExNjkwZmNmOTdhNmQ3NzAxODgxZTVjMyJ9"
+        },
+        {
+          "resource": "repo://internal/audit/doc.go#L52-L66",
+          "version": "repo-lines-v1:sha256:bad23ff7f831eb36139ed277076064d2acd8cea2bc4e81249ce8ce337ceabe65:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdmNWZhNDAzYjFlM2ExNGYzMDZkYzNjY2Q1ZGZiZGRjNGU0ZTFjNWI1ZjVjODc5NWYwOTZlM2NiN2U1MWEwNTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM5ZjhmZGJiNmNmODhkODBjMWE1MmRlODVkOGExMWNhMzVhNTNmOWJhMWRlMzIwOGQ4MDkwNThlNjdlZDg3OTAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkxNjIyOTk0OWIwNmYyNDMzMzIzZDY0N2Y3NTBkMmQzMTM4YWZhZmFlMmYwN2I5NTRmYjA5MWJlY2UxMmViNjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a63093f0e1944d4fb342d074fdb817fc",
+      "statement": "accepted_risks waivers require exact (code,target) with reason and are blocked for hard invariants invalid upstream name, reserved secret ref and plaintext secret.",
+      "evidence": [
+        {
+          "resource": "repo://internal/preflight/doc.go#L35-L48",
+          "version": "repo-lines-v1:sha256:0c321a3188c6ff33bac036cb33d63622e7d1f2efc3bb8be64a0a8668f18c0be8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNlMTFmODFmMmViZTYwMGNjODRkZjIyYzA2OWMxNDQwMDBhOGUyNGYxZGQxMGJiNWZiNzA3ODdiY2NiMjgyMzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcyYzM4MmNmMzMzMTVmZTZhZjhkYjBjZjFlYjA2NjQxOWM3ZTk2OTMyMTgxOGFhOTI3YzY0YTJjZTA2MDRmMmMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ1Y2E2YzkxMmI5OWEzNTUwZDA1ODYxODMxZTQ1ZGYyMmYwNjQxZTg3ZWU0NDFjZjAzZDk3ZDUwMjViNzRhOTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM3YmY2ZTRmNjc2MzE1NDg2M2FmNTk0YjUxMjA2YTFkNTBjMzVkZTkyZmViM2MwZDE3ZmQyMzUwZTBhZGM5MTcifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

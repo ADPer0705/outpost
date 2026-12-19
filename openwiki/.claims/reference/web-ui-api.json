@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:66f425f4b8dcdea169a71e64e0e7794d112c26da410da1e45f48e7adc9d55261",
+  "claims": [
+    {
+      "id": "claim_3a59a8da1bf445b588a7831fe21c8de1",
+      "statement": "UI server registers /api/auth exchange/session/logout plus overview, reload, init, approvals, totp, audit stream/verify, sessions, upstreams CRUD/actions, tofu/tools, policies/rules/check, clients/rotate, secrets, doctor/scan/waivers, model/pull, and config routes, with /api/ 404 fallback and SPA at /.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ui/server.go#L70-L145",
+          "version": "repo-lines-v1:sha256:8c387b3224834a346ccce5d4c34ab3137444bb2657e6373f68fc5546f68d9ebc:eyJzZWxlY3RlZExpbmVDb3VudCI6NzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY4YjczMmYzMzFiMDk5N2M2MzY4N2U0ODA2NTUyOWE3MTY0NTczNjVjYWIwNjhkMTQzMDk1MWM2MTJlZmFmMDkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI3ZDU0ODA2NDY0ZmIzNGQ5M2IwMmYxOTVlNjczYjM5ZTIzZmEzZjQwYTk2MzgwNWJmMzEwNDA1YjIyYzY4M2MiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjgzODQ3ZjE5N2QyMTYxMDY2NzllNGIzYjRmNmE5NzgwM2ViMzQ2ZTdmOGU2ZmZmNWU4OWU4YTQ4NDhjODk4YjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNlM2ZhZmVlNmY3ZDg5Y2YzZDU1NjUyNzJjMWY1MzIwMjQyYmQyNzQ2ZTQ5ODU2NTk3Mjg1M2NiZDI5ZGUzOTAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_88f69e0d49b8469fb6051c2b2c6ae3a9",
+      "statement": "The handler chain stacks securityHeaders over hostAndOriginGuard and requireAuthAndCSRF middleware.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ui/server.go#L60-L68",
+          "version": "repo-lines-v1:sha256:ec7ffab9e2cdbb7a774b47f7de34c4850a7cdffc9e81fd131bb69c2cb9ce3d36:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjRiYjY1Yjg0YTUyM2E4NDg5ZjgwZjk3ZDExOTA2ODA1NjVhZWZmMTgyZTAyZmVlOTQ0MDlmZjZmZDU3ODI2NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzJkNWEyMGY5ZGQ5YWM1OTRhMDQ1NzdkMjQxZjI2ODgyNjFjOGE1NGMyODg4NDNhOTRiNWUwMjRmZjJiOWU3YSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYWM0ODkzYjA4ZTE3MzdhYmRkOGU5MTVhNWQyN2Y0OTIxOTMwNWMzMmIzY2I4ODcxMGIwNzhiNGM4OTYzYmY3YyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_717d9de5b2df495f8f57d540ed04a62e",
+      "statement": "Bootstrap exchange consumes a single-use token and issues an HttpOnly session cookie plus CSRF token; sessions slide on a 12-hour idle TTL.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ui/auth.go#L10-L30",
+          "version": "repo-lines-v1:sha256:8d64aeec0f8d8a12f0883ca352ec994ca897e37081e1ca07fb5a0607aa74e648:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIyNmYzN2RhNTM2YjEyYjg2YWY3MGUzYjU3Nzc4NzdhYzU4ODgyYTZiMGUzMGJlMWQ5ZmM1OTFiYWRmODQ5ZTIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk2MjkwYzcwNmJlMzU5MWVhODgwOWVkNTE1YmEzMWM1NjE1M2ZmMjY0ZGYxMTAxMjNiNjhhNDBmMjkxZmMxMGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJiNWQ5MzJlZDFiZTczOWNjNGU2MDYxNWExY2FmMWJiYzg2YTY0YzhiZTIyZThkZWM4ZDQ3ZTYxY2RjMmFlMTciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhlODM0YmJmMzU5NTQ0M2E1ZmI5OTA3NTA4MWI2ZmVlODYxMjYyOTBhZjA1MGYxY2FjNDI3YzlhOTUyOGQyOWIifQ"
+        },
+        {
+          "resource": "repo://internal/ui/handlers.go#L25-L60",
+          "version": "repo-lines-v1:sha256:9615469813b64976210a59f6aff8a0ba2a3a7976b690ceaf74e1b69eb4a410f0:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI2ZGFjN2I5YTIwM2U3NTY3ZmJhZTM5ZTI2OWI2NmEzMTk1OTFlMWU0YWE0ZmQxYjIzNWQ4NGVkYjE4OWE0YjQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZlNDViYjIzMGI3NWFkZmQ1YmE2M2ZkOTY1MWQxMjY1YWE4YzEzNjM5NzZlN2Y4NjQ3OWExMjI4YmYwNTU5M2EiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM1YzQ0ODE4NjZjNWFiOTYyZTYyYTQ0NjQwMDU3ZTk3OTkwN2RkOWI3NjBiY2FjY2QyZDYwOTgyNTE0NzEzZjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkzYzhjODdlNTc4NGY3YmM2ZDRhNTJkNTQ5YTdkZjQ3MGY5MmExNGNiYTdkNzkxNWI5ZWFjZWM5M2Y2NjUxNzEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8d00c4e4189c41119be4a9cfb7e37464",
+      "statement": "SecretEntry API views expose name, secret:// ref and referencing paths but never plaintext values.",
+      "evidence": [
+        {
+          "resource": "repo://internal/admin/access.go#L50-L62",
+          "version": "repo-lines-v1:sha256:2049ea25fcccaf57a57cd05594660c2b38cf72029beff0941ba3b3aa63ae41fe:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNkYTBmZjI1ZThkZDAyZDUyMjQyN2E0MDVkNmZkNTFjNGZmZDJmNTY2MzhkM2M3MmZmZDkzM2IzODc1YTE5MTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ2NDI5NzhkOTYwZjJkYWRkY2RmNzAwYzY0OGQ1OTFmODY0YjM4YWM3YmRiMTU0M2U3ZGVmNmY2Njg0ODQyM2MiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhkMjI3ZTI5NTc0OTVhYmJmNjI4ODUyYjFmZDZlOTRiZjg2ZTJlYmQwMDYyNmE2OGFlYjcwNDNmZmY4MzAzZTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6e9c13bf6c3746348b55999c53a9e6c4",
+      "statement": "UI handlers delegate to admin.Service, the same operations used by the CLI.",
+      "evidence": [
+        {
+          "resource": "repo://internal/admin/service.go#L20-L35",
+          "version": "repo-lines-v1:sha256:1541c1129d8f7157bc6f879c7cc2b03ea0052fc0673db3279e762b03f8292838:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFhOTBiNGUzMGUzNjcyNGY0NTY0ZTYyMmU4NDU5NWM1NTJlNjk4YmI5MzViMjkwOWZkMjY4MzM1MmNiMDg1NzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcwMzI1ZWJiMTg5NDVmNzE4YmNmZjE4MDhiM2ZmYzBlYjViMDFlYzRkMzcwYTI4N2Q5NDBkNzcyNWViNzVmNjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ5YmIwN2U1YWZhMzUyZjJkMDZiYTRjYjE0YTE1ZmMzNDk5NWYwYTAyNDI1NjI5OWQ3ZGUyMDQxMjk5MDVlZDAifQ"
+        },
+        {
+          "resource": "repo://internal/ui/handlers.go#L1-L25",
+          "version": "repo-lines-v1:sha256:a84ae5ad689eb8cc88026c5a37caee74e25f114389485f83cb7f19e42d253249:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhkZmRlYWNhZDljMDRhMzllNGQ5ZTc1MTVjNDI3YjQ3MWQwMjFjZjgzY2FlOWNlNmQzYjQ5YWY1ZDNmNmJkYWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI2ZGFjN2I5YTIwM2U3NTY3ZmJhZTM5ZTI2OWI2NmEzMTk1OTFlMWU0YWE0ZmQxYjIzNWQ4NGVkYjE4OWE0YjQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIzMjVlZjY0NDlkYTUyZDAxMzZjYzExODgxYmEwNTI1YTJiNDBmYzQxMjViYTViNzFlNTc1OTdlNTAwMTYwZWYifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

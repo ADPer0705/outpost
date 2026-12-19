@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:cc0f63da865f69dd27a24a55aebf8e723539092ea475962511d88d16faaf52e5",
+  "claims": [
+    {
+      "id": "claim_7c80bfeaaf564fe2951fef4e70f93498",
+      "statement": "Sanitizer strips Unicode tags, variation selectors, bidi/zero-width controls, C0/C1/DEL, ANSI escapes and invalid UTF-8; JSON key-collision protection prevents spoofed dirty keys overwriting clean keys.",
+      "evidence": [
+        {
+          "resource": "repo://internal/sanitizer/doc.go#L25-L55",
+          "version": "repo-lines-v1:sha256:f75b0d45877fd4b49faad7f73f9838649314f710645089cf21f13b20a9e93f9f:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUwYTE1YWRmY2U1MDRiOWUxZjhkMGZlMzNmM2M3MDk0NTdjMWFiODgwOGVjY2YwYTdhZmQxOGY5ZjU0ODEyNWMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBiZjhkNzY1MjlmN2E5YjcwYjJmYjMwMjUwOWIwZWM4Zjg0NTgyM2Y5N2FlMjYyOGZkYzczZmZlOTc2YzA1ZDUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU0ZGUzNWU4ZTE0MGZjMDkxMDdmMmFkODcwZGE2YTdkNzgyYzQyZDA4N2E2YzEyODNjODZhMmFhYTY4ZDFiNTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZjNmIzZDMxZDAyM2UyNzZlZGMxNzU3YzQxNTBmYmU4ODhhZmZmMzM4YjJkOTMyYjJmN2ZmODg5Mjg3MDM3NTcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e96fbbb6bd73490dabe7e50d228909a8",
+      "statement": "Compiler assigns tier by highest-rank-wins tokenization, ExfilSink from transport/sandbox posture (HTTP/networked always sink, isolated stdio never), and LyingHint vs readOnly/destructive hints, with schema walk depth cap 12.",
+      "evidence": [
+        {
+          "resource": "repo://internal/compiler/doc.go#L28-L70",
+          "version": "repo-lines-v1:sha256:aa48f6858de83844a60d4dda22f5e2868aa485a9c8598299e37cbd6efe1838b1:eyJzZWxlY3RlZExpbmVDb3VudCI6NDMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFiYzc0NzRlOWJjNTQ2YTg1ZDNiNzIyNTI2NmUwNDg0Y2YzMTgxODcwYmMwYzg2ZjQxZDllMTg1ZTRhNGQwMGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEyNDAwYzhjMjllNjRlYWRhNGFjNjM5YzRjYTI2ZjhmZTgzZGEzYjkyYjVjOGMzNGY3MmMzOWZlNjAxNDkyMDUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk3MGUzYmQwM2I0Y2IyZTQ3MDljZDZkZDc5Y2UyMTg5ZTE0ZDY1N2I1NWQ0MmQ5ZmRiNmNmMjFiMzVhMjQ5YWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzMWFiZGUwNTAwZWIxMDYxNTE3OGNiYmU3ZjJkODVjNzYyNTAxYjM1YzI3ZDhmZDQ3MTVkZDIzMmMzNzEzY2EifQ"
+        },
+        {
+          "resource": "repo://internal/compiler/manifest.go#L17-L20",
+          "version": "repo-lines-v1:sha256:0ed580d03812a98206255e1ef4012bd1ac5f2a06f2f4b2b982d4994959b5ba4a:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiY2IxN2QzYzNiMzRlNmFhZDYyNzA4MTg3NmE0MzEzMDYxZjQ3OGQ5ODZhZGFhYjIzNzMwODUwMjhhNzRmMDExNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNzdlNDc5N2QxZTk4NjM4ZTYzZTdkOTlmZTQwMzUwNzI0Y2NhM2NjODczOWZiODEyODE1N2YxMTAyZGYwYTA1MCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjE2Nzg5MTE1NjcxOTk2Yzc2YWMxMWVjYjgwNzRhMDA4ZDZhNWM0NmNhZTQ1NzVmMTIxNjJlYmRkODlmMjExYiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_2104fa88d9dd4c8dbb8b2be08cea0878",
+      "statement": "Read-named SQL tools stay TIER_0_READ so the inspector enforces read-only SQL per call; exec tokens in the name escalate.",
+      "evidence": [
+        {
+          "resource": "repo://internal/compiler/doc.go#L38-L48",
+          "version": "repo-lines-v1:sha256:6c04e3be4150890b916865a7cde15a1e9c3b3ab713754543d185564a626faaa4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBjZjIyNDhmMDk4NjQ3OTMyNTUyYjE2NmExZDczNWU3YThiZTc2MWNkOGFkYWNjMGFiMzY1ODgyMmI4NzZjYjQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYyZjcxMjc2YThjYjM1ZWUxMDk3ZTcxMWUxYzMzNWFmZDlhOWZjODMxMWZlZGMwMDc0ZmNjNTc3NTc2ZmRhMGEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjlkNGVhY2RmMTU3MzJjY2Y2YzQyMmE0ZGM3N2Y2OTI1NTVlYWExM2Y0ZmY2YTBmNzc5YTdkOTMzZDQ3NjgwZTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNjN2ZjOWU1ZTdmYzVjZTM2NTVlNDI0NTE2MGJkYjliODM1Y2FiOTIxMmQ2YmIzMTFhOWI3MDliZTRjOWY3YmEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_889d18d4299341659ffe4ff56a5c7637",
+      "statement": "TOFU pins RFC8785 canonical envelopes with SHA-256 + HMAC-SHA256 (HKDF outpost-tofu-hmac-v2), whole-store StoreHMAC tamper detection quarantines all pins preserving disk evidence, and mutations transition trusted pins to quarantined with pending hashes.",
+      "evidence": [
+        {
+          "resource": "repo://internal/tofu/doc.go#L20-L55",
+          "version": "repo-lines-v1:sha256:356679a765a962352e711ab7ec6df85cba54e4360000e48350e43dc90816683d:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA0ZGRlYmE3NWU5YzRiNzhmNWIyNDllZWIxNWFjYWFlNTQxZjVmYjUwN2U3NjRmNDdkZTg4MGQxY2Y0OGI5NjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVmZjRiMjY1YzNiNmRhMDM1ZGNlMmFmMWFkMDEyODg4MzExNmIwODI3OTE4OWY1ODgxYThiYzg2Yzc0NWExYTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYyZmU5MjQ5NWE3ZWFhYzM1ZmE4ZjI1YjMxMzVkMDY2M2NmNTc0ZmI4NjYxMThjMDZiN2M3OWJlNzViOGQyMDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImI4OGI1ZjU1YTU2MmYwM2UxZmRlZDhlOWI2NTEwNWNjMzFjZDNkMTBmYTMyZWU0NzVmMzk2Y2I0OWYyZWE5ZjEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_14ba97cc7a17416c8859026053941c55",
+      "statement": "Discovery sanitizes names/descriptions/schemas before compilation and pinning; empty or colliding names are quarantined and colliding pins revoked.",
+      "evidence": [
+        {
+          "resource": "repo://internal/discovery/doc.go#L20-L39",
+          "version": "repo-lines-v1:sha256:d996129868d53cf15eb5cd6f846244f21362142cd2e1b392ff3310272694038e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjViYTY2NDc3MDAzM2NjMzA2ODZiODcxYmM1ZWU2YTZlNDdmOWM2NWZhNDE4YTViNDVmMTcxOTAwMTkxOTUyMDYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk0NmI5NjIxY2Q0OTgwNjk0ZWVhOGNkYmJiMTIzNWQ2MDE5N2VhZTBkYzAwM2RjNWI2OTNiZjEyOTVjZDI1NWQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MWM1YmY2NTRjNGEzYTI2M2FiYzU4NDhkYjIyMjZhMDZmODBhMjBlNTAxOGQ2ZmE5MzkzMGNiYzNlN2I3MTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_263136a6e9f14b788b540844b71222a1",
+      "statement": "Inspector unwraps arguments to depth 16/1024 leaves with 2 decode passes and 64KiB variant cap (fullwidth, URL, HTML, Base64, hex, nested JSON), then blocks NULs, traversal/sensitive paths, SSRF/metadata URIs, writable SQL and shell injection with -32011.",
+      "evidence": [
+        {
+          "resource": "repo://internal/inspector/doc.go#L24-L45",
+          "version": "repo-lines-v1:sha256:1d548ef5895601b65c098d6718ae9c1d9d92e09da32f63df28de50df72d8ff36:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImViNGQxNDRhZWFkY2Q5MzBlMTY3YjcyNWVlYmQ2OGIyZDViNzg4ZjFkMWYyOWQ1MTE5N2E2NzI4ZmU3NjVjMGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImMzOGY5MTZkNzFhN2VhM2E2NjllMDhkYWJjZDM4ODYyNjMzZjIzM2VjNDhhNjYyZTljNWIzOGMyZGQ5MmQ3OTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImVhNzU1OTk1NDg2Y2U0ZTU3NTI3NDAyNzU2ZGY0OGVkMGU3Mjk5MTBiYjFkZGQ5MmE2MGEyY2NiM2Q0MzZhYzkifQ"
+        },
+        {
+          "resource": "repo://internal/inspector/unwrap.go#L21-L24",
+          "version": "repo-lines-v1:sha256:2a90b8f09811c5a992ee897a206683aeb4d69c578fbafb7d754ca3e6b2cc1f1b:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTEyNWE2YWNhNDA3NDUyMjI2YzczZGU3YmZjZWI1ZmQ1YTM4YzFmYjk1YWJmNTA0OGI0Yjk0NzlhMTNlOGQ2ZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNmZmYzU2YjRmZjhlNTRkZTg5MWIyYWU3M2YxOGU1YTlmOGJiZGZmMjQxMjM3YWVkNjVlNGUxM2FjOGRiNzc3OCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjBhOTI1NWYyYTI0OTJjNzQ4MzhhZjk4NjhlZWMzMDEzMzQzMTlmYzAxMTRmYmM4MGM4OTIzYzhhZTI3OTM3OSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZmEwNTVlNzhhNTc2YjFmMGU4MmY2YTMyOWExNjIxYTU2OWEwNzhlNDQ3NGM0MTM3NmU2N2FjNzIxODNjMDMxYiJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

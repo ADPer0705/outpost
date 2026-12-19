@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:edcdc8e92b2bfc532924cd0b795e62330f9ae5942ffa7ff0b29ea5f40163d6e0",
+  "claims": [
+    {
+      "id": "claim_ff4bce9b0b364cb4874f41bdb4aa7987",
+      "statement": "upstream add takes either --url for streamable_http or a -- command for stdio, never both, and upstream names must not contain the reserved __ separator.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L199-L202",
+          "version": "repo-lines-v1:sha256:1af62d6214ab9029a3d72e37d46c45a152d21da62d689a794c50b746030de04f:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjkwMGE0NGY2ZjBmZWI3YWZlNTI3ZTYwODI0NGFmOGFmMzViYzQyNWVmNjBkNjNhZGMzZGZmM2IyMjU3MWI5YSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTZiYmI1YjNiNDY0NmQ4ZGU4ZGJmZTA0MmIyNGZiMDQyN2NjMjdmMjA3YTk2NmQ4NDY5YmZjOGEzMDc5NTg5NCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMjVjZmRkMGM0OWJlODczYmIzNmZhODY1NDA2NmVjNzhhMGUyYzc1ZjQyYmY1Y2QyODU0ZGZhZTYzOGExYWQ1NiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiN2ZiOWU0ZjgxYjVlYTliNmUwNzI3MjBlMzA5MGQ5YWRkMGIzZjE2MzZjYTgyNjAyMmQyNzczNzQ3N2NiNDg1NyJ9"
+        },
+        {
+          "resource": "repo://internal/cli/upstream.go#L187-L225",
+          "version": "repo-lines-v1:sha256:399547942f507020de9e34d63325bbcb9ecbcf903f9edf72e01929e651f41389:eyJzZWxlY3RlZExpbmVDb3VudCI6MzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxNjVlN2U3Njc5ZWVkNzU1NGJkZjNhNTJlZDVlY2ZiMWYxNzFkNGU2NjJiMzQzNTMzYmEzNzY0MThkYzNhYTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEwYzMyMTgyMDBjOWIzNmQ1ZjYyNDA5NDM1YmQ5YWE2N2VjNDZiZGJkZTA1NjIxMWU5OThjYmVlZThjNjc3N2UiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU1NWZhNjc5MTFiNzRiNjBkN2JkOTE0MmJjNGEwOGFhN2ZjOWNhZTBhYzZmNjg4Y2I4NDA5YTVkYTM0OTBkOTgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d0c4b8de89ea4b05931f82d4c5108c45",
+      "statement": "Sandbox flags include --ro-bind/--rw-bind, --allow-domain (implies egress-proxied network), --no-seccomp, --no-landlock, --memory-max-mb and --max-open-files.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/upstream.go#L625-L650",
+          "version": "repo-lines-v1:sha256:f385d1f4ca511b52dff05c497b86dc499add08b38b3893b13d954d050954d934:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFjZGJhZmQ5MzA5ZTk2OWQwNWY1YjgzYWM1M2IzNDA4NzNlOTYzNTE4MGFlNGE1YmU5MTc2MDYzZTdhZTk3MmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYzNDBhMWU0YWFmMzYyZjkzOTcwN2U3NDNkNjMzNjVhMjMyZTk0Nzg5MDNhZDM1MzM1NThiNWU1N2Y2OWY2OTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIxNWZhMDhhNTc1NDBmZmNlYmRjZGRmZjMwMzMwNTFiMGNhNjFiMTk0NGUzZjA4ZWMwZWJkNWQzZDEyNGU2NDciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijc4ZGFkMzc0MDE0NGZiMzdiOTQ0OTI4MWMwYmVhYTc3ZjI3ZDY0YTg0NTQzNjU3NjZkMGQ3MzcwMmFjNjgzMTMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_c6b77f2fbd484931b3ce60c3c817991e",
+      "statement": "Upstream flags expose --trust, --sensitivity, lifecycle mode/idle-timeout/max-restarts, TLS CA/mTLS cert flags, OAuth token-url/client/secret/resource/scope/grant-type flags and --allow-loopback.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/upstream.go#L604-L690",
+          "version": "repo-lines-v1:sha256:cc41fd10729914214de2c43c4b26aa5c1bff983f461abbe7ee394d2a82313827:eyJzZWxlY3RlZExpbmVDb3VudCI6ODcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI5NjhiYzk3YmJkYTU4MmFjMTQ0MDBkMDczMDE4ZDc3ZDQ1OGNhZjAwN2E2NWUwN2U3ODY2NWM0ZGM1M2Q2ZGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIxN2QxMGMwNmRlY2I0NGNhMTVhNjIxNDg5YzNjZTFjOWE5MDM3OGRmMDhlNDAwN2VkNzcyZDk3Zjc1YzZmZGMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImEyM2U2YTY4ZTg0NzIyOWVjZmIxZjZmYzRmNjI1ZTJiMTNjMDYwODZiMTZlNWY3ZjNkYWIxODQ3ZGE0ODViZDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjUzYWY5Mjk1YjcwM2Q5NGM4ZjgwNWI4ZWZiMmQ3MGJlMGVjZWUxNjBiOWI1NjM3YTlmYTdlMjFkNjM0ZWY2NGYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f19b4cc4ed12491a884967fdb2c35be0",
+      "statement": "Supervisor retries unexpected exits with 500ms*2^(attempt-1) backoff capped at 10s, defaulting to max_restarts 5 within a 1m window before tripping failed.",
+      "evidence": [
+        {
+          "resource": "repo://internal/supervisor/doc.go#L30-L48",
+          "version": "repo-lines-v1:sha256:fe190a0d425514617d366ee4733db17b55bffd951e73235168961e741b28cff4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE3NzcxODg5Nzk0NjRlZDg0NzMyMmM1ZDBhODc5N2UzYzI5ZWE2NzQ4NWM3NTcyZWRkMzJmMWY3NDIwZmQ4YjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc0MDc5OTBmZTBjZTkyNjBlOTUxZTQyMDQ4ZGFmMTM4NGYyOTY0Zjg1MTM0ZTQ3MjY4ZGQ0NzMxYTU3ZTU0ODkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFjMDcxZjM5MWM5M2QzMDc1MTYwZmIyYjgzNDlmNWQyMTI0NGVhMzgyNjRiNWMyMTQwNTU5ZTNmZjAyN2JhYjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoyLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjgwZWZiZTQ1N2RiODFkM2IzMGEwZDI1YWE0NzExZGFmNjViOGZlYWE2NGU3ZWNhYmQ4ZjU2NDc4MzQ5NjUyNDgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ee3ab2e5922643e18bd074cf4727d883",
+      "statement": "Omitted sensitivity defaults to INTERNAL and sandbox-aware defaults make networked/remote/unsandboxed upstreams less trusted than isolated stdio.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L202-L203",
+          "version": "repo-lines-v1:sha256:b1df56d5df86bc8baa7d27af3c362edac3b726c9d967d779fb6b4fda1e511b84:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTZiYmI1YjNiNDY0NmQ4ZGU4ZGJmZTA0MmIyNGZiMDQyN2NjMjdmMjA3YTk2NmQ4NDY5YmZjOGEzMDc5NTg5NCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjQzYmQxMDIyYmRlNTRhZjI2NDViNjM5OWFhMmY5NGE2YzRjNjVlOGM2MDk5M2ZiMjRiMzA3ODljNDU0MGZhNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzcwMGI5N2Y0YzVhYTAwNTM5ZmM5NTU0MDc1ZTY4MmUyZGJhNjEwODU3NzVjY2E5YmZlOTg4YWUxMGM5NTBiMCJ9"
+        },
+        {
+          "resource": "repo://internal/core/types.go#L152-L168",
+          "version": "repo-lines-v1:sha256:573ab13a1378fc7b4921c0b00cd4a48839ecdfebbe458c0f80d83048099bd52a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY1OTkxMzc0NzIyNjY5NDM3N2RiZDg3ZmQ5MzJjOTgwMzgzZWYzNjFmY2Y2ZDFhZTM2MjBmMmFjNDc1MzM5ZDQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJlZWY2OTBjOWMwZmQ2Y2Q5MmJjYjZkYjM3NDg0NTVkMzI5YzQwYmQ1NWM2MzQ0ODE5M2I5ZjY2ZGY3NThiNmYifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

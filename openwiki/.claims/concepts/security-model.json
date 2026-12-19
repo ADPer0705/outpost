@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:9375033aae3c94541fb27f5b79e6b41acc2b71c61b6434fc2ebdfdefeb31c646",
+  "claims": [
+    {
+      "id": "claim_535db34a66c7425e855bd2e5d767d7f6",
+      "statement": "BlastRadius tiers are TIER_0_READ through TIER_3_DESTRUCTIVE in ascending rank.",
+      "evidence": [
+        {
+          "resource": "repo://internal/core/types.go#L72-L102",
+          "version": "repo-lines-v1:sha256:f689f145bdb68956ae7ae0cfd1590f6be3269a63b6ee2e3d81d085a4d4f14be5:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIyOTk0Nzc5ZmNjYjIzYWQ4MDUyODdkMWQ3MzYwYzYxZGEwZDA5ZDAyZjEzNmJhNDAxZjE0MWExNTlhMTRlYTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNiY2I0YzVmZmQwNmVhZGFkNTIyOTZlYjUxYzQ0OTFkZTMxZWI5ZmVmMjQwZDUzMTU4YjVjMmU0NGYzNmY0MTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVjNTgxNDM4YTQ5NGI0Y2RlMzY3MDZiOTJjYjVjNTU5Y2RjNmQ4OTkzNzJiMTRiMzZmMTEzMDU1NzViNGI0MzYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6c457fb59e724fe084ac793474941b4d",
+      "statement": "Sensitivity ranks PUBLIC<INTERNAL<CONFIDENTIAL<SECRET and unrecognized sensitivity defaults to INTERNAL; trust ranks TRUSTED>SEMI_TRUSTED>UNTRUSTED.",
+      "evidence": [
+        {
+          "resource": "repo://internal/core/types.go#L121-L200",
+          "version": "repo-lines-v1:sha256:03d813eaf3ddab591757d30da7b75e953f660796b6a147a338f270c282c00451:eyJzZWxlY3RlZExpbmVDb3VudCI6ODAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhMjkzYzk3NGNjZTkxMjY2YmJjZTdlNzE4NjhiYmZlMzA3M2U4ZThmZGEzMzJlMTgyY2I0Mzc4Y2M1ZjJjMWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiNTE5M2VjZmFlODJmMTUyNTAwZmU5ZmQyNzZjMWE5MTRjOTYwMDUwN2FiNGM0ZWQwZGQzMmNkNjY2MWM0YTkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE2ZDNjZWJjZWM5NGJkMDIxNjI3MDAxZjE1MmZkMTFmMzIyMjE5YTdhMWJmMmZmYzc4MjlmYmJlODlhYjI0MjYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_777adb79beed4f8da6420526777fcc00",
+      "statement": "Session risk is monotonic CLEAN (score<30), ELEVATED (30-69, suspend ExfilSink/TIER_1+), QUARANTINE (>=70, deny), clearing only on operator reset or 30-minute idle.",
+      "evidence": [
+        {
+          "resource": "repo://internal/session/doc.go#L18-L34",
+          "version": "repo-lines-v1:sha256:84eca990b86f52602453acca7931edacd20c8b5bb4900a0e4daac95469c8ef77:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI2MGE5N2QyMzNkZjNmMGY5ZWIwOWRlMDhkMzgwYmY4ODM1MzQ1YWQ4OWFkNzUyYWNkZDA3NGU2YTc3ZjRiMjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY4YzZlZTZiZjI1ZjBlZmY1ZTI0YWQxNGIwMGFjZmQ3MDkwODI1YTE1Nzc4NDE4ODJkMTA4ZWU4YjQyNTZhMGIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU0MTQ1Y2VjYmE0MTZkMWQ1NDk3MjFiZjZkZGYyZTY0NTRkZTY5NTFlNjRiZGNmYjQ3M2ZmMWQ4MDAwODk1ODAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_059654725078438eb2ac83e4055cba3a",
+      "statement": "The gateway advertises only the tools capability with listChanged false.",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L300-L320",
+          "version": "repo-lines-v1:sha256:163dc2cbae789068696886f1d44d8b1c5618d891fd216e56dc640d5e0a10c524:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcwZDU2YzMxNGE2YTZhMjYyMmUxOWMzZDRjMDdiOGQyMDkzMjIxNTE2ZDM2NzRjZDY5YjhjM2RlYzVlNGQ0YWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM3OTllZDk4M2JjYjcxMDI5MDVhOGE4Mjg5ZjU0ODBmMmY4MTE3YzUwMDVmZTUzZmY4ZmUwYjA5ZmM2MGM0ZjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY1ODdkMmE1NWZhN2FjMTQwMjQ0OGYwMmJlNTk5MjcwMjUxNDRjZDcyMDM2YzRlODNiMGJlYzNmYWFkNDBiYzEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ea4a9b4aa2964a2da36f2ffae3e37510",
+      "statement": "Policy/ingress/pipeline evaluation fails closed on unknown clients, undefined profiles, invalid max_tier, missing tiers and unhandled actions.",
+      "evidence": [
+        {
+          "resource": "repo://internal/interceptor/doc.go#L44-L57",
+          "version": "repo-lines-v1:sha256:5a86cedfb3acf60afdab89edbe4158d3c4d90b9a2bac8946f589c5dc694c5b60:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4MDA4MmUyNGVjOTcxMjE3NmE0YzkwMWM0NGZhMWIyZDM5YmEyNTYzMWJhZTRlNDVmN2ZkMGNjYTNkZmZjMzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiZTMxYmY5ZjcwZjY4MWQ5ODA4MDJlYTZiMTVkMWE1ZjA0ZWIwYzA2OThiNjA4ZjY3Yzg3OWViMzc2OTIxYmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNkY2EyYzFiZmQyNzg3ZjRkZjY0YzU4MzNjNTMwZDY2ZmViYmZiNDEzNzY5OWFiZTVhNzlmNmUzY2QyZTBlNmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://internal/interceptor/pipeline.go#L1-L40",
+          "version": "repo-lines-v1:sha256:192cd73ba90f6aff38d0c2fbeb45532c1eafd6d91b4353bbd7bd3c68d55c0e9b:eyJzZWxlY3RlZExpbmVDb3VudCI6NDAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiZTMxYmY5ZjcwZjY4MWQ5ODA4MDJlYTZiMTVkMWE1ZjA0ZWIwYzA2OThiNjA4ZjY3Yzg3OWViMzc2OTIxYmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjMxN2UyOTliMjRiNGZmZTQ2YjEwODE3YWE0ZjdmY2I0NzFlODgyMzkxMGUyZmY2ZjgxOWJjYjZhYWE5YzllMmEifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

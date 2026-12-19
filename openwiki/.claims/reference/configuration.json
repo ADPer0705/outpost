@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:0d4207c4a98546717e00b55e656c87bbdb73a9a82a252fd9d55dce355b3ba6d4",
+  "claims": [
+    {
+      "id": "claim_47ece92aeacf4dc29cc004449cca9e73",
+      "statement": "Starter DefaultConfig has no upstreams, a deny-by-default dev-standard profile with no rules, strict_audit_boot true, 4MiB max body, and default-enabled TOFU/DLP/Taint/HITL/RateLimit/AuditSign.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/config.go#L25-L80",
+          "version": "repo-lines-v1:sha256:ff5b77cdc0b93b969a98d2c1f40437553283f26444807bfea222a01d21533f95:eyJzZWxlY3RlZExpbmVDb3VudCI6NTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY1ZmE0ZDhlNDkxYjlhNjNiYjkwM2I0OWVkMTYyN2QyZWU3MmY0YjBiZTI3OGVhYWVlM2NjOTFhOGU0NThhYzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM4NTI1ZjIzYmNiNGIxZTg3OGM4Mzg5YjdhM2U3MzI0ZmM5ZWFmODk1NzM3OWEyMjg2MzE1NGRmYWNhMmYxOGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU0MGE4ZTM3NTMwNThjYzYxMmZjNWFiYzQyNjcxYWYyMGZjMjJjMTMxZTVlOTUwZWE3MGI3ZTlkYzFmOGQxNjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE3N2ZmMjI2Y2RlYzk3Yzg2OTQxYWFkOTBlY2Y1MTQyNWU4ODE4ODM1YWQ1NWQ5NTBmZTMyNmM1NTJmY2YzN2EifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8ba4e08a72b446faade0e996839c40f0",
+      "statement": "DLP defaults: enabled true, max_response_bytes 524288, entropy_threshold 4.5 when omitted or <=0.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/types.go#L283-L297",
+          "version": "repo-lines-v1:sha256:fec04302f01d1829a9ea0dee54b809a4414cb11329e7a1e994f97bda2e99746e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZkMGFmZDE5ZGRlOTA2OGQ5YWQyY2RlYWM5YTBkYTEzYTc5ZDNmMmQyMjZmOTM2MzU2MWZmZmU4YjEyZWE0MDkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk5OGJkZTgxMDAwOGVjZDAxODQzYmM0YTExYmNlZDUyZjY1ODA1Y2EyYTU0MjI5Yjg5ZGNkZTJkYzJjYzQ0NjUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI1ODc3ZDQwNTViNjMyODMyY2RlMTI5ODc3MzA5NTVjZTNjNTZmY2M2NGVhMjY3YzBhNWU5NTE5OTMwMTIzYTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjYwM2MwN2E3NjlkNDlhODU3MjU2MDE5ZGU5NmE0MmQxM2RjMjg2ZDgwMTkwOTc3MDNhNjk1OTQ0MjFlZDEyNzEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_9bd0f216e31e43b590cb8ca0a135d2f0",
+      "statement": "Taint defaults: enabled true, semantic suspend 0.80, block 0.88, post-untrusted sink budget 5.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/types.go#L299-L315",
+          "version": "repo-lines-v1:sha256:ceb26a611b128edca1268aa853880336fae8f97f0c0394d9becfdffcbebdbd60:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU2ODVlODExNjU4MWNjNTM5NzhhMDJlN2E0ZmVkNGI0M2ExNjYxNTFhMTVlNDkzM2ZlZjRmMzU5YTNiMTY3NzciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA3MjBiOTkwODUyNjkxZDllZWI0NzIxNjM4ZWRiY2I1NGMzNGY1NDIyZmMxYzFiNjIyZGU3NmU0ZTA4OGE3OTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ3ZTA5MTYyMTlkNzA0OWE3ZGE5Yzc5NWQ5OGY5MDAyM2U3ZDVhYWQwNzc3ZTNlY2M3OWRiZjBmNWEyZGViMDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcwNDE5MTQzNDU0YjkxYWRkMzE5ZWY0ZWJlM2U4ZmNhOTIyM2NkNTczNTIwZDZiMDg5OWEwM2ZjYTY5Njc5NDIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8e50c0c542b048bfa2f586f893dde3a9",
+      "statement": "Rate limit defaults: enabled true, 20 req/s, burst 40, loop threshold 3, loop window 10s, idempotency TTL 60s.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/types.go#L330-L350",
+          "version": "repo-lines-v1:sha256:6e5109ce5b92cc7e7a469b68a959c1373054b1e90086cb05782851ec8c4c546c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY4MDkxYmQ4NmVkNWIxMjc1YWI4YmUzYzVmOGVmM2JlMDU4ZDg0MzZkYzY5MWM4NzljZWM0NjhjODI4ODNjNDQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIyODA1MGE2NzZlNzcxNzBlMTExYmJkMzhkNTFkOTAzZGIwYWM2NTA3MzJlMTQ1YTU0NmE0MDg0NzJmZTVkYjEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY4N2JhMmMxZDQxMjA0MmNmZTI1NTZmYjM1NDJlNGIyMzhlMjhmNzU5YTFjYzhhNjhlZjQ2YjZiYzlmMDliMzkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImEzNjUyMWZmMTkxOTdhYzhjZWM5Y2Y4ZmZlMGVlZjViYTVlMDQ1ZTJmMTIwNGUyYjQxNDBjZGY1ODFkNWNkMGIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6c5a895c6cb9444c8d179d7b2ad91411",
+      "statement": "HITL timeout defaults to 120s when empty/unparseable; detector FailMode is escalate|closed|open.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/types.go#L317-L330",
+          "version": "repo-lines-v1:sha256:04c278f7049b7bd7bf3ba8b1c3e616d175e96c8fed1b7e60c4b35d687adb027a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUxZGRiMDcxYTFlMzZjMjlkNjcyN2VkZjBkOGY5ZWVjMzMyNGE0MDEyYjA2YzFhYmExMWViMTI0MWZjOWFmZjciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY4MDkxYmQ4NmVkNWIxMjc1YWI4YmUzYzVmOGVmM2JlMDU4ZDg0MzZkYzY5MWM4NzljZWM0NjhjODI4ODNjNDQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ0MTdlNDZlNTkzODUzNzljYWIwMjQ5ZmEyN2JmNjNlZDg5ZWJjNmZhMjM5MjU1NTUxN2ViYzk4M2E1ZDQ4NDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU3MGRlYjNjZDBlZjE0NjUyOTJiOGY4ZmMzMzcxNGMxZjM5M2E1ZTg5Mjk2NjQ3ZmRkMTRkMDg2NmM0NmQ1MGMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_bd7a34a8e4c94aad97558f22377ec67f",
+      "statement": "AuditSign paths fall back to audit.key/audit.pub beside the master key when omitted, enabled defaulting true.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/types.go#L352-L366",
+          "version": "repo-lines-v1:sha256:3e500b3c11c43fb6ba9466ee60e2bce9febfb417d362f68025f29e5639ab4d74:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjUyZGUyNjZlYTA2Y2ZmOWMyMTBiNzgyMjUyNzdiODQ2MTk0YzhmOTEyMTRlOTg4ZTM4YjVmOGMyOGQ4YWU3MDgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_1fda01d2090c49bc983972ab5605c332",
+      "statement": "Load strictly rejects unknown fields and multiple YAML documents and validates invariants but leaves security audits to preflight.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/doc.go#L40-L60",
+          "version": "repo-lines-v1:sha256:cb4b3cf803dc5cd1623a8780d084b8bedb41656747c2221c988985676a93380f:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg5MDVhNjI3NGIyZDQ2OTU2ODgzMDc2ZGU2Nzg5MjdhNDBlZDk3MzY3ODM4NTFjOTg0YWZiM2Q4NDYyMzA0YzEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZhZDNjYjU3MDA1MTY3NTNkZmQ0MTc2ZjMwNzBkMmNhZTIzMjQ2Mjk3ZjAzNzI4MjJlYzI3ZDJkNDY0YjNlZGYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyZjI4NTdlNTI3YTBjZmJmMzc0NDg3MzYzYzBmNmY4ZDNjMTZjMGEzOGQ4YzNhOWEzZWE4ZWIyZjdmZjIxMWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

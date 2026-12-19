@@ -1,147 +1,114 @@
 ---
-type: quickstart
+type: tutorial
 title: Quickstart
-description: End-to-end setup for Outpost v2.1.0 from GitHub Release installer or source build to initializing vault/signing keys, running strict preflight checks, issuing MCP requests, handling HITL approvals, and verifying signed audit chains, with a task-routing index.
-tags:
-  - quickstart
-  - tutorial
-  - setup
-  - cli
-  - security
-  - mcp
-  - opencode
+description: Get Outpost running end-to-end — install, initialize keys and vault, add an upstream and client, make your first MCP call, handle an approval, and verify the signed audit log.
+tags: [quickstart, tutorial, getting-started, mcp]
 verified:
-  - by: openwiki/0.9.0
-    at: 2026-12-07T06:27:03.711Z
+  - by: openwiki/0.10.0
+    at: 2026-12-19T09:21:32.749Z
 sources:
-  - id: openwiki-source-c668ab2b8ba91e0384027acd
-    resource: repo://internal/cli/audit.go
-  - id: openwiki-source-4a8f7707a363504d88814b7a
-    resource: repo://internal/cli/client.go
+  - id: openwiki-source-10066bffec1f610f3650c047
+    resource: repo://deploy/install.sh
+  - id: openwiki-source-f2dfa02964b3dd2757436dbe
+    resource: repo://internal/cli/doc.go
   - id: openwiki-source-0e5641373e8224986d3948bc
     resource: repo://internal/cli/init.go
   - id: openwiki-source-a8910515ddd14810ad43f5c1
     resource: repo://internal/config/config.go
-  - id: openwiki-source-f7662b0397f0d36d42e19796
-    resource: repo://internal/hitl/gate.go
-  - id: openwiki-source-b9ff622f0944741add023183
-    resource: repo://internal/ingress/http.go
-  - id: openwiki-source-b055190e9812aca4e5c98ca8
-    resource: repo://internal/multiplexer/multiplexer.go
-  - id: openwiki-source-7156667619b20e53a03289b1
-    resource: repo://internal/supervisor/supervisor.go
-  - id: openwiki-source-23775c3de52f3ab95a13cb8b
-    resource: repo://README.md
-  - id: openwiki-source-f67ccd6238b9d912c309c7c5
-    resource: repo://scripts/install.sh
-generated: { by: "antigravity", at: "2026-12-07T06:27:03.711Z" }
+  - id: openwiki-source-d5ab79206fb63871fee698fe
+    resource: repo://internal/hitl/doc.go
+  - id: openwiki-source-97e6b817dd8b91e2312a2551
+    resource: repo://internal/ingress/doc.go
+  - id: openwiki-source-5077c4f3702f08ce3e7ac36d
+    resource: repo://internal/multiplexer/doc.go
+generated: { by: "opencode", at: "2026-12-19T09:21:32.749Z" }
 ---
 
 # Quickstart
 
-Get Outpost running in under five minutes—sandboxing MCP servers, isolating credentials, pinning tool schemas with TOFU, and signing tamper-evident audit trails.
+Outpost is a zero-trust MCP security gateway: it fronts any number of local and remote MCP servers behind one hardened endpoint, verifies what tools can do before trusting them, brokers credentials safely, and records a tamper-evident audit trail. This tutorial takes you from zero to a working, policy-checked tool call in a few minutes. Linux is required (Bubblewrap/Landlock/seccomp sandboxing).
 
-## 1. Install binaries (`outpost` & optional `outpost-detector`)
-
-### Option A: GitHub Release installer (recommended on Linux `x86_64`)
-
-Installs SHA-256-verified `outpost` and `outpost-detector` into `~/.local/bin` (pass `--with-systemd` to also install `outpost.service`):
+## 1. Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/deploy/install.sh | sh
+# …or build from source (Go 1.26+):  make install
 ```
 
-### Option B: Build from source (Go 1.26+ / Rust 1.85+)
+The installer verifies SHA-256 and installs `outpost` to `~/.local/bin`. See [Installation and releases](guides/installation.md).
+
+## 2. Initialize and audit your setup
 
 ```bash
-make build
-make install   # installs ./outpost into ~/.local/bin
+outpost init              # config, 0600 master key, empty encrypted vault, Ed25519 audit keypair
+outpost doctor --strict   # host (bwrap/Landlock), permissions, vault/keys, detector, static security
 ```
 
-To enable Tier-2 ONNX semantic taint and prompt-injection detection from source or after release installation:
+The starter config ships **no upstreams** and a deny-by-default `dev-standard` policy profile, so nothing is reachable until you add it deliberately.
+
+## 3. Add an upstream, a policy rule, and a client
 
 ```bash
-make build-detector
-make install
-outpost models pull --variant int8
+outpost upstream add fs --rw-bind /tmp/workspace -- \
+  npx -y @modelcontextprotocol/server-filesystem /tmp/workspace
+
+outpost policy rule add dev-standard --upstream fs --tool 'read_*' --tool 'list_*' --action allow
+outpost client add me --policy dev-standard   # prints the op_live_… bearer token ONCE — save it
+
+printf '%s' "$TOKEN" | outpost secret set github_pat   # optional: vault secrets via secret://
 ```
 
-See [Installation and Releases](guides/installation-and-releases.md) for `OUTPOST_VERSION`, `INSTALL_DIR`, and manual tarball verification.
+> [!IMPORTANT]
+> `outpost client add` prints the `op_live_…` bearer token **once**; Outpost stores only its SHA-256 hash. Save it immediately or mint a replacement with `outpost client rotate <id>`.
 
-## 2. Initialize configuration, vault, and audit signing keys
+Details: [Add an upstream](guides/add-an-upstream.md) · [Clients and policies](guides/clients-and-policies.md) · [Secrets and credentials](guides/secrets-and-credentials.md).
+
+## 4. Serve and call a tool
 
 ```bash
-outpost init
-outpost doctor
-outpost preflight --strict
+outpost serve            # second terminal — or `outpost ui` for the browser console
+outpost status           # confirm daemon + upstream health
 ```
 
-[`outpost init`](reference/cli.md) creates `~/.config/outpost/outpost.yaml`, a `0600` 256-bit `master.key`, an empty AES-256-GCM `secrets.enc`, and an Ed25519 signing keypair (`audit.key` / `audit.pub`), printing all four paths ([`init.go`](../internal/cli/init.go#L30-L150)). The starter config ships one sandboxed `on_demand` upstream (`example-fs` with `seccomp`, `landlock`, `trust: trusted`, `sensitivity: internal`), a deny-by-default `dev-standard` profile, and enabled TOFU, DLP, Taint, HITL, RateLimit, and AuditSign defaults ([`config.go`](../internal/config/config.go#L250-L350)).
-
-## 3. Register a client token & optional secrets
+> [!TIP]
+> Prefer a browser? Run `outpost ui` (works both live and offline) or `outpost serve --ui` to open the embedded loopback Web UI with the same workflows as the CLI. See [Web UI](guides/web-ui.md).
 
 ```bash
-# Optional: store credentials cleanly inside AES-GCM vault
-printf 'ghp_your_token\n' | outpost secret set github_pat
+export TOKEN=op_live_...                  # from step 3
+export MCP=http://127.0.0.1:30000/mcp
 
-# Provision an agent client (save the displayed op_live_... token)
-TOKEN=$(outpost client add claude --json | jq -r .token)
+curl -sSi "$MCP" -H "Authorization: Bearer $TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'   # capture Mcp-Session-Id
+
+curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" -H "Mcp-Session-Id: <sid>" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'               # merged, namespaced fs__read_file …
+
+curl -sS "$MCP" -H "Authorization: Bearer $TOKEN" -H "Mcp-Session-Id: <sid>" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call",
+       "params":{"name":"fs__read_file","arguments":{"path":"hello.txt"}}}'
 ```
 
-Verify access rules offline before boot:
+Tools appear as `<upstream>__<tool>`. Connecting a real agent (OpenCode, Claude, custom client) is the same handshake — see [Connect an agent](guides/connect-an-agent.md).
+
+## 5. Approvals and audit
+
+Calls matching an `ask` rule (or escalated by session risk) pause for a human instead of executing:
 
 ```bash
-outpost policy check claude example-fs read_file
+outpost approval ls            # pending suspended calls
+outpost approval allow <id>    # add --otp <6-digit> for destructive tiers when prompted
+outpost audit tail --lines 20  # what was decided, and why
+outpost audit verify           # offline Ed25519 hash-chain verification
 ```
 
-## 4. Start the firewall & send MCP calls
+## Where to go next
 
-```bash
-outpost serve
-```
-
-In a second terminal, initialize an MCP session and invoke a tool:
-
-```bash
-INIT_HDRS=$(curl -sSi http://127.0.0.1:30000/mcp \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')
-SESSION_ID=$(printf '%s' "$INIT_HDRS" | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}' | tr -d '\r')
-
-curl -sS http://127.0.0.1:30000/mcp \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Mcp-Session-Id: $SESSION_ID" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-```
-
-Every `POST /mcp` request carries `Authorization: Bearer <token>`, tools are addressed as `<upstream>__<tool>`, and the first allowed `tools/call` launches `on_demand` upstreams automatically ([`http.go`](../internal/ingress/http.go#L1-L407), [`multiplexer.go`](../internal/multiplexer/multiplexer.go#L1-L400), [`supervisor.go`](../internal/supervisor/supervisor.go#L1-L400)).
-
-## 5. Monitor, approve, and verify logs
-
-```bash
-outpost audit tail -f          # stream ALLOW, DENY, SUSPEND, and ERROR records
-outpost tofu ls                # inspect pinned canonical hashes & rug-pull quarantines
-outpost approvals ls           # review calls paused on "ask" policy or Lethal Trifecta
-outpost audit verify           # cryptographically validate Ed25519 hash-chain integrity
-```
-
-A suspended `tools/call` emits a `SUSPEND` event before blocking on HITL, followed by its terminal `ALLOW`, `DENY`, or `ERROR` record ([`hitl/gate.go`](../internal/hitl/gate.go), [`multiplexer.go`](../internal/multiplexer/multiplexer.go#L1-L400)).
-
-## Task-routing index
-
-| Task | Guide / Component |
-| --- | --- |
-| Install release binaries, systemd service, or build from source | [Installation and Releases](guides/installation-and-releases.md) |
-| Connect OpenCode to Outpost (`opencode.json`, approvals, TOFU, session resets) | [Using Outpost with OpenCode](guides/opencode-tutorial.md) |
-| Overall daemon architecture & request lifecycle | [Overview](architecture/overview.md), [Request lifecycle](architecture/request-lifecycle.md), [Runtime model](architecture/runtime-model.md) |
-| Threat model, trust boundaries & cryptographic guarantees | [Security Model & Threat Architecture](architecture/security-model.md) |
-| HTTP ingress, Host/Origin checks & sessions | [HTTP ingress](components/ingress.md), [HTTP API reference](reference/http-api.md) |
-| Policy rules, `max_tier` & pipeline order | [Authorization and policy](components/authorization.md) |
-| Unicode sanitization, schema compiler & TOFU | [Discovery sanitization, risk compiler and TOFU](components/discovery-and-tofu.md) |
-| Rate limits, loop breaking, arg checks & DLP | [Argument inspection, rate limits and DLP](components/inspection-and-dlp.md) |
-| Cross-turn taint, session FSM & ONNX worker | [Taint tracking, risk FSM and ONNX detector](components/taint-and-session-risk.md) |
-| Yield-and-resume approvals & TOTP | [HITL approvals and TOTP](components/hitl-approvals.md) |
-| Bubblewrap, seccomp, Landlock & egress proxy | [Kernel sandbox and egress proxy](components/sandbox-and-egress.md) |
-| Vault encryption, OAuth 2.1 broker & dialer | [Secrets vault](components/secrets-vault.md), [Upstream transports and OAuth broker](components/transport.md) |
-| Control socket, audit logs & OTLP traces | [Control plane](components/control-plane.md), [Audit and telemetry](components/audit-and-telemetry.md), [Supervisor](components/supervisor.md) |
-| Config schema, operations, CLI, errors & glossary | [Configuration reference](guides/configuration.md), [Operations](guides/operations.md), [CLI reference](reference/cli.md), [Error codes](reference/errors.md), [Glossary](reference/glossary.md) |
+| I want to… | Go to |
+|---|---|
+| Run it as a service / reload safely | [Operations and reloads](guides/operations-and-reloads.md) |
+| Use the browser UI | [Web UI](guides/web-ui.md) · [Web UI API](reference/web-ui-api.md) |
+| Understand the security model | [Security model](concepts/security-model.md) |
+| Deep-dive IAM, DLP/taint, sandboxing, OAuth, HITL/audit | [Identity and access](security/identity-and-access.md) · [DLP, taint, and session risk](security/dlp-taint-and-session-risk.md) · [Sandbox, network, and runtime limits](security/sandbox-network-and-runtime-limits.md) |
+| Look up a key, flag, route, or error code | [Configuration](reference/configuration.md) · [CLI](reference/cli.md) · [HTTP API](reference/http-api.md) · [Control plane](reference/control-plane-api.md) · [Errors and limits](reference/errors-and-limits.md) |
+| Something broke / incident | [Troubleshooting](guides/troubleshooting.md) · [Incident response](guides/incident-response.md) |
+| Contribute code | [Development](guides/development.md) · [Package map](reference/package-map.md) |

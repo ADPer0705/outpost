@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:baf9cb0eb269c5278593be32d9c9d004b6235968cd6ba276ba52c3534342ae39",
+  "claims": [
+    {
+      "id": "claim_c0f18887d7414c3fb1597df76304c646",
+      "statement": "HITL suspend registers a scrubbed pending approval capped at 256 (fail-closed beyond), records a SUSPEND audit event, waits for decision/timeout (default 120s)/disconnect, and fails closed with -32013.",
+      "evidence": [
+        {
+          "resource": "repo://internal/hitl/doc.go#L30-L52",
+          "version": "repo-lines-v1:sha256:6455efc453e6263316b361f5c506f40d317c761f625e77552d15a41af1aa3f52:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUwZDBiMGYzYzlmODFmOGUwZmMyOTlkNGUyZTk2MTkwNGJmMmU3NjJiMjc2OTIyZDJjZTBkYjZkMzZkM2RhZTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg3ZjY4MTVlY2M5Yzc4MDMzOGQ0NTRmOTFkM2IwODZhMTZiOTA2MTAyYzQxYTFiZjBhY2FmZjFiZDZhY2E1ZjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImJmYmViYzVhN2JmMTY2Yjg3YTQ2MWE2ZDg5M2I0MDQ4ODM3OWNjZmYxODU4N2U0OTk1NTgwZmYwODE4YmU5ZDkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d055e7c61da6420db69fdf113418f486",
+      "statement": "Approving TIER_3_DESTRUCTIVE with require_totp verifies a replay-protected RFC6238 TOTP (+-1 step) against the vault seed; denying never requires TOTP.",
+      "evidence": [
+        {
+          "resource": "repo://internal/hitl/doc.go#L45-L60",
+          "version": "repo-lines-v1:sha256:c1dc4512120fc1e357a55f19c63b998c98467e32235881c479a0a78a4f3352b7:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImExYWEyNGU1MDFkN2FjMDRkMjM3ODk3NWI2YzJjMjZmMGVlYjdkMzU5ZDExODdjZDE4ZThlZDBiNDE5ZTI4NjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAwZGQ2MDRjOTk4MmM5ZDAyOTMyZjk2MzZmNzI2OGVkNTdmY2ZiYmQxMGYzM2Q2ZTMxZmNhMjg5M2VmMTJjNjEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQxOTI1NTJlNzc4N2QwMzkyYTAxMGE0YTljNWUyOTliMGMzZmU4NmFiYjMzNWZiZWNkYzgwNGQzMGY4YTU2NzkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY0MzE1MzA1ODc5ZGUxNWNiMDQ5ZGE5NDI4Mzk3YjYyZDRjMTBkZGU3M2I1MzZkYzA0Mjc1NGI4MTI1MGM0YmYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_12f1671ce9464cddbc8b9d968098a300",
+      "statement": "Audit entries chain seq/prev_hash with SHA-256 over seq:prev:canonical-JSON and Ed25519 Sig over the hex hash, continuing across restarts via recovered (lastSeq,lastHash).",
+      "evidence": [
+        {
+          "resource": "repo://internal/audit/doc.go#L28-L44",
+          "version": "repo-lines-v1:sha256:2862529b034b158461dbc62c364c053141480769527cd89d90de0e0ec943b36f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNhZjRkOThjYmMzZDU5MTUyNmY1OTdiYWI3Y2FmNjI4NjBmYzIxZTIxYTA2ZjJkMTZhYjE4MDA3NGMwNDYzOGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgzNTE0NTBkMDMzNDc3NWQ5NWVjZjM4YWVhOTkyMjNhODMwNjM5NmMwYjJmMTZlOTY1N2NkNzhhMGUzZGVjODciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM3OTgxNDM1MmYwZWI0OGNjZjczYzhlMmQyZmM4M2E1YjAyM2QxYTRhMGFkNjFjMGY2YTc5OGNkYmQwYTA5MTciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk2NGZiMWU4ZDA0ZTM2ZmU4M2RjYWMxYzVmN2Y3NmY0NzJmN2I2YjczZTZkYzIzMjRmNDU4M2NjMTdmOTZmMzEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_2145467bba584d64939d475dd0b576e3",
+      "statement": "Audit delivery is non-blocking (256 queue, 64/subscriber), writes are not fsynced, signing/write failures skip entries, and only one writer may own the log.",
+      "evidence": [
+        {
+          "resource": "repo://internal/audit/doc.go#L44-L66",
+          "version": "repo-lines-v1:sha256:bc7a49aec9342d347a92282e460d5c8374a92c7ef348b267284443cbdcb3d88e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgzNTE0NTBkMDMzNDc3NWQ5NWVjZjM4YWVhOTkyMjNhODMwNjM5NmMwYjJmMTZlOTY1N2NkNzhhMGUzZGVjODciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM5ZjhmZGJiNmNmODhkODBjMWE1MmRlODVkOGExMWNhMzVhNTNmOWJhMWRlMzIwOGQ4MDkwNThlNjdlZDg3OTAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYzZGE4YzU5YTgzZDk4NDUxMWU1ZTc1YTY4MDJkNTJmMDI5MzEwODE0M2RkNzRjZmQ4M2Y5YWZhNWQ0YWRkNmQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_5fa3044b821c41d5ba49e17f08fdc5aa",
+      "statement": "Preflight CRITICALs (plaintext secrets, unsandboxed stdio, toxic exec+network, broad binds...) block strict boot; waivers are exact (code,target) with reason and are denied for hard invariants, while streamable_http TLS and seccomp/landlock toggles are out of CheckConfig scope.",
+      "evidence": [
+        {
+          "resource": "repo://internal/preflight/doc.go#L30-L66",
+          "version": "repo-lines-v1:sha256:2a18acca6fef7ac04446463de559aef82e01911cf0709cd35940d8a07e7aff08:eyJzZWxlY3RlZExpbmVDb3VudCI6MzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU0OWEzNjhmOTFmNjY4ZmY3MWNkZDk2NjY5YmFhNGY4MDVlYTI4NTdjNmY3ZTgyMDhlMTU0ODgyZjk5ZjNkNGIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM2NzM2ZjE1Y2FmNWNhNjdlMjc0ZjJmMTE1NjVlNTczYzgzZTBiZDNhZGJjNGIwMjMzMDg5Y2U0ZGViYjFhNGIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU4MzU5MGRjYzYzNjlmNjcyNDU2NzI1NjdhMDY5MWJhOThkZDE0OWIzNTQ2ZTA2NmFkNDg1ZTAzYTFkYWRkMjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

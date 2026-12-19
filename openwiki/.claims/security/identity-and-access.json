@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:65fa85c3da7f2c6c8d492546905324d506f5e7f376b66de90d327ba49c7d6850",
+  "claims": [
+    {
+      "id": "claim_1872b8a988d142659262271387a33b53",
+      "statement": "Ingress hashes presented bearer tokens with SHA-256 into sha256:<hex> form and compares against stored client hashes; duplicate Authorization headers are rejected and the header is stripped.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ingress/doc.go#L25-L35",
+          "version": "repo-lines-v1:sha256:4916a273e57106978472ee492465f157f99f117c9e0faccd9c32349aa4e27f44:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJkYzJjOWIxYmEwNTQwNmQ3ZTgzMmZmNzA5N2U3NTA5MDI0ZTQxNzcxZjlhYTkzYzczOGE2MDg1NDUyOTMxNTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkxZDNmOWZjMDU0YTkyY2E5YTFlZGEzY2ViODk0YzRjMjllMzNkNWIyMTU0ZWQ4YzQzMjFlMDgwNDI5ZWRhYzEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY3NWQ2ODBmNTI0OGQ1OWQ1YWE4YzdmZWM3MjJmMGYxYTU0YTYzMjU0NGQ4MzQyMTdjMzg2YmQ4NmM1ZjJiMzUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVlZjQ5MjA4YTRiYTM0ZDY2N2UzZWEzOTE4MDk1M2IzZjk5NjczYjQzNDdkZmI2OWM0YmRhNTRjMTdkYzU3NTEifQ"
+        },
+        {
+          "resource": "repo://internal/ingress/http.go#L495-L515",
+          "version": "repo-lines-v1:sha256:12b160e4f75b600024f7a02d3bfb66b113a769c14bac61b763cd68997efdd105:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgzOGMwMzY1MDU4OTc0ZWUwNGRkMTQ1ZWU0YzRkYTYxYTYyMDE2ZDBhODM5OTZmYjU2ODc4ZmU1ZTM3MGE3NWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZhYzVlOGQ4NGI2ZTNhY2YyZThkNzZlZDI3NWU0N2JjMmQyYWVhNzlhOTAxNjhkOTBmNjliZTVlMWU4ZGY1MWYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImExNzkzZWQ0NmUzYjZjOTQ3MTg1MTk0OTBjMzA2OWNiYWYyYWNhZDczMTBiZjg3OTY2M2QyMWY2ODRhNWNiZTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM5MGFhM2QyNjdhNzI2ZWE1M2FjNzc5NzlmNDhjNDI3NjM0NDlkNWY4N2I1NmZlMmQyZDk1ODE2MzczZWE0MTQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_09fd5052b7f24c11a4ca501bcb0c0533",
+      "statement": "Policy evaluation is first-match over upstream/tool globs with profile default fallback (deny when unrecognized), max_tier caps against compiled blast radius, and fail-closed behavior on missing/invalid tiers or profiles.",
+      "evidence": [
+        {
+          "resource": "repo://internal/interceptor/doc.go#L44-L57",
+          "version": "repo-lines-v1:sha256:5a86cedfb3acf60afdab89edbe4158d3c4d90b9a2bac8946f589c5dc694c5b60:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4MDA4MmUyNGVjOTcxMjE3NmE0YzkwMWM0NGZhMWIyZDM5YmEyNTYzMWJhZTRlNDVmN2ZkMGNjYTNkZmZjMzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiZTMxYmY5ZjcwZjY4MWQ5ODA4MDJlYTZiMTVkMWE1ZjA0ZWIwYzA2OThiNjA4ZjY3Yzg3OWViMzc2OTIxYmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNkY2EyYzFiZmQyNzg3ZjRkZjY0YzU4MzNjNTMwZDY2ZmViYmZiNDEzNzY5OWFiZTVhNzlmNmUzY2QyZTBlNmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_2b850be8de3847808a2c563446600f1f",
+      "statement": "ask rules suspend to HITL with RequiresOTP on TIER_3_DESTRUCTIVE; denied tools are hidden from tools/list.",
+      "evidence": [
+        {
+          "resource": "repo://internal/interceptor/policy.go#L13-L45",
+          "version": "repo-lines-v1:sha256:bf54969606b4a6862e1ef5a12e3d5011a32e3c04ca0232d161efe3bd1944ed9d:eyJzZWxlY3RlZExpbmVDb3VudCI6MzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMyY2UwZjhhNDY5MDQ1NzFlNDg5ZGYwMTUwMTlhZGE0YjNjZTg2ZTZkN2E3OWFiZDllZTUyMWEyMTM3YmUwYzQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVmYjRkODQzNjBhMTE2OTVjNjk0YjEzMDZlNWI5Yzk0ZGVkODNiNzEyODJkZWNlNDYzNWUzYTE0MzJjYjQ4MTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIxN2ZjMjVhY2IzN2I5MTcwYzU4ODRjMzVmNmI2NTA1Nzg1ZjhjZTU2MTI5NDg1NTVjYzQwYjAyOWZmODJhYWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU1ZDY2MjgxNDE3ZWVhMGNkYmE2NzI4MWMyNTA2ZGNiNjM4MzU2ODVjYjIzMjY1ZTMyNTZkMWU1Mzg0MmY3NTUifQ"
+        },
+        {
+          "resource": "repo://internal/multiplexer/doc.go#L40-L45",
+          "version": "repo-lines-v1:sha256:6f87eff3c5dee6170624f8b6e2e8e9772662dfeabdc68b3c0210428e63fbca38:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiY2IxOGMxMmZlZmU1ZmIzNTQ2NGMwYjY1NzJlYjUyOTc2OGI5MzdmZjQ4YWVlOWYyMzcxMDI4OWFmYjEzZmM1YyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTkwZDNhMzRkYTMyYzk4ZWExMmRmNGZhMzRlOTdhYTlkNmYyOGY5OTY2ZDg0ODAxNjZlY2Q5ZDA1YWE5ZjY3MiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOWYzYjVmNTI3Yzc4MTAwMGQ5YWMwNTVhMDAzYzhmYjRiMTRmYjM4NmQ3ZWU0NDliZGY1MTQyZjQxODI1ZmUwZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDMxMzlkMWNjMTFjOTY3NTlhMDI3MjFjMmM0ODY5Y2ZkNzY3YmMxNjMxOTliYmUwOTUwNjQ3Y2E3Zjk5M2VmNCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_06c5770ccec2486e9b4da1fe4767c5f9",
+      "statement": "Mcp-Session-Id values are client-bound with 30-minute idle TTL; cross-client use fails and duplicates are rejected.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ingress/doc.go#L33-L40",
+          "version": "repo-lines-v1:sha256:83af4c3825af7b468b426eeb3cf59202f274bbad96fdb7312d72921da24aab88:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiODI3NzRjMjA5YTk1ZDk3MDBmZDEwZjA5MTM3YTYwMTNlMWFiMGM4Mjg3YmEyNGQ0ZWZiY2E2ZmY1ODA1NzE3OSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjU1OTg2NjNjMjdhYTliNmFiY2M0ZWFiMjE2MDIyZTIyMDI5MjZkNjA0OGM1MDgxZTdjZmQ4NzQzN2NjZjRkZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzg0YzIwMTUwM2EwZWI5MmU2MzNkOTE4NzM2ZWExYTU4YjdlOTM2NjZjYTdlNDFmZmQ0NGZjMWFjYWUwZTQ0MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTUwYzBmZjI4ZmVlODBkZWQ2NmZkYmZjNWViNDk1MzEzMTY4NTBlYmQxYWZjYzE1MGM4YmFjNDVkYjhmYWIzMSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_dddbbe8b583c4782b2e3f5cefaa819be",
+      "statement": "Control socket enforces 0700 owned parent dir, 0600 socket, stale-socket probing and SO_PEERCRED peer UID verification.",
+      "evidence": [
+        {
+          "resource": "repo://internal/control/doc.go#L55-L70",
+          "version": "repo-lines-v1:sha256:b7afe470a0c367bad3d44c0f7880f767542e2a033cbc8c5c165ce5e42e612c04:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNmYzU5ODEyNDdmYTAxMzNlZTFlNGI5MTYxMjg5YzlhZTExMzBkODg0ZmQwOGI2MmMyMWEyMzA0OGZmOTllYmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkzMGMzMGVjNTI4YTY5OWFmNTM4YTBlMDQ5MmExYmQxYTkzN2E2M2Y5ZTNmOGRjZDgzODUwNmNkMmMwMDA1NzEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZjYzExNDJiMDExNzFmZmIzOWM2N2I1YTIwNjJmYTg2MDViMTY1YWRlZGQxYzhiMDMyYThkNmQxMjI2ZmExMTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRkYzM5ZDM2YWI2MGJiOTRjYzhkNWVlODhjOTZlMjQ4YTFkNjI3YTg1NDE3MDc0MjlkMDk2NWVhOWUwNWZmY2IifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_edd523ce990a4f3c9912807536e642d9",
+      "statement": "UI bootstrap tokens are single-use 32-byte CSPRNG values with 5-minute TTL; sessions use HttpOnly cookie with 12-hour sliding idle and require X-Outpost-CSRF on mutations.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ui/auth.go#L10-L30",
+          "version": "repo-lines-v1:sha256:8d64aeec0f8d8a12f0883ca352ec994ca897e37081e1ca07fb5a0607aa74e648:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIyNmYzN2RhNTM2YjEyYjg2YWY3MGUzYjU3Nzc4NzdhYzU4ODgyYTZiMGUzMGJlMWQ5ZmM1OTFiYWRmODQ5ZTIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk2MjkwYzcwNmJlMzU5MWVhODgwOWVkNTE1YmEzMWM1NjE1M2ZmMjY0ZGYxMTAxMjNiNjhhNDBmMjkxZmMxMGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJiNWQ5MzJlZDFiZTczOWNjNGU2MDYxNWExY2FmMWJiYzg2YTY0YzhiZTIyZThkZWM4ZDQ3ZTYxY2RjMmFlMTciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhlODM0YmJmMzU5NTQ0M2E1ZmI5OTA3NTA4MWI2ZmVlODYxMjYyOTBhZjA1MGYxY2FjNDI3YzlhOTUyOGQyOWIifQ"
+        },
+        {
+          "resource": "repo://internal/ui/server.go#L60-L68",
+          "version": "repo-lines-v1:sha256:ec7ffab9e2cdbb7a774b47f7de34c4850a7cdffc9e81fd131bb69c2cb9ce3d36:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjRiYjY1Yjg0YTUyM2E4NDg5ZjgwZjk3ZDExOTA2ODA1NjVhZWZmMTgyZTAyZmVlOTQ0MDlmZjZmZDU3ODI2NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzJkNWEyMGY5ZGQ5YWM1OTRhMDQ1NzdkMjQxZjI2ODgyNjFjOGE1NGMyODg4NDNhOTRiNWUwMjRmZjJiOWU3YSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYWM0ODkzYjA4ZTE3MzdhYmRkOGU5MTVhNWQyN2Y0OTIxOTMwNWMzMmIzY2I4ODcxMGIwNzhiNGM4OTYzYmY3YyJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

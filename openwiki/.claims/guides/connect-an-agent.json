@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:979ddbd0e1d519d074e53ba8134de5949435edb7a5f23148b2af7065559d06c2",
+  "claims": [
+    {
+      "id": "claim_6a975a4c9de6460b95bc2608995b5407",
+      "statement": "initialize mints a client-bound Mcp-Session-Id with 30-minute idle TTL; duplicate headers are rejected, cross-client use fails, and require_session_id makes it mandatory.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ingress/doc.go#L20-L40",
+          "version": "repo-lines-v1:sha256:651b666ca8e6112d1926bd17c40d39022e56a668cd92d82f35cb50ffa288d7fa:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZiNGIxMGNkNTFjNWM0NmY1MTk5ZDUxYjM4OWE2ODU1NThjMThlNWUxYTcyZjRkZjkyNGYxNTc4M2U2ZDIzYzgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY1NTk4NjYzYzI3YWE5YjZhYmNjNGVhYjIxNjAyMmUyMjAyOTI2ZDYwNDhjNTA4MWU3Y2ZkODc0MzdjY2Y0ZGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIwMGQzY2I4ZmE1MDE5NGMxMjljMmJkYTRkNWMzZDgzOTBkZjA0MmY1YjA0ZDI3ZWNlZGVhMzJjZDU5MjUzY2UiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE1MGMwZmYyOGZlZTgwZGVkNjZmZGJmYzVlYjQ5NTMxMzE2ODUwZWJkMWFmY2MxNTBjOGJhYzQ1ZGI4ZmFiMzEifQ"
+        },
+        {
+          "resource": "repo://internal/ingress/http.go#L25-L35",
+          "version": "repo-lines-v1:sha256:9b46860dae6719f748e90911760ac87f2b7619c5038bfd44619bce676bc29c9b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc1NWY1OTI4ZWVkZjlkOGI4ZDQ0MTMzODgwNDJlMjI2ZmI3MDI4MjQ3ZTA5MjZmMTgxOWNlYjhlNjk5YTI4NjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEzYTY0NDkwMTg4YzJmMjkyOGNiOWJjZmM5MGRmNmI0MjZjYjI2ZDViYzM0ZDkyN2JlOWQ5NWI3ZTYyZDY2MzciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcwMzI1ZWJiMTg5NDVmNzE4YmNmZjE4MDhiM2ZmYzBlYjViMDFlYzRkMzcwYTI4N2Q5NDBkNzcyNWViNzVmNjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ2ZjVjNzZmYTNmZjRiMWU4YTQzNzdlZWQ2ZDg3ODJiNTJjYzQxMDMwYWIxMWQ1ZWVjYWM1NTA2MTEzMGJmMzkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_369743ff128c4cf9b3284d6b7b8f64d1",
+      "statement": "The gateway answers initialize/ping itself with protocol version 2024-11-05 and advertises only the tools capability.",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/doc.go#L36-L40",
+          "version": "repo-lines-v1:sha256:46c201b2a34d452e27d0fd73e497e7ae8b90ad13983b619e831efad4213dd3e6:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmEwY2Q3NmE5MWY3MDA4YjQwMmU3ZWRkYmFiMzczMmVlYTVlYjU2NzNjZTMxYTJhZGQ3MmZmNTY3ZTUyYTg4YSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiY2IxOGMxMmZlZmU1ZmIzNTQ2NGMwYjY1NzJlYjUyOTc2OGI5MzdmZjQ4YWVlOWYyMzcxMDI4OWFmYjEzZmM1YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiM2NlNjEzYTJhMGQyMmI3ZmRmMDlmOTk3MWU1MWIwYmQwY2Y2NjBiZTc4YTE1YmQ2NmUyMGY2OWY0NTU1NjcyMyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTI3MjdkMjI3OTY2NjZlYTljMmQ3NjU4OGFkOWRiMTg2YjY2MDk2MjFhMTRiODE5YjhjYTYyNDU1ZmZmN2RkZCJ9"
+        },
+        {
+          "resource": "repo://internal/multiplexer/multiplexer.go#L28-L34",
+          "version": "repo-lines-v1:sha256:71adc9dd8b9eb05beb38a9f6ffab031579bd052baa27d665154e3b079dcd53c4:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMmIwMjhmOTQwODZmOWE5YTdlMDQ0OWNiMmFkMjhiZWM4NjcyNDQyNzEyYzFiMWQ3ZjhlZTM1MWY4ODEzNjhiZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNmU1M2QxYTkwNGJkNWRmYjQ3ZThlMGFhYjdmODMxNzRmMWY2NzFiNmRlMmY3NDBlMTQ1ZTUyZGNjN2U2MGJhMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiY2M4ODQ3NWZjYmUwYmViYzlkODU3ZTAzMTk3MWRmNmI3ZGVhMDZhMDFhYzM1MjJkNmQ2NzNiMmM1NDE4OWU1MSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_0a003bb714cd4c718ee5655277fc3ea9",
+      "statement": "Only notifications/roots/list_changed and notifications/progress are broadcast; other notifications are ignored.",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/doc.go#L38-L41",
+          "version": "repo-lines-v1:sha256:d6d3279066bb21cf2a8a6a3447d2fa41f098c0ba356f37030b82239087248caa:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjNkYTg0YjViNDk5MjE1YmM5ODg4ZWNjYzIyNzIwMDdmMTNiODkwM2ZhYTdmNGU2ZDUxODUxYjEwOTBjNGEzZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOGJhMWRlNGVmZTM1MDg1ZDI4YjA0OTBlMDYyNTZlMGVlZGUzNmUzYTgzODIzMDIwNGJhMmU1NmY3Nzk3NGM1YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTAzOTYzMDA1YmJiZjg1ZjJjNjcxNTBiZTI5YjdhMGZhNmY5NTJiYzNkOTMxMDhjMzIxNmU4MWJkZjBlOTM0MCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzA2YzM1OWJhODkxN2M1NDAzMzY2ODk1M2U0OWY5YTNiMzdhYjNjNGNlMjI1YWJlMjFkMzdmY2UwZjA0MTM4ZSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_b7242ef52a40434fbb9671507fa0195f",
+      "statement": "Tools are addressed as <upstream>__<tool> and policy-denied tools are hidden from tools/list.",
+      "evidence": [
+        {
+          "resource": "repo://internal/multiplexer/doc.go#L40-L45",
+          "version": "repo-lines-v1:sha256:6f87eff3c5dee6170624f8b6e2e8e9772662dfeabdc68b3c0210428e63fbca38:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiY2IxOGMxMmZlZmU1ZmIzNTQ2NGMwYjY1NzJlYjUyOTc2OGI5MzdmZjQ4YWVlOWYyMzcxMDI4OWFmYjEzZmM1YyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTkwZDNhMzRkYTMyYzk4ZWExMmRmNGZhMzRlOTdhYTlkNmYyOGY5OTY2ZDg0ODAxNjZlY2Q5ZDA1YWE5ZjY3MiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOWYzYjVmNTI3Yzc4MTAwMGQ5YWMwNTVhMDAzYzhmYjRiMTRmYjM4NmQ3ZWU0NDliZGY1MTQyZjQxODI1ZmUwZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDMxMzlkMWNjMTFjOTY3NTlhMDI3MjFjMmM0ODY5Y2ZkNzY3YmMxNjMxOTliYmUwOTUwNjQ3Y2E3Zjk5M2VmNCJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

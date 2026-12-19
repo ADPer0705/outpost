@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:1fcb1607ee338890f7678f07ee19af9c127694dfe7f0555cbdecd4453cfdd149",
+  "claims": [
+    {
+      "id": "claim_9cc31046bca2418f89628dfc76c3c54f",
+      "statement": "Config defaults to os.UserConfigDir()/outpost/outpost.yaml, data dir to $XDG_DATA_HOME/outpost or ~/.local/share/outpost, and the control socket to $XDG_RUNTIME_DIR/outpost/admin.sock with a temp-dir fallback.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/config.go#L94-L132",
+          "version": "repo-lines-v1:sha256:d1d03d21be1a4e83ef967e8c4a8ccf1135defe48651989566269f0d828f87393:eyJzZWxlY3RlZExpbmVDb3VudCI6MzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNiYTEzMTJlOTVmZTJhNWU3MzJiN2Y0ODQ5MDBiNjhiZWM1YThlMjBmOGY1ZDBiMDIwNDA2NDVlNTkyOTA1ZjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdmZTdhNGE1NDE2OTZlYjQ4YmNhNzIwMTc3OGFlOTk5NmQ3M2IwMWMwNTNhZjc3ODc0MjgxZmFlMjI0OGM1ZTgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYyOTY0MDc5YzNjNWM4MTUyMGVmMzNhMmI5ZDJlMTVhMWI4NGQ3MjgwZGI4NTkwZGNkNjU3NDdlM2UwMTJhNDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRiMWExYjk0ODA4YjliM2VlNDlkNmU4NzY3YzYzNjIwZDBmZTZkMjgzNDc1NzAzMzhkZjg3ZTQzZDdmMzRkZDIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ba9ff9e02eb04cb598bd8680fb8f095d",
+      "statement": "Load keeps ~/ and $VAR path forms unexpanded for portable round-trips; consumers call ExpandPath at point of use.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/config.go#L140-L165",
+          "version": "repo-lines-v1:sha256:42124b825f881ff785ff3f7e904b306b94954a9729c4a40842189905f134e062:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIzMzBmMzUyM2QyMDEyN2RmOTUyNWQ4ZWUxMDYyYjE3Mzg3ODkxMTZhMGMyZWU4OTZjMDc1OWY0Y2VlZjJhNzciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg4MTVlMTI1MGZkYWYwMGNjNGYwYjY3NzlmZjcwNTgzOTFhYmMzNDliNWZmNjhhMWRhZWRmOTc2ZGNiNzFhNDIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_fa771f1f5377419a90b175e1e2fde371",
+      "statement": "Config Save writes a 0600 temp file, syncs, atomically renames, and syncs the parent directory; mutations serialise via config.WithLock and the vault uses a flock sidecar.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/doc.go#L52-L60",
+          "version": "repo-lines-v1:sha256:9a66f595d0b58d37e0d68a6999728d444d9fa53bef537cb76282cbd3e52a4eb5:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTkwMjA1NmUzNmZlMzI1M2U3NzY3ZmE2MzVjODBhZDhkY2NmOGU2Y2M0ODA0NzZlYzgyMzJiODlmZDMzYmJiOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNmFkM2NiNTcwMDUxNjc1M2RmZDQxNzZmMzA3MGQyY2FlMjMyNDYyOTdmMDM3MjgyMmVjMjdkMmQ0NjRiM2VkZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjNkMzY3OTYwNWViMDRhMjU2OWJkYzkxNjY1YTNmYzY4NDcxYTRmMzdiZWEzOTQ4MzVkN2VhYzJiY2U1ZjRjNSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        },
+        {
+          "resource": "repo://internal/secrets/doc.go#L40-L52",
+          "version": "repo-lines-v1:sha256:c9a427d17f7fab62de8ae1fea4ea2d041aee146d97024996c24f99857dd8dd97:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg4MzM5MjljMGYyNzU0NGRhYTU2N2M3MjBjYmJlOGU3YmM1MmUyODk3M2I3ZDM2NjA4OWUwNTI5Y2Y2NmU4YjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNlZDE3MzhiODRkOTRmNmNmMjQ1NGI3NmRhYjc3MWQ4OTBhZDNmNTY0MDFkMzg3YTBlMzY2YmFjZTZmMDhiZDIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdlODFmOGI3MmJiZDg2MGY0MmVlNmViOGY3NWIwNzllYjc2OWE5N2UyZDM5YzM0NTQ3MzdiZjM4ODAxNjM2YWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_733b03a2f245411ea6798209735ae2ca",
+      "statement": "The TOFU store defaults to <dir(observability.audit_log)>/tofu.json when security.tofu.store_path is empty.",
+      "evidence": [
+        {
+          "resource": "repo://internal/config/types.go#L269-L281",
+          "version": "repo-lines-v1:sha256:956169c4c00bf04f6229edf0af14e1a50501160dcc4b645f259a148be5ac3e2e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI4OTY5YTY2OTVlMzVhOTY0ZDY3MTI0ZjI2NjE3NjYzOGFjNWE5N2FjZGQ2ODYxOGExNDYyODg2ZWIwODMxNjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjMxNDk5MDNlNzE5ZDIwMDNmZTY1Zjc5MTY0MGUyN2JiNDZkNTBmNWQxYzlhYzY2Yjc2YWNhMzhlOTQwNmNhMTkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVhMWMzYzM1MWI3NTZmZTgxZjBkNmViYzRjZDIxZDFhOTM4NDk2MjFkMDA3ZGEwOWExNWExNTkxMTAwYTg3ZjkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e826e06fef1648a5829de692e7b5e09a",
+      "statement": "Audit keypair defaults to audit.key/audit.pub beside the master key when audit_sign paths are omitted, and the signed logger recovers (lastSeq,lastHash) across restarts by strictly re-verifying existing entries.",
+      "evidence": [
+        {
+          "resource": "repo://internal/audit/doc.go#L30-L44",
+          "version": "repo-lines-v1:sha256:07b415b7212b17a0e6af7ccc2928b688912ab2a4bb3bdbca5649216c4eda376b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM0OGQ5Mzk1ZmZlZmVjZDgzMDZmZTZlYjEwOTVhOTg4MmRhMjBkYWU0NzY1YjU4NTE3MmIzMDUzYjA0NTQyODkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgzNTE0NTBkMDMzNDc3NWQ5NWVjZjM4YWVhOTkyMjNhODMwNjM5NmMwYjJmMTZlOTY1N2NkNzhhMGUzZGVjODciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYzZWFmNmRhYTdiYjYwODkwNmZiMjYxYzgzNWE2YTkyZTdhNTdmZWExMGFiYjMxNzc5M2RlZDI5MWM4ZmMxZDMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk2NGZiMWU4ZDA0ZTM2ZmU4M2RjYWMxYzVmN2Y3NmY0NzJmN2I2YjczZTZkYzIzMjRmNDU4M2NjMTdmOTZmMzEifQ"
+        },
+        {
+          "resource": "repo://internal/config/types.go#L52-L58",
+          "version": "repo-lines-v1:sha256:4734d1804fb5901d81d329bd9adf84827a676c223d13ddac7d4efa7239c71bd9:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTYyMjlhN2YxYjQwODQyYTlmZDgxODRhNTkzZjJiZDU4NmE0YWNiYTU5MjYzM2NkZmFlMDYzZGY2ODYwOGI3ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzRmODZkNzcxYjVlNjVkYmY3MzQ1NjM2MzBiYTc4YzRmNmVhZmNkMTUyZjhmYzBiYzllN2E2M2Q3MWJkNThlMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZjY4ZTM1ZDZhNzVhMmYxNjk4NDBiYmQxZGRkOTg5MDllY2IxZmI5ZWQxODkxNjM0NDQ2YWU1OTEzMDliZjA5NCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_8e1eee6f4c904aefa4d05744e2546b83",
+      "statement": "Hot reload swaps config/vault without rebinding listeners; listen address, socket, UI listen, TOFU store, detector and audit/vault paths remain fixed for the process lifetime.",
+      "evidence": [
+        {
+          "resource": "repo://internal/daemon/daemon.go#L625-L655",
+          "version": "repo-lines-v1:sha256:dec80c87eba430bd5795b703cea469e8160260426a812f1c6f5c13690614479b:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdkZjJlNTNkODAzOWJmMWRlMmNmZmM2ZTViOGRiODhhOGYwNTQ3Zjg4ODcxZmRmMDY5YjJhNDJiZGQyNzFhNDQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkwNmUzMDBkZDE3NTIwNDU0NjIxZDNjOTdjOWY5NjE2YzFjYmFmYjRhMmMwMTNkNWIyOTY4ZjliNjY2MTE1MzgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYwMGJkYzhiZGYyZWYxOWExNjlmOTk0NGQxZWIyNWJkMDFkZDIzNjM1YmU1ZjM5YzUxZGVjNjA4YjQwNTBmYzkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE3Y2VjNzVlNTU3MzEzOTY4OGUyMDI5MDJhNDlmYmJkMmI1YmM1MDMxYWJiYjU1YWI1ZGM2M2E5YzAyM2RlYTEifQ"
+        },
+        {
+          "resource": "repo://internal/daemon/doc.go#L34-L44",
+          "version": "repo-lines-v1:sha256:1b76782b1605ac21f086aaf8e2b5e3753ab624e172cbbd0fbcdcd88d4252787c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ3ZTExNjY4NDk1ZDMzYjVmNDUxNTY5MjU1MjNiNzQ3MTg4ZTRhOWFhMmMwMTQ2Yjc3YmM1ZGZiOWZlZjQ3MWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg0ZDA1MDUzMDRiZWQ4NzA1Yzg1OTFmNDAwNTk3Yjk3NmRiZDM2MjNjZmYzNmYwZDBkMDQxYzU4ZmRhZjQyNzEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ5NjVkZWI1OGZiMTI3Y2QzZjczN2MyYjUwOWExODc0MjJlZDc3MjVmNDM2YWY5NTJhM2EwMWIxNTNkNTQyNTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

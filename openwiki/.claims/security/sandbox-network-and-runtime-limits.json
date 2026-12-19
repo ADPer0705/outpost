@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:57fc110c448980d87ad926baa4e6f6a0feb1e8a49046337cddfbb367876ad548",
+  "claims": [
+    {
+      "id": "claim_90fa699690934c44a378e07d1c1b46c3",
+      "statement": "Sandbox layers are seccomp-BPF (20 dangerous syscalls EPERM, x32 killed), Landlock VFS confinement to ro/rw binds, RLIMIT_CORE=0 plus optional AS/NOFILE in the shim, and a UDS egress proxy; PrepareCommand fails closed without a shim.",
+      "evidence": [
+        {
+          "resource": "repo://internal/sandbox/doc.go#L22-L52",
+          "version": "repo-lines-v1:sha256:e5f5b5855f2988ce8b53e44fef8db977411fb64056ceca9e4b1432c7efe6753c:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI4MWMwYjY5MWI3NWY2NzI0MjA3N2NhMzNjYTg2YWNmZGRkM2U1MjUyZTU0MDljYTUwNzBjOTBiMWE5YzIwZDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ1MTNjOWM1NjA5NmYzN2YxN2IwZmM3NmYwZDRmYTZkMTYwZGQ2OTJjMmE1NmY5ZjJmYWI2NmRiMDUxMjEwMDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjliM2FjYWYxODEwNDZiMmU0NWJjYTQ3OGFiMzViYWI0ZTc4ODdlMzNlMzAzNmQwMzIyODFiZGI5ZmIwMTA3MTMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_542a85e95f1a431097de31ea0a48a1d4",
+      "statement": "Network postures are air-gapped (network:false), egress-proxied allowlisted domains, or host network with empty domains (preflight-flagged for interpreters); *.domain does not match the bare domain.",
+      "evidence": [
+        {
+          "resource": "repo://internal/sandbox/doc.go#L54-L65",
+          "version": "repo-lines-v1:sha256:7011a8a0ba5f44ee0654945f8e51813943b830aaac5799053aeaadf56d12e384:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjljNTE0ZjkwMWUyYjA5MWNlYjViM2Y3NTdkZDM2NDE5ZDI5ZGNkZjhkOWY2NWI3OWU4YWQzZjYwN2MzYTcxMzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZjZGZiZDFkYmM2NjU3YzRjY2NhYjQ1YzE0NGVhYTBmYjI5MWEzYTQ2YTNjZTljZWRkM2YyODA4MmY0N2VmZWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjU3NTVjZTk4OWE2YjZjY2Q5MjYwYWI0OTlmODYwOWM0MGMyYTFhZDgzODM2MDMxMzQzNjBjZDZhNTM4ZmFjY2UiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjZmOTM3M2UwMGFiYzAyYmQ0MGJhMzA3N2Q4NjZhMGI1NzllYjhhYTJhNzU4ODY4YzI2ZjRhMWM1MzM5MGNhYmYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f7a8483a6c6f435ba784c096d56236ac",
+      "statement": "SafeDialer resolves once, validates every answer, pins the dialed IP, and blocks loopback/private/CGNAT 100.64/10/link-local-metadata 169.254/16 and metadata hostnames unless allow_loopback.",
+      "evidence": [
+        {
+          "resource": "repo://internal/transport/dialer.go#L139-L185",
+          "version": "repo-lines-v1:sha256:a764834a15a2601159578c7a7f7fcd92f9cf39d0df0bdaf7b01267a3bbd33532:eyJzZWxlY3RlZExpbmVDb3VudCI6NDcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYxOWZjMWM1NDY5NTUxZjEyNWZjYjFkMTA2MmExODk4Y2M2ODhhMzA2NzNiYjIyNzE4YmJhMzI2NWU4MTZiZGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZhMGVlNjc5YTM0OTA5YzY1OGVjYTQ1NGIyMDJkYzNiZTU4NDU2YmE2OWUyZTljNjc3MzI4M2ZlZDQwNzZjM2QiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIwNTcyYTVmYzY1Nzg3ZTFjOTIzMmNlMzc3MjMyZTg0NjM5MDUzM2ZhNDFjMjQ0Y2RiNTQ4NGU2NTZlNWQwMGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBjMzMzMGVlMmU1N2UzNjM4MmUzM2QyYTU2YTU5MTExNzQzN2I1ZDkwZjRhZDY0YWE3MGM0Y2RhYTQwNzEzNzMifQ"
+        },
+        {
+          "resource": "repo://internal/transport/dialer.go#L44-L50",
+          "version": "repo-lines-v1:sha256:54234f8c443de590b1fd906de0bc98c627befb002c6c24c9051fe221fb2eea61:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMzhlYzk1MGVlODZlMDhiMGMxMjc5NWRmNGQxZWMwZjI2NmY1NmE1ZjMyNWFjOTBjMDZhZmE2MjcwMTFmMTRhZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODMwN2VlNDU2M2QyYjI5MjYyM2JlZmJjMmE0MTQxOWQzNjcxYTAzNzNiZjBiZTA2OTMzOTExMzIyOTNiMTBlYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTYzYmJmNWEwNjQyYjM2MmI1YjRkNTFlMWMzMDkxODVmYWJiOWFiOGQ3YWQ5ZGIyNjFkODVkY2Q3ZmYyNGQ0ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZjRkMDk1YzNiZWY5YTFlNTY0YzYxZGYyMmMxMzUzMzRkOTE0Mjc1ODdkNDU3NGVkMDNkMzQ5MjEyMThjZDFhNiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_e1e36becf2fa4cd5a6087c126178d894",
+      "statement": "Supervisor coalesces concurrent cold starts, reaps on-demand upstreams on a 15s ticker, backs off 500ms*2^(n-1) capped 10s, and circuit-breaks after max_restarts (default 5) in restart_window (default 1m).",
+      "evidence": [
+        {
+          "resource": "repo://internal/supervisor/doc.go#L30-L48",
+          "version": "repo-lines-v1:sha256:fe190a0d425514617d366ee4733db17b55bffd951e73235168961e741b28cff4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE3NzcxODg5Nzk0NjRlZDg0NzMyMmM1ZDBhODc5N2UzYzI5ZWE2NzQ4NWM3NTcyZWRkMzJmMWY3NDIwZmQ4YjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc0MDc5OTBmZTBjZTkyNjBlOTUxZTQyMDQ4ZGFmMTM4NGYyOTY0Zjg1MTM0ZTQ3MjY4ZGQ0NzMxYTU3ZTU0ODkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImFjMDcxZjM5MWM5M2QzMDc1MTYwZmIyYjgzNDlmNWQyMTI0NGVhMzgyNjRiNWMyMTQwNTU5ZTNmZjAyN2JhYjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoyLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjgwZWZiZTQ1N2RiODFkM2IzMGEwZDI1YWE0NzExZGFmNjViOGZlYWE2NGU3ZWNhYmQ4ZjU2NDc4MzQ5NjUyNDgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e0f368941b044f49b282b8b88dea3455",
+      "statement": "Rate limiter defaults to 20 req/s burst 40 per (client,upstream,tool) with 4096-bucket bound, loop threshold 3/10s with 8192-key bound, and 60s idempotency TTL with 2048-entry bound; key reuse with different args denies -32602.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ratelimit/doc.go#L30-L65",
+          "version": "repo-lines-v1:sha256:2e08819ccffc6e508988f62ed93b3db72c2720ce871b59e03c644e1e583ff2ca:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBhZjBhZWRmOTVhYWY1OGJlOTIwMDUwMWE5Zjc0OTYwNmNhMDdmMjkyNGVmYjZkZTVlNDVmMzEyYTQ2ZjU1Y2EiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk3MjcwN2NkOGJhYTkyMTE5MDA2NWJlODdlMzAzOWRiZjBkYzIwNjU2ZDVmNDRlNTkwNTA1Mjc5MGFlMTAxMjIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM1YTk1NWRjMTkwZDEyNjExMWE3ZTEzZTE5NzRmN2MyYTBkNjQzMjJkODkzM2FjNTc3MTBjZTMzYjEwYjZlOTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE1MGMwZmYyOGZlZTgwZGVkNjZmZGJmYzVlYjQ5NTMxMzE2ODUwZWJkMWFmY2MxNTBjOGJhYzQ1ZGI4ZmFiMzEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_57ffece33d49426e8e18cfe871b67040",
+      "statement": "Egress proxy caps headers at 64KiB (431), disables redirects, strips hop-by-hop headers, uses SafeDialer, and audits denials.",
+      "evidence": [
+        {
+          "resource": "repo://internal/sandbox/doc.go#L42-L54",
+          "version": "repo-lines-v1:sha256:69c8f905c0239b7b30ea3d53c767c131530923c700e2e8e485bb68b382e515f7:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ0NWFkOThhMGUwZGNiY2ZiYTY2Y2FlM2M2MmQzYzE5YmQ3NjU5YzA4NjNmOTg3MmIwNmNhYzgyOTIyMTA3ZTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjljNTE0ZjkwMWUyYjA5MWNlYjViM2Y3NTdkZDM2NDE5ZDI5ZGNkZjhkOWY2NWI3OWU4YWQzZjYwN2MzYTcxMzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZmN2NmOGE0ZmJlOTFmNDAzOWY1MzVhNGUxMDBjZGU5YzI4MTQwM2E0MmZmZDg2NjY3YTRmZGY2OGNkMGM4NjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk5OGYwNTRjYjRmNjc3MTFhMmQ1OWQ1ZjQ2NzA4MGU0ODRhMmRhYzc3YTYwMGU1MmQ2M2Q0MTEwMGU4MDhjYmIifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

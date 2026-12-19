@@ -180,7 +180,7 @@ outpost audit verify
 
 ## Configuration
 
-Full reference: [openwiki/guides/configuration.md](openwiki/guides/configuration.md) and annotated sample: [outpost.example.yaml](internal/config/outpost.example.yaml).
+Full reference: [openwiki/reference/configuration.md](openwiki/reference/configuration.md) and annotated sample: [outpost.example.yaml](internal/config/outpost.example.yaml).
 
 | Section | Keys |
 | --- | --- |
@@ -261,12 +261,14 @@ Complete package reference and architecture walkthrough live in [openwiki/](open
 - [Quickstart](openwiki/quickstart.md)
 - [Architecture overview](openwiki/architecture/overview.md)
 - [Request lifecycle](openwiki/architecture/request-lifecycle.md)
-- [Configuration reference](openwiki/guides/configuration.md)
-- [Operations guide](openwiki/guides/operations.md)
+- [Configuration reference](openwiki/reference/configuration.md)
+- [Operations guide](openwiki/guides/operations-and-reloads.md)
 - [Troubleshooting](openwiki/guides/troubleshooting.md)
 - [HTTP API](openwiki/reference/http-api.md)
 - [CLI reference](openwiki/reference/cli.md)
-- [Error codes](openwiki/reference/errors.md)
+- [Error codes](openwiki/reference/errors-and-limits.md)
+- [Security guides](openwiki/security/identity-and-access.md)
+- [Web UI guide](openwiki/guides/web-ui.md)
 
 ## License
 

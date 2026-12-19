@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:e0190db96b86e3ccadce2b09dd84bd9e08b6631c8eded206680e825d392815b1",
+  "claims": [
+    {
+      "id": "claim_3e777b076cb34dd0b61f10bcbb630c4c",
+      "statement": "JSON-RPC codes are -32700 parse, -32600 invalid request, -32601 method not found, -32602 invalid params, -32603 internal, and gateway -32001 auth/policy through -32015 bidirectional with -32005..-32009 unassigned.",
+      "evidence": [
+        {
+          "resource": "repo://internal/core/types.go#L46-L66",
+          "version": "repo-lines-v1:sha256:c38cd059c348805571216a8bee9987a6d04773c3684281bcdd48bcf41f84abfc:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZhZmJhMDUyN2MzOTUzYzRiNmUwZTViNTczOWJhODM2MTJmODA1M2JjZGM5NDY2NzMwMTkzY2QxZDU5MGI0MDgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjMwZWYzNWI3NzE4YTYzYjk4MWQ0M2I2OWMyZGVlODgwMmVhZWU4MTEzYjU3YjI1YzQ1ZjRlN2ZmNGMxNThlY2YiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM3ZTg3NWQxOTc5OGE5NThhMjE4ZTVlZGQyZWE4N2Q3ZTRiZTJhM2RlNTZmNzMxMDU0NGRmOTg2ZjEwMjJkMzUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_acf1339d2680429fa7b85d7b3c5e8ceb",
+      "statement": "Decision actions are ALLOW, DENY, SUSPEND and MUTATE.",
+      "evidence": [
+        {
+          "resource": "repo://internal/core/types.go#L28-L42",
+          "version": "repo-lines-v1:sha256:d27f57cc32f933b9324311578b88e0142ac425fcda22197bee11967f6b181751:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZhZmJhMDUyN2MzOTUzYzRiNmUwZTViNTczOWJhODM2MTJmODA1M2JjZGM5NDY2NzMwMTkzY2QxZDU5MGI0MDgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFlNDk1YzhiNTBkZThlMWY5NzZiYWFkZjIzYjJmZTIwMjUyNDZhNjAxOTYyMTU1ODQ5MGNmMzVjY2NjMmFiMjgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhkNjExMjI0NjYyMmZlNTM2MDJmNWJkYzEzMTkwMWI4NDZhMTBkY2YzN2FlMTcxNWIwNTM0MTEwNmUyNTFlZGQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjMwZWYzNWI3NzE4YTYzYjk4MWQ0M2I2OWMyZGVlODgwMmVhZWU4MTEzYjU3YjI1YzQ1ZjRlN2ZmNGMxNThlY2YifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_82193a530a4b4e74b818bdbb9a1be5a5",
+      "statement": "Upstream lifecycle states are STOPPED, CONNECTING, HEALTHY, DEGRADED and FAILED.",
+      "evidence": [
+        {
+          "resource": "repo://internal/core/types.go#L16-L27",
+          "version": "repo-lines-v1:sha256:519f01e99a6d3cd6cb50f992bea81c8bca8db6cbf935cc2b3d135cff7ce0dfa8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwMWVhZDkzNmEyMjgxZDUzZGNjMDY0YjdlMmEyYWIwZDUzYjkyZWYzZWY3YjM0YjY2ODY3MzAwNzg5NWM4NjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjljMjQwOGRhNDIxYjk4MzFlMDNkYTA4MDQ4YTBiNWYwODFlZDYxN2FkZWNiNzA5MzMwZGIwZDM4OGExYmQwYzciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg0OTBlZmNkMjY1YTg5NTg1MjI5NmI5ODE4OTQyNzBiYjI4YjJjOWRiNDEwZmJjOGVmZGNjNjQ2MDVlOWMxYWMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhlNjM0NGIwNGRhYmQ5OWM1Mzk0ZDIyYTc5NmNkNTJjNDE2ZmNhMGEzNDdmN2NiNmRiZDI2Y2MyZDk1Y2JkOWUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_88c3abb3cb2b4c9cb44e854581e332f0",
+      "statement": "Control JSON POST bodies cap at 64 KiB (413) and audit tail validates lines/follow with 400s.",
+      "evidence": [
+        {
+          "resource": "repo://internal/control/doc.go#L70-L80",
+          "version": "repo-lines-v1:sha256:5ce641b8e9987abd6b492c42ec0f6ad5859fa7f3d74b2c175ee89654b5fbb191:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkzMGMzMGVjNTI4YTY5OWFmNTM4YTBlMDQ5MmExYmQxYTkzN2E2M2Y5ZTNmOGRjZDgzODUwNmNkMmMwMDA1NzEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUzN2FmNzk5MjU5ZWFhMjA0NGU0NTYwZjgyMGQxNzM3YmQwMTVmYzk1NjdmNDA0YmY4ZGQyNGU5ZmZiYmExNjQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE2ZTFjNjdhYjUyNTM1MTE0ZTRkODAzOTY2ZmNlMjFjNzIzZDg4M2M3N2IyOWQzYzI2ZWMwNTBjNTJmYTg0OTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjViYTZiMWRkYjRiOWQxMGIwYzhlOGY3ODIzOTMwYWZmMjk0OWVjY2E1ZTAyNTBhNGIxZDE3ZTAxNTNjMDI4YzYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_fddecdc7be7340b58d631fdbbb72a9ed",
+      "statement": "UI API errors map auth/validation/unavailability to 401/403/400/422/503/500 JSON errors.",
+      "evidence": [
+        {
+          "resource": "repo://internal/ui/handlers.go#L90-L110",
+          "version": "repo-lines-v1:sha256:c52a16942e49ac01b4f0572f45bc7a28d3d5d03a117f51cd951ce3b6ee6429fd:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImIxMjJmMWQ5NmVhZDg3YTUzNmE3MjAwOGNmMzFkNGRmOTlmYTYwMzVlZDZiMjRjYTc3MDU4NDBlZGRjOTJjODciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRlOWI0Njg5NzIxNWQyMzNjN2EzMmZmZDkyNjJkZjU4MDA2MTI2OTAwYTFjZWU1ZmI5Yjk1OWVjNmFkMDg3NjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRlYjk3NTAxY2U5MWJkZTFkZDQ2Y2FkMGQ1YWZhYzBlOGVkNjUwMjA4YWIzNTljMWNjNGMxMzQzYTkwOWYyNTQifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}

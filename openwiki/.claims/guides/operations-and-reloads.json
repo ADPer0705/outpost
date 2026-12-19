@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:cd949e3772e3a4acb76c18c9b2bba2e9e560639cefd6b1fe8706e71bf34b595b",
+  "claims": [
+    {
+      "id": "claim_e1bd9f2fc1ac487fa4436cae0dc15fbe",
+      "statement": "Reload loads and strict-audit-checks new config before swapping, warns and keeps running listen/socket/UI-listen values, refreshes DLP/HITL/broker vaults, invalidates the discovery guard, reloads the supervisor, and audits success and failure.",
+      "evidence": [
+        {
+          "resource": "repo://internal/daemon/controller.go#L269-L330",
+          "version": "repo-lines-v1:sha256:0b47b9f8802906b7eb9764d5d585dbe117949aede59f6b51e2320335a9639a16:eyJzZWxlY3RlZExpbmVDb3VudCI6NjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE2MTM3N2I0NTBlNTBhN2EzODRhMjcwZjYyMTBmZmU1ODU4NDA1ZjFhYjRmNTlhMmZkNzQ3M2IzMDA3MjY0OTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE2MzFiNmUyY2EwN2Q4YmFmMGViNDRlNzQ5ZGJmNDkwYjM5MmUzYTUzNGVmNjEwMjI3NzExNDZjZGY5YWYxYTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImIwODE4NGU4OTI0NmU5ZWZmN2M1MDAzYzQwOWU0MDEzZGY2YTBjMzNjZTE1NDg4NTUzZTAxYTczODQzZWMxY2EifQ"
+        },
+        {
+          "resource": "repo://internal/daemon/controller.go#L330-L360",
+          "version": "repo-lines-v1:sha256:23889d9d799161e47c828ac8199847e2508d2015c90824b9256b1e5209aed1c2:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3Y2RhODJkYTYwNjIzOGUwNWU2MjM5OTU2OWM1ZWUwMzk5MzQxOTY0OGFlNWQ0M2EyYmY4Y2Q2MzQ3ZjgyNjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQwYmE3MjUzMTZmYzAwNGZmZGM2YjY5YWY4NmUyNzVmNTY0Y2QwNDM2NDAzZjY2ZTdjYzQ1YWUwYzg2YjM3NDAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjUwOGRmNDNjNzUwNmRjMjRhOWMxMWZlNWUzYWVhZjQ5ODgwOTY1MmRkNjVjMDExMjM5MDIzOWRkYjdmYWY1ODQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY1Mzc2ODcwMWVlOTIwZjgxYzI1NmI0ZTYzOTc5OTY2NTNmNjcxNTk0MTNjZjkzYWVmZTVjMmY3ZjIyODVkMTQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e88b2943737c4baabc9221bcea8ff411",
+      "statement": "The daemon handles SIGINT/SIGTERM via signal context and SIGHUP for config reload.",
+      "evidence": [
+        {
+          "resource": "repo://internal/daemon/daemon.go#L335-L370",
+          "version": "repo-lines-v1:sha256:89639df17a5e28d84558288d69406a23f679c1b3154934050f7c7358bb81c64c:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMzNzQ4Mjk0ZWJjZDc1YWNjYWZiYmU3YWM1NDAzYTdhMjYwM2FhZjc1OWQxZWFiNzdjMDk1ZWZjNTA4OTMzMGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk0NWQxNDM3MDMzYTAxZWE3N2NhZmI2N2RiY2YxMjg3ZmE5MGE0N2ZiYmI3MjhmNzdhMjE4ZDcyMDJlZjYzMzQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY5YmYzZTdmZjQ4ZWZkNzg1OTJhMWY3ZDhkMjRhZDIxZjE1NDE5YTlhYTY2NWJlYzBiMzdkNDM1ZWQzYzJmZWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI3NjBkMjljZTE1MWEyOTI4NjRhOWE2ZjE2YmFiNjE3YTVmZjE2ZDdkZGM1ZWRiNDcwN2U3ZjBhNzU5ODMwOTEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a83ae8beb44f44bbbbeb62a9980d6e2e",
+      "statement": "The systemd unit ExecReload sends SIGHUP and uses Restart=on-failure with UMask 0077.",
+      "evidence": [
+        {
+          "resource": "repo://deploy/systemd/outpost.service#L17-L28",
+          "version": "repo-lines-v1:sha256:264a2e7611f9e309adc92ef2648e9f5c993dd0c46a109f0f00794391f3b1aa7f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4ZmM5OGM0ZDUyNjY0OWNhYWRiNjY5YzI1ZjAzZjU3ZmY4YjRhM2QyMjQ4OGFiY2ExYjViZWUyYjU3Yjc0ZWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjVmMThiN2QzYTJmNjUwZGRlMjg1ZDcyM2NlNmJjY2I3MzE3NTNmNTBjNDk0OWQyYzM4ZjJhNzY2OTBiNDIzYzkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQyZTRkNmFlMDQ4YjJjNTYzMDdkOGNlNzJiYjExM2RmYWM5MjAwM2Y1NmNmMWRiNjVlMGMwNDJlYWJiYzVmYzcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_cd037ae1c7dd41168258edbfcf893615",
+      "statement": "Config-mutating CLI commands save atomically and auto-reload a reachable daemon unless --no-reload is passed.",
+      "evidence": [
+        {
+          "resource": "repo://internal/cli/doc.go#L70-L95",
+          "version": "repo-lines-v1:sha256:0b2a9df3112211bf6439b02415f9457fc3798e151f5e2d09cde0cd1ace6b46f2:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYwYmM3ZGU5MDBhOWI3NTc4NzFhNDkxNWRiZGVlZjVmZGQ3OWU1Y2E2ODgwNTI5OWYxMzc3MDRhMmY4OTAzZGEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI3MTQxYzNjMzFlOGJmMjRjZWQ2OGYwMTY1MDkyYTNlZTE0OGU4NTRlZmM3MWIxOWMzZWJiMzZiMmExY2YzMTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ5ZTE3ZTNjNTlmY2ZiYmEzMTBlOTkwZTczZDBjYTgyOTdlNTRhNDUwM2JlMWM2NTBlMzFiMTA0NzFkNGQ2MTkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImJiMjRkMmUxOTA2YzdhNTUxNmI1ODhjZWU3MjhkMjA1OTgxNmE2Y2Y3MDAyNmI0ODJkMmE2ZTI2OGNhZjkxNTMifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.0",
+    "at": "2026-12-19T09:21:32.749Z"
+  }
+}
