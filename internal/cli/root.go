@@ -89,6 +89,7 @@ func NewRootCmd(version string) *cobra.Command {
 
 		// Daemon
 		newServeCmd(version), // start daemon & control plane
+		newUICmd(version),    // start embedded Web UI on loopback
 		newStatusCmd(),       // daemon and upstream status
 		newReloadCmd(),       // hot-reload without restarting active conns
 

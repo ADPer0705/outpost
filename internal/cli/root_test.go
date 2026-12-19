@@ -321,6 +321,7 @@ func TestNewRootCmdRegistersAllSubcommands(t *testing.T) {
 		"session",
 		"status",
 		"tofu",
+		"ui",
 		"upstream",
 		"version",
 	}

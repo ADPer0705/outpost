@@ -36,9 +36,9 @@ type modelStatus struct {
 // === Commands ================================================================
 
 // newModelCmd builds `outpost model` (`ls` and `pull`), inspecting local cache
-// or configured model directories via [detector.Resolve] and downloading
-// SHA-256 verified weights via [pullModel] ([detector.Pull]). Registered in
-// [NewRootCmd].
+// or configured model directories via [admin.Service.ModelStatus] and
+// downloading SHA-256 verified weights via [pullModel] ([detector.Pull]).
+// Registered in [NewRootCmd].
 func newModelCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "model",
@@ -58,43 +58,43 @@ func newModelLsCmd() *cobra.Command {
 		Short: "Show pinned detector model and local installation status",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			configuredDir, err := resolveConfiguredModelDir(cmd)
-			if err != nil {
+			if _, err := resolveConfiguredModelDir(cmd); err != nil {
 				return err
 			}
 
-			m := detector.PinnedModel()
-			st := modelStatus{
-				ID:           m.ID,
-				Repo:         m.Repo,
-				Revision:     m.Revision,
-				EmbeddingDim: m.EmbeddingDim,
-				Files:        m.Files,
+			adminSt, err := newAdminService(cmd).ModelStatus()
+			if err != nil {
+				return err
 			}
-			if res, err := detector.Resolve(configuredDir); err == nil {
-				st.Installed = true
-				st.Dir = res.Dir
+			st := modelStatus{
+				ID:           adminSt.ID,
+				Repo:         adminSt.Repo,
+				Revision:     adminSt.Revision,
+				EmbeddingDim: adminSt.EmbeddingDim,
+				Installed:    adminSt.Installed,
+				Dir:          adminSt.Dir,
+				Files:        adminSt.Files,
+			}
+			if st.Files == nil {
+				st.Files = []detector.File{}
 			}
 
 			if GlobalOpts.JSON {
-				if st.Files == nil {
-					st.Files = []detector.File{}
-				}
 				return printJSONTo(cmd.OutOrStdout(), map[string]any{
 					"models": []modelStatus{st},
 				})
 			}
 
-			rev := m.Revision[:min(len(m.Revision), 12)]
+			rev := st.Revision[:min(len(st.Revision), 12)]
 			status := "not installed"
 			if st.Installed {
 				status = "installed"
 			}
 			cmd.Printf(
 				"%-20s rev=%s dim=%d status=%s\n",
-				m.ID,
+				st.ID,
 				rev,
-				m.EmbeddingDim,
+				st.EmbeddingDim,
 				status,
 			)
 			if st.Installed {
@@ -121,8 +121,11 @@ func newModelPullCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(baseCtx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
+			svc := newAdminService(cmd)
+			svc.PullModelFn = pullModel
+
 			reported := make(map[string]bool)
-			res, err := pullModel(ctx, func(file string, written, total int64) {
+			res, err := svc.PullModel(ctx, func(file string, written, total int64) {
 				if GlobalOpts.JSON || total <= 0 || written != total || reported[file] {
 					return
 				}

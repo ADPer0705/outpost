@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ADPer0705/outpost/internal/admin"
 	"github.com/ADPer0705/outpost/internal/audit"
 	"github.com/ADPer0705/outpost/internal/broker"
 	"github.com/ADPer0705/outpost/internal/compiler"
@@ -40,6 +41,8 @@ import (
 	"github.com/ADPer0705/outpost/internal/taint"
 	"github.com/ADPer0705/outpost/internal/tofu"
 	"github.com/ADPer0705/outpost/internal/transport"
+	"github.com/ADPer0705/outpost/internal/ui"
+	"github.com/ADPer0705/outpost/web"
 )
 
 // === Types ===================================================================
@@ -57,6 +60,9 @@ type Daemon struct {
 	socketPath       string
 	configuredListen string
 	listenAddr       string
+	uiConfigured     string
+	uiListenAddr     string
+	uiEnabled        bool
 	startTime        time.Time
 	started          atomic.Bool
 	jsonOutput       atomic.Bool
@@ -74,6 +80,7 @@ type Daemon struct {
 	supervisor  *supervisor.Supervisor
 	ctrlServer  *control.Server
 	mcpServer   *http.Server
+	uiServer    *ui.Server
 	auditLog    *audit.Logger
 	tofuStore   *tofu.Store
 	dlpRedactor *dlp.Redactor
@@ -165,12 +172,17 @@ func New(
 	brokerMgr := broker.NewManager(vault)
 	sandboxMgr := sandbox.NewManager(auditLog)
 
+	uiConfigured := strings.TrimSpace(cfg.Server.UIListen)
+
 	d := &Daemon{
 		version:          version,
 		configPath:       configPath,
 		socketPath:       resolvedSocket,
 		configuredListen: cfg.Server.Listen,
 		listenAddr:       cfg.Server.Listen,
+		uiConfigured:     uiConfigured,
+		uiListenAddr:     uiConfigured,
+		uiEnabled:        uiConfigured != "",
 		startTime:        time.Now().UTC(),
 		out:              os.Stdout,
 		errOut:           os.Stderr,
@@ -273,6 +285,34 @@ func (d *Daemon) SetOutput(stdout, stderr io.Writer) {
 	}
 }
 
+// EnableUI enables the embedded loopback Web UI server on listenAddr (falling
+// back to cfg.Server.UIListen, then "127.0.0.1:0" when empty) before Run is
+// called.
+func (d *Daemon) EnableUI(listenAddr string) error {
+	if d == nil {
+		return errors.New("daemon unavailable")
+	}
+	if d.started.Load() {
+		return errors.New("cannot enable UI after daemon started")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	target := strings.TrimSpace(listenAddr)
+	if target == "" && d.cfg != nil {
+		target = strings.TrimSpace(d.cfg.Server.UIListen)
+	}
+	if target == "" {
+		target = "127.0.0.1:0"
+	}
+	if err := ui.ValidateLoopbackAddr(target); err != nil {
+		return err
+	}
+	d.uiEnabled = true
+	d.uiListenAddr = target
+	return nil
+}
+
 // Run starts the Unix control plane, binds the MCP HTTP listener, launches
 // eager upstream servers, and serves traffic until ctx cancels,
 // `SIGINT`/`SIGTERM` is received, or the HTTP server fails fatally, while
@@ -346,12 +386,18 @@ func (d *Daemon) Run(ctx context.Context) error {
 		if serveDone != nil {
 			<-serveDone
 		}
-		var ctrlErr error
+		var ctrlErr, uiErr error
+		d.mu.RLock()
+		activeUI := d.uiServer
+		d.mu.RUnlock()
+		if activeUI != nil {
+			uiErr = activeUI.Shutdown(shutdownCtx)
+		}
 		if d.ctrlServer != nil {
 			ctrlErr = d.ctrlServer.Shutdown(shutdownCtx)
 		}
 		closeErr := d.Close()
-		return errors.Join(ctrlErr, closeErr)
+		return errors.Join(ctrlErr, uiErr, closeErr)
 	}
 
 	if d.ctrlServer != nil {
@@ -387,7 +433,64 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.cfg != nil {
 		d.cfg.Server.Listen = boundAddr
 	}
+	uiEnabled := d.uiEnabled
+	uiListen := d.uiListenAddr
 	d.mu.Unlock()
+
+	var (
+		uiSrv   *ui.Server
+		uiBound string
+		uiURL   string
+	)
+	if uiEnabled {
+		if strings.TrimSpace(uiListen) == "" {
+			uiListen = "127.0.0.1:0"
+		}
+		adminSvc := admin.NewService(
+			d.configPath,
+			d.socketPath,
+			d.socketPath != "",
+			d.version,
+		)
+		var uiErr error
+		uiSrv, uiErr = ui.NewServer(adminSvc, uiListen, web.DistFS)
+		if uiErr != nil {
+			_ = ln.Close()
+			shutdownCtx, cancel := context.WithTimeout(
+				context.Background(),
+				5*time.Second,
+			)
+			defer cancel()
+			_ = closeResources(shutdownCtx)
+			return uiErr
+		}
+		uiBound, uiErr = uiSrv.Start()
+		if uiErr != nil {
+			_ = ln.Close()
+			shutdownCtx, cancel := context.WithTimeout(
+				context.Background(),
+				5*time.Second,
+			)
+			defer cancel()
+			_ = closeResources(shutdownCtx)
+			return uiErr
+		}
+		uiURL, uiErr = uiSrv.MintBootstrapURL()
+		if uiErr != nil {
+			_ = ln.Close()
+			shutdownCtx, cancel := context.WithTimeout(
+				context.Background(),
+				5*time.Second,
+			)
+			defer cancel()
+			_ = uiSrv.Shutdown(shutdownCtx)
+			_ = closeResources(shutdownCtx)
+			return uiErr
+		}
+		d.mu.Lock()
+		d.uiServer = uiSrv
+		d.mu.Unlock()
+	}
 
 	if d.supervisor != nil {
 		d.supervisor.StartEager(runCtx)
@@ -403,6 +506,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 		boundAddr,
 		d.socketPath,
 	))
+	if uiSrv != nil {
+		d.emitLifecycle("ui_listening", map[string]any{
+			"listen_addr": uiBound,
+			"url":         uiURL,
+		}, fmt.Sprintf("Outpost UI listening at %s", uiURL))
+	}
 
 	errCh := make(chan error, 1)
 	if d.mcpServer != nil {
@@ -511,6 +620,41 @@ func (d *Daemon) currentListenAddr() string {
 	}
 	d.mu.RUnlock()
 	return addr
+}
+
+// preserveUIListenOnReload emits a warning if server.ui_listen changed from
+// the startup value and restores the startup ui_listen in cfg so the active UI
+// listener remains unchanged across reloads.
+func (d *Daemon) preserveUIListenOnReload(cfg *config.Config) {
+	if d == nil || cfg == nil {
+		return
+	}
+	d.mu.RLock()
+	startupUI := d.uiConfigured
+	uiSrv := d.uiServer
+	uiListen := d.uiListenAddr
+	d.mu.RUnlock()
+
+	newUI := strings.TrimSpace(cfg.Server.UIListen)
+	if newUI == startupUI {
+		return
+	}
+	keeping := startupUI
+	if uiSrv != nil {
+		if bound := uiSrv.BoundAddr(); bound != "" {
+			keeping = bound
+		}
+	} else if keeping == "" && uiListen != "" {
+		keeping = uiListen
+	}
+	d.emitStderr(
+		"reload warning: server.ui_listen change (%q -> %q) requires "+
+			"daemon restart; keeping %q\n",
+		startupUI,
+		newUI,
+		keeping,
+	)
+	cfg.Server.UIListen = startupUI
 }
 
 // checkStrictAuditBoot rejects configs with unaccepted CRITICAL preflight

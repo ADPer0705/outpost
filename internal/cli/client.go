@@ -1,17 +1,13 @@
 package cli
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/ADPer0705/outpost/internal/admin"
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/spf13/cobra"
 )
@@ -51,52 +47,18 @@ func newClientAddCmd() *cobra.Command {
 		Short: "Register a client and mint a Bearer token",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			clientID := strings.TrimSpace(args[0])
-			if clientID == "" {
-				return errors.New("client id must not be empty")
-			}
-			pol := strings.TrimSpace(policy)
-			if pol == "" {
-				return errors.New("policy must not be empty")
-			}
-
-			var token string
-			res, err := applyConfigChange(cmd, noReload, func(cfg *config.Config) error {
-				if err := ensurePolicyExists(cfg, pol); err != nil {
-					return err
-				}
-				if findClientIndex(cfg.Auth.Clients, clientID) >= 0 {
-					return fmt.Errorf("client %q already exists", clientID)
-				}
-				var hashStr string
-				var mintErr error
-				token, hashStr, mintErr = mintBearerToken()
-				if mintErr != nil {
-					return mintErr
-				}
-				cfg.Auth.Clients = append(cfg.Auth.Clients, config.ClientConfig{
-					ID:            clientID,
-					TokenHash:     hashStr,
-					PolicyProfile: pol,
-				})
-				return nil
-			})
+			res, err := newAdminService(cmd).AddClient(args[0], policy, noReload)
 			if err != nil {
 				return err
 			}
 
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), map[string]any{
-					"id":       clientID,
-					"policy":   pol,
-					"token":    token,
-					"reloaded": res.Reloaded,
-				})
+				return printJSONTo(cmd.OutOrStdout(), res)
 			}
 			if _, err := fmt.Fprintf(
 				cmd.OutOrStdout(),
 				"Client %q registered (policy: %s)\nBearer Token (save now, shown once): %s\n",
-				clientID, pol, token,
+				res.ID, res.Policy, res.Token,
 			); err != nil {
 				return err
 			}
@@ -123,17 +85,10 @@ func newClientLsCmd() *cobra.Command {
 		Short: "List registered clients",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(GlobalOpts.ConfigPath)
+			clients, err := newAdminService(cmd).ListClients()
 			if err != nil {
 				return err
 			}
-			clients := slices.Clone(cfg.Auth.Clients)
-			if clients == nil {
-				clients = []config.ClientConfig{}
-			}
-			slices.SortFunc(clients, func(a, b config.ClientConfig) int {
-				return strings.Compare(a.ID, b.ID)
-			})
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]any{"clients": clients})
 			}
@@ -153,18 +108,7 @@ func newClientRmCmd() *cobra.Command {
 		ValidArgsFunction: completeClientIDs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			clientID := strings.TrimSpace(args[0])
-			if clientID == "" {
-				return errors.New("client id must not be empty")
-			}
-
-			res, err := applyConfigChange(cmd, noReload, func(cfg *config.Config) error {
-				idx := findClientIndex(cfg.Auth.Clients, clientID)
-				if idx < 0 {
-					return fmt.Errorf("client %q not found", clientID)
-				}
-				cfg.Auth.Clients = slices.Delete(cfg.Auth.Clients, idx, idx+1)
-				return nil
-			})
+			res, err := newAdminService(cmd).DeleteClient(clientID, noReload)
 			if err != nil {
 				return err
 			}
@@ -201,43 +145,18 @@ func newClientRotateCmd() *cobra.Command {
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeClientIDs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			clientID := strings.TrimSpace(args[0])
-			if clientID == "" {
-				return errors.New("client id must not be empty")
-			}
-
-			var token, pol string
-			res, err := applyConfigChange(cmd, noReload, func(cfg *config.Config) error {
-				idx := findClientIndex(cfg.Auth.Clients, clientID)
-				if idx < 0 {
-					return fmt.Errorf("client %q not found", clientID)
-				}
-				var hashStr string
-				var mintErr error
-				token, hashStr, mintErr = mintBearerToken()
-				if mintErr != nil {
-					return mintErr
-				}
-				cfg.Auth.Clients[idx].TokenHash = hashStr
-				pol = cfg.Auth.Clients[idx].PolicyProfile
-				return nil
-			})
+			res, err := newAdminService(cmd).RotateClientToken(args[0], noReload)
 			if err != nil {
 				return err
 			}
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), map[string]any{
-					"id":       clientID,
-					"policy":   pol,
-					"token":    token,
-					"reloaded": res.Reloaded,
-				})
+				return printJSONTo(cmd.OutOrStdout(), res)
 			}
 			if _, err := fmt.Fprintf(
 				cmd.OutOrStdout(),
 				"Rotated token for client %q (policy: %s)\n"+
 					"Bearer Token (save now, shown once): %s\n",
-				clientID, pol, token,
+				res.ID, res.Policy, res.Token,
 			); err != nil {
 				return err
 			}
@@ -271,17 +190,7 @@ func newClientSetCmd() *cobra.Command {
 				return errors.New("--policy must not be empty")
 			}
 
-			res, err := applyConfigChange(cmd, noReload, func(cfg *config.Config) error {
-				idx := findClientIndex(cfg.Auth.Clients, clientID)
-				if idx < 0 {
-					return fmt.Errorf("client %q not found", clientID)
-				}
-				if err := ensurePolicyExists(cfg, pol); err != nil {
-					return err
-				}
-				cfg.Auth.Clients[idx].PolicyProfile = pol
-				return nil
-			})
+			res, err := newAdminService(cmd).SetClientPolicy(clientID, pol, noReload)
 			if err != nil {
 				return err
 			}
@@ -318,45 +227,16 @@ func newClientSetCmd() *cobra.Command {
 
 // === Helpers =================================================================
 
-// mintBearerToken generates a 24-byte (192-bit) CSPRNG `op_live_<hex>` Bearer
-// token alongside its lowercase `sha256:<hex>` digest for `outpost.yaml`.
-func mintBearerToken() (token, tokenHash string, err error) {
-	raw := make([]byte, 24)
-	if _, err := io.ReadFull(rand.Reader, raw); err != nil {
-		return "", "", err
-	}
-	token = "op_live_" + hex.EncodeToString(raw)
-	sum := sha256.Sum256([]byte(token))
-	tokenHash = "sha256:" + hex.EncodeToString(sum[:])
-	return token, tokenHash, nil
+func mintBearerToken() (string, string, error) {
+	return admin.MintBearerToken()
 }
 
-// ensurePolicyExists verifies that policy is present in cfg.Policies, listing
-// sorted available policy names when missing.
 func ensurePolicyExists(cfg *config.Config, policy string) error {
-	if _, ok := cfg.Policies[policy]; ok {
-		return nil
-	}
-	available := slices.Sorted(maps.Keys(cfg.Policies))
-	if len(available) == 0 {
-		return fmt.Errorf("unknown policy %q (no policies defined in config)", policy)
-	}
-	return fmt.Errorf(
-		"unknown policy %q (available: %s)",
-		policy,
-		strings.Join(available, ", "),
-	)
+	return admin.EnsurePolicyExists(cfg, policy)
 }
 
-// findClientIndex returns the index of clientID inside clients, or -1 if
-// absent.
 func findClientIndex(clients []config.ClientConfig, clientID string) int {
-	for i, c := range clients {
-		if c.ID == clientID {
-			return i
-		}
-	}
-	return -1
+	return admin.FindClientIndex(clients, clientID)
 }
 
 // printClientsText writes aligned client rows for `outpost client ls`.

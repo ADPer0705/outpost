@@ -9,6 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/ADPer0705/outpost/internal/admin"
 	"github.com/ADPer0705/outpost/internal/config"
 	"github.com/ADPer0705/outpost/internal/control"
 	"github.com/spf13/cobra"
@@ -93,14 +94,11 @@ func newUpstreamActionCmd(action, desc string) *cobra.Command {
 			if name == "" {
 				return errors.New("upstream name must not be empty")
 			}
-			sock, err := resolveSocketPath(cmd)
+			svc, err := newAdminServiceWithSocket(cmd, true)
 			if err != nil {
 				return err
 			}
-			client := control.NewClient(sock)
-			defer client.Close()
-
-			if err := client.UpstreamAction(name, action); err != nil {
+			if err := svc.UpstreamAction(cmd.Context(), name, action); err != nil {
 				return err
 			}
 			if GlobalOpts.JSON {
@@ -124,33 +122,18 @@ func newUpstreamLsCmd() *cobra.Command {
 		Short: "List configured upstreams and live daemon state when running",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(GlobalOpts.ConfigPath)
+			svc, err := newAdminServiceWithSocket(cmd, false)
 			if err != nil {
 				return err
 			}
-			liveByName, err := fetchLiveUpstreams(cmd)
+			views, _, err := svc.ListUpstreams()
 			if err != nil {
 				return err
 			}
 
-			seen := make(map[string]struct{}, len(cfg.Upstreams))
-			list := make([]control.UpstreamStatus, 0, len(cfg.Upstreams))
-			for _, name := range slices.Sorted(maps.Keys(cfg.Upstreams)) {
-				seen[name] = struct{}{}
-				if st, ok := liveByName[name]; ok {
-					list = append(list, st)
-					continue
-				}
-				list = append(list, control.UpstreamStatus{
-					Name:      name,
-					Transport: cfg.Upstreams[name].Transport,
-					State:     "offline",
-				})
-			}
-			for _, name := range slices.Sorted(maps.Keys(liveByName)) {
-				if _, ok := seen[name]; !ok {
-					list = append(list, liveByName[name])
-				}
+			list := make([]control.UpstreamStatus, 0, len(views))
+			for _, v := range views {
+				list = append(list, v.Status)
 			}
 
 			if GlobalOpts.JSON {
@@ -174,32 +157,29 @@ func newUpstreamShowCmd() *cobra.Command {
 			if name == "" {
 				return errors.New("upstream name must not be empty")
 			}
-			cfg, err := config.Load(GlobalOpts.ConfigPath)
+			svc, err := newAdminServiceWithSocket(cmd, false)
 			if err != nil {
 				return err
 			}
-			uCfg, ok := cfg.Upstreams[name]
-			if !ok {
-				return fmt.Errorf("upstream %q not found", name)
+			view, _, err := svc.GetUpstream(name)
+			if err != nil {
+				return err
 			}
 
-			liveByName, err := fetchLiveUpstreams(cmd)
-			if err != nil {
-				return err
-			}
 			var liveStatus *control.UpstreamStatus
-			if st, exists := liveByName[name]; exists {
+			if view.Status.State != "offline" {
+				st := view.Status
 				liveStatus = &st
 			}
 
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]any{
 					"name":   name,
-					"config": uCfg,
+					"config": *view.Config,
 					"status": liveStatus,
 				})
 			}
-			return printUpstreamShowText(cmd.OutOrStdout(), name, uCfg, liveStatus)
+			return printUpstreamShowText(cmd.OutOrStdout(), name, *view.Config, liveStatus)
 		},
 	}
 }
@@ -216,7 +196,7 @@ func newUpstreamAddCmd() *cobra.Command {
 			"with network=false for stdio).",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name, err := validateUpstreamArgName(args[0])
+			name, err := admin.ValidateUpstreamName(args[0])
 			if err != nil {
 				return err
 			}
@@ -317,16 +297,7 @@ func newUpstreamAddCmd() *cobra.Command {
 			}
 			applyOAuthFlags(cmd, &u, &o)
 
-			res, err := applyConfigChange(cmd, o.noReload, func(cfg *config.Config) error {
-				if _, exists := cfg.Upstreams[name]; exists {
-					return fmt.Errorf("upstream %q already exists", name)
-				}
-				if cfg.Upstreams == nil {
-					cfg.Upstreams = make(map[string]config.UpstreamConfig)
-				}
-				cfg.Upstreams[name] = u
-				return nil
-			})
+			res, err := newAdminService(cmd).UpsertUpstream(name, u, true, o.noReload)
 			if err != nil {
 				return err
 			}
@@ -541,25 +512,7 @@ func newUpstreamRmCmd() *cobra.Command {
 				return errors.New("upstream name must not be empty")
 			}
 
-			warnings := []string{}
-			res, err := applyConfigChange(cmd, noReload, func(cfg *config.Config) error {
-				if _, exists := cfg.Upstreams[name]; !exists {
-					return fmt.Errorf("upstream %q not found", name)
-				}
-				delete(cfg.Upstreams, name)
-
-				for _, pName := range slices.Sorted(maps.Keys(cfg.Policies)) {
-					for idx, rule := range cfg.Policies[pName].Rules {
-						if strings.TrimSpace(rule.Upstream) == name {
-							warnings = append(warnings, fmt.Sprintf(
-								"policy %q rule[%d] still references removed upstream %q",
-								pName, idx, name,
-							))
-						}
-					}
-				}
-				return nil
-			})
+			res, err := newAdminService(cmd).DeleteUpstream(name, noReload)
 			if err != nil {
 				return err
 			}
@@ -567,15 +520,15 @@ func newUpstreamRmCmd() *cobra.Command {
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]any{
 					"status":   "deleted",
-					"name":     name,
+					"name":     res.Name,
 					"reloaded": res.Reloaded,
-					"warnings": warnings,
+					"warnings": res.Warnings,
 				})
 			}
-			for _, w := range warnings {
+			for _, w := range res.Warnings {
 				cmd.PrintErrf("warning: %s\n", w)
 			}
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed upstream %q\n", name); err != nil {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed upstream %q\n", res.Name); err != nil {
 				return err
 			}
 			printReloadNote(cmd, noReload, res.Reloaded)
@@ -587,32 +540,6 @@ func newUpstreamRmCmd() *cobra.Command {
 }
 
 // === Helpers =================================================================
-
-// fetchLiveUpstreams queries the running daemon for live upstream statuses,
-// ignoring dial errors on default sockets while propagating explicit `--socket`
-// or server errors.
-func fetchLiveUpstreams(cmd *cobra.Command) (map[string]control.UpstreamStatus, error) {
-	sock, err := resolveSocketPath(cmd)
-	if err != nil {
-		return nil, err
-	}
-	client := control.NewClient(sock)
-	defer client.Close()
-
-	live, err := client.Upstreams()
-	if err != nil {
-		explicitSock := cmd != nil && cmd.Flags().Changed("socket")
-		if explicitSock || !isDaemonUnreachableError(err) {
-			return nil, err
-		}
-		return map[string]control.UpstreamStatus{}, nil
-	}
-	byName := make(map[string]control.UpstreamStatus, len(live))
-	for _, u := range live {
-		byName[u.Name] = u
-	}
-	return byName, nil
-}
 
 // printUpstreamsText writes aligned upstream summary rows for `outpost
 // upstream ls`.
@@ -813,15 +740,6 @@ func parseKVFlags(pairs []string) (map[string]string, error) {
 	return out, nil
 }
 
-// validateUpstreamArgName trims raw and verifies that the upstream name is
-// non-empty and does not contain the MCP namespace separator `"__"`.
 func validateUpstreamArgName(raw string) (string, error) {
-	name := strings.TrimSpace(raw)
-	if name == "" || strings.Contains(name, "__") {
-		return "", fmt.Errorf(
-			"invalid upstream name %q: must be non-empty and must not contain \"__\"",
-			raw,
-		)
-	}
-	return name, nil
+	return admin.ValidateUpstreamName(raw)
 }

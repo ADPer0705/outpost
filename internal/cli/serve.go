@@ -19,7 +19,12 @@ import (
 // `cfg.Server.AdminSocket` takes precedence; an explicitly empty `--socket`
 // returns an error instead of falling back silently.
 func newServeCmd(version string) *cobra.Command {
-	return &cobra.Command{
+	var (
+		uiEnabled bool
+		uiListen  string
+	)
+
+	cmd := &cobra.Command{
 		Use:     "serve",
 		GroupID: "daemon",
 		Short:   "Start the Outpost MCP proxy daemon and control plane",
@@ -32,13 +37,37 @@ func newServeCmd(version string) *cobra.Command {
 					return errors.New("socket path must not be empty")
 				}
 			}
+			if cmd.Flags().Changed("ui-listen") && strings.TrimSpace(uiListen) == "" {
+				return errors.New("ui-listen address must not be empty")
+			}
+
 			d, err := daemon.New(version, GlobalOpts.ConfigPath, socketPath, nil)
 			if err != nil {
 				return err
+			}
+			if uiEnabled || strings.TrimSpace(uiListen) != "" {
+				if err := d.EnableUI(uiListen); err != nil {
+					_ = d.Close()
+					return err
+				}
 			}
 			d.SetOutput(cmd.OutOrStdout(), cmd.ErrOrStderr())
 			d.SetJSONOutput(GlobalOpts.JSON)
 			return d.Run(cmd.Context())
 		},
 	}
+
+	cmd.Flags().BoolVar(
+		&uiEnabled,
+		"ui",
+		false,
+		"start embedded Web UI on loopback",
+	)
+	cmd.Flags().StringVar(
+		&uiListen,
+		"ui-listen",
+		"",
+		"loopback listen address for embedded Web UI (implies --ui)",
+	)
+	return cmd
 }

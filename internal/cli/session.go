@@ -1,10 +1,8 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/ADPer0705/outpost/internal/control"
@@ -14,8 +12,8 @@ import (
 // === Commands ================================================================
 
 // newSessionCmd builds `outpost session` (`ls`, `reset <session-id>`),
-// querying [control.Client.ListSessions] and calling
-// [control.Client.ResetSession] over [resolveSocketPath] to inspect or clear
+// querying [admin.Service.ListSessions] and calling
+// [admin.Service.ResetSession] over [resolveSocketPath] to inspect or clear
 // IFC risk scores, taint labels, and quarantines. Registered in [NewRootCmd].
 func newSessionCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -35,27 +33,17 @@ func newSessionLsCmd() *cobra.Command {
 		Short: "List active client sessions and their risk posture",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sock, err := resolveSocketPath(cmd)
+			svc, err := newAdminServiceWithSocket(cmd, true)
 			if err != nil {
 				return err
 			}
-			client := control.NewClient(sock)
-			defer client.Close()
-
-			list, err := client.ListSessions()
+			list, _, err := svc.ListSessions()
 			if err != nil {
 				return err
 			}
 			if list == nil {
 				list = []control.SessionView{}
 			}
-			slices.SortFunc(list, func(a, b control.SessionView) int {
-				return cmp.Or(
-					strings.Compare(a.SessionID, b.SessionID),
-					strings.Compare(a.ClientID, b.ClientID),
-					strings.Compare(a.SessionKey, b.SessionKey),
-				)
-			})
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]any{"sessions": list})
 			}
@@ -77,14 +65,11 @@ func newSessionResetCmd() *cobra.Command {
 				return errors.New("session id must not be empty")
 			}
 
-			sock, err := resolveSocketPath(cmd)
+			svc, err := newAdminServiceWithSocket(cmd, true)
 			if err != nil {
 				return err
 			}
-			client := control.NewClient(sock)
-			defer client.Close()
-
-			if err := client.ResetSession(sessionID); err != nil {
+			if err := svc.ResetSession(sessionID); err != nil {
 				return err
 			}
 			if GlobalOpts.JSON {

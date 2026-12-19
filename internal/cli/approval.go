@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/ADPer0705/outpost/internal/control"
@@ -41,14 +40,11 @@ func newApprovalLsCmd() *cobra.Command {
 		Short: "List pending HITL approvals",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sock, err := resolveSocketPath(cmd)
+			svc, err := newAdminServiceWithSocket(cmd, true)
 			if err != nil {
 				return err
 			}
-			client := control.NewClient(sock)
-			defer client.Close()
-
-			list, err := client.ListApprovals()
+			list, _, err := svc.ListApprovals()
 			if err != nil {
 				return err
 			}
@@ -77,15 +73,11 @@ func newApprovalAllowCmd() *cobra.Command {
 				return errors.New("approval id must not be empty")
 			}
 
-			sock, err := resolveSocketPath(cmd)
+			svc, err := newAdminServiceWithSocket(cmd, true)
 			if err != nil {
 				return err
 			}
-			client := control.NewClient(sock)
-			defer client.Close()
-
-			trimmedOTP := strings.TrimSpace(otp)
-			if err := client.DecideApproval(approvalID, true, trimmedOTP, ""); err != nil {
+			if err := svc.DecideApproval(approvalID, true, strings.TrimSpace(otp), ""); err != nil {
 				return err
 			}
 			if GlobalOpts.JSON {
@@ -121,14 +113,11 @@ func newApprovalDenyCmd() *cobra.Command {
 				return errors.New("approval id must not be empty")
 			}
 
-			sock, err := resolveSocketPath(cmd)
+			svc, err := newAdminServiceWithSocket(cmd, true)
 			if err != nil {
 				return err
 			}
-			client := control.NewClient(sock)
-			defer client.Close()
-
-			if err := client.DecideApproval(
+			if err := svc.DecideApproval(
 				approvalID,
 				false,
 				"",
@@ -167,44 +156,25 @@ func newApprovalTOTPCmd() *cobra.Command {
 		Short: "Generate and store a new TOTP secret in the encrypted vault",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			acct := strings.TrimSpace(account)
-			if acct == "" {
-				return errors.New("account label must not be empty")
+			acct := "admin"
+			if cmd.Flags().Changed("account") {
+				acct = strings.TrimSpace(account)
 			}
-			vault, err := openConfiguredVault()
+			res, err := newAdminService(cmd).InitTOTP(acct, force, true)
 			if err != nil {
 				return err
 			}
-			keys, err := vault.List()
-			if err != nil {
-				return err
-			}
-			if !force && slices.Contains(keys, hitl.VaultTOTPKey) {
-				return fmt.Errorf(
-					"TOTP secret already exists in vault under %s "+
-						"(use --force to overwrite)",
-					hitl.VaultTOTPKey,
-				)
-			}
-			secret, err := hitl.GenerateTOTPSecret()
-			if err != nil {
-				return err
-			}
-			if err := vault.Set(hitl.VaultTOTPKey, secret); err != nil {
-				return err
-			}
-			uri := hitl.FormatOTPAuthURI(secret, acct)
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]string{
-					"status":      "initialized",
-					"account":     acct,
-					"secret":      secret,
-					"otpauth_uri": uri,
+					"status":      res.Status,
+					"account":     res.Account,
+					"secret":      res.Secret,
+					"otpauth_uri": res.OTPAuthURI,
 				})
 			}
 			cmd.Printf("Stored TOTP secret in vault under %s\n", hitl.VaultTOTPKey)
-			cmd.Printf("Secret (Base32): %s\n", secret)
-			cmd.Printf("OTPAuth URI:     %s\n", uri)
+			cmd.Printf("Secret (Base32): %s\n", res.Secret)
+			cmd.Printf("OTPAuth URI:     %s\n", res.OTPAuthURI)
 			return nil
 		},
 	}

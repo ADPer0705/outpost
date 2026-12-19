@@ -11,7 +11,7 @@ import (
 )
 
 // newStatusCmd builds `outpost status`, rejecting positional arguments
-// ([cobra.NoArgs]), querying [control.Client.Status] (`GET /v1/status`) via
+// ([cobra.NoArgs]), querying [admin.Service.Status] (`GET /v1/status`) via
 // [resolveSocketPath], and printing either a summary table (`time.Duration`
 // uptime and aligned upstream columns) or [control.DaemonStatus] JSON.
 // Registered in [NewRootCmd].
@@ -22,14 +22,11 @@ func newStatusCmd() *cobra.Command {
 		Short:   "Show live daemon and upstream status",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sock, err := resolveSocketPath(cmd)
+			svc, err := newAdminServiceWithSocket(cmd, true)
 			if err != nil {
 				return err
 			}
-			client := control.NewClient(sock)
-			defer client.Close()
-
-			st, err := client.Status()
+			st, err := svc.Status()
 			if err != nil {
 				return err
 			}

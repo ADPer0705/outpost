@@ -222,5 +222,102 @@ func TestServeCommand(t *testing.T) {
 		); err == nil {
 			t.Fatal("expected error for missing config path")
 		}
+
+		if _, _, err := runCLI(
+			t,
+			"",
+			"--config",
+			ws.cfgPath,
+			"serve",
+			"--ui-listen",
+			"   ",
+		); err == nil || !strings.Contains(err.Error(), "ui-listen address must not be empty") {
+			t.Fatalf("expected empty --ui-listen error, got %v", err)
+		}
+
+		if _, _, err := runCLI(
+			t,
+			"",
+			"--config",
+			ws.cfgPath,
+			"serve",
+			"--ui-listen",
+			"0.0.0.0:30001",
+		); err == nil || !strings.Contains(err.Error(), "loopback") {
+			t.Fatalf("expected non-loopback --ui-listen error, got %v", err)
+		}
+	})
+
+	t.Run("serve_with_ui_flags_and_json_ui_listening", func(t *testing.T) {
+		ws := initTestWorkspace(t)
+		cfgSock := newTestSocketPath(t)
+
+		cfg, err := config.Load(ws.cfgPath)
+		if err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		cfg.Server.AdminSocket = cfgSock
+		cfg.Server.Listen = "127.0.0.1:0"
+		if err := config.Save(ws.cfgPath, cfg); err != nil {
+			t.Fatalf("config.Save: %v", err)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		type cliRes struct {
+			out string
+			err error
+		}
+		resCh := make(chan cliRes, 1)
+		go func() {
+			out, _, runErr := runCLIContext(
+				t,
+				ctx,
+				"",
+				"--config",
+				ws.cfgPath,
+				"--json",
+				"serve",
+				"--ui",
+				"--ui-listen",
+				"127.0.0.1:0",
+			)
+			resCh <- cliRes{out: out, err: runErr}
+		}()
+
+		client := control.NewClient(cfgSock)
+		defer client.Close()
+		var st *control.DaemonStatus
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			st, err = client.Status()
+			if err == nil && st.ListenAddr != "" {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancel()
+		res := <-resCh
+		if err != nil {
+			t.Fatalf("serve --ui control socket never became ready: %v", err)
+		}
+		if res.err != nil {
+			t.Fatalf("serve --ui failed: %v", res.err)
+		}
+
+		var sawUI bool
+		for _, line := range strings.Split(strings.TrimSpace(res.out), "\n") {
+			var evt map[string]any
+			if json.Unmarshal([]byte(line), &evt) == nil && evt["event"] == "ui_listening" {
+				sawUI = true
+				u, _ := evt["url"].(string)
+				la, _ := evt["listen_addr"].(string)
+				if la == "" || !strings.Contains(u, "/#bootstrap=") {
+					t.Fatalf("unexpected ui_listening event: %+v", evt)
+				}
+			}
+		}
+		if !sawUI {
+			t.Fatalf("expected ui_listening JSON event, got:\n%s", res.out)
+		}
 	})
 }

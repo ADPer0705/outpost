@@ -7,12 +7,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
 
-	"github.com/ADPer0705/outpost/internal/config"
+	"github.com/ADPer0705/outpost/internal/admin"
 	"github.com/ADPer0705/outpost/internal/secrets"
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
@@ -22,13 +21,13 @@ import (
 
 // maxSecretBytes bounds secret values read from CLI args, TTYs, and piped stdin
 // to 1 MiB so oversized inputs fail before encrypting into the vault.
-const maxSecretBytes = 1024 * 1024
+const maxSecretBytes = admin.MaxSecretBytes
 
 // === Commands ================================================================
 
 // newSecretCmd builds `outpost secret` (`set <name> [value]`, `ls`,
 // `rm <name>`), storing, listing, and deleting user entries in the AES-256-GCM
-// encrypted vault via [openConfiguredVault]. Registered in [NewRootCmd].
+// encrypted vault via [admin.Service]. Registered in [NewRootCmd].
 func newSecretCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "secret",
@@ -49,15 +48,12 @@ func newSecretSetCmd() *cobra.Command {
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
-			if err := validateUserSecretName(name); err != nil {
+			if err := admin.ValidateUserSecretName(name); err != nil {
 				return err
 			}
 
-			var (
-				val   string
-				vault *secrets.Vault
-				err   error
-			)
+			svc := newAdminService(cmd)
+			var val string
 			if len(args) == 2 {
 				val = args[1]
 				if val == "" {
@@ -70,15 +66,11 @@ func newSecretSetCmd() *cobra.Command {
 					"warning: passing secret values as CLI arguments exposes them in " +
 						"process listings and shell history; omit [value] to read from stdin",
 				)
-				vault, err = openConfiguredVault()
-				if err != nil {
-					return err
-				}
 			} else {
-				vault, err = openConfiguredVault()
-				if err != nil {
+				if _, _, err := svc.OpenVault(); err != nil {
 					return err
 				}
+				var err error
 				val, err = readSecretStdin(cmd)
 				if err != nil {
 					return err
@@ -88,7 +80,7 @@ func newSecretSetCmd() *cobra.Command {
 				}
 			}
 
-			if err := vault.Set(name, val); err != nil {
+			if _, err := svc.SetSecret(name, val, true); err != nil {
 				return err
 			}
 
@@ -99,7 +91,7 @@ func newSecretSetCmd() *cobra.Command {
 					"ref":    secrets.SecretPrefix + name,
 				})
 			}
-			_, err = fmt.Fprintf(
+			_, err := fmt.Fprintf(
 				cmd.OutOrStdout(),
 				"Stored secret %q (reference as %s%s)\n",
 				name,
@@ -120,21 +112,14 @@ func newSecretLsCmd() *cobra.Command {
 		Short: "List stored secret names",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			vault, err := openConfiguredVault()
+			entries, err := newAdminService(cmd).ListSecrets()
 			if err != nil {
 				return err
 			}
-			keys, err := vault.List()
-			if err != nil {
-				return err
+			visible := make([]string, 0, len(entries))
+			for _, e := range entries {
+				visible = append(visible, e.Name)
 			}
-			visible := make([]string, 0, len(keys))
-			for _, k := range keys {
-				if !secrets.IsReservedName(k) {
-					visible = append(visible, k)
-				}
-			}
-			slices.Sort(visible)
 
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]any{"secrets": visible})
@@ -153,14 +138,7 @@ func newSecretRmCmd() *cobra.Command {
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeSecretNames,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := validateUserSecretName(args[0]); err != nil {
-				return err
-			}
-			vault, err := openConfiguredVault()
-			if err != nil {
-				return err
-			}
-			if err := vault.Delete(args[0]); err != nil {
+			if err := newAdminService(cmd).DeleteSecret(args[0]); err != nil {
 				return err
 			}
 			if GlobalOpts.JSON {
@@ -169,7 +147,7 @@ func newSecretRmCmd() *cobra.Command {
 					"name":   args[0],
 				})
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted secret %q\n", args[0])
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Deleted secret %q\n", args[0])
 			return err
 		},
 	}
@@ -177,31 +155,15 @@ func newSecretRmCmd() *cobra.Command {
 
 // === Helpers =================================================================
 
-// openConfiguredVault loads [GlobalOpts].ConfigPath via [config.Load], expands
-// trimmed Secrets.MasterKeyPath and Secrets.VaultPath via [config.ExpandPath],
-// and opens the AES-256-GCM [secrets.Vault]. Used by [newSecretCmd],
-// [newApprovalCmd], and shell completion helpers.
+// openConfiguredVault loads [GlobalOpts].ConfigPath and opens the configured
+// [secrets.Vault]. Used by shell completion helpers.
 func openConfiguredVault() (*secrets.Vault, error) {
-	cfg, err := config.Load(GlobalOpts.ConfigPath)
-	if err != nil {
-		return nil, err
-	}
-	return secrets.OpenVault(
-		config.ExpandPath(strings.TrimSpace(cfg.Secrets.MasterKeyPath)),
-		config.ExpandPath(strings.TrimSpace(cfg.Secrets.VaultPath)),
-	)
+	v, _, err := newAdminService(nil).OpenVault()
+	return v, err
 }
 
-// validateUserSecretName verifies that name matches [secrets.ValidateName] and
-// does not carry [secrets.ReservedPrefix] (`__outpost_*`).
 func validateUserSecretName(name string) error {
-	if err := secrets.ValidateName(name); err != nil {
-		return err
-	}
-	if secrets.IsReservedName(name) {
-		return fmt.Errorf("secret name %q is reserved for internal Outpost use", name)
-	}
-	return nil
+	return admin.ValidateUserSecretName(name)
 }
 
 // readSecretStdin reads a single masked line up to [maxSecretBytes] when stdin

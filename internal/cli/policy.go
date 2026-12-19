@@ -4,14 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/ADPer0705/outpost/internal/admin"
 	"github.com/ADPer0705/outpost/internal/config"
-	"github.com/ADPer0705/outpost/internal/interceptor"
 	"github.com/spf13/cobra"
 )
 
@@ -58,22 +56,17 @@ func newPolicyLsCmd() *cobra.Command {
 		Short: "List configured policies",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load(GlobalOpts.ConfigPath)
+			details, err := newAdminService(cmd).ListPolicies()
 			if err != nil {
 				return err
 			}
-			bound := policyClientsMap(cfg)
-			list := make([]policySummaryView, 0, len(cfg.Policies))
-			for _, name := range slices.Sorted(maps.Keys(cfg.Policies)) {
-				clients := bound[name]
-				if clients == nil {
-					clients = []string{}
-				}
+			list := make([]policySummaryView, 0, len(details))
+			for _, d := range details {
 				list = append(list, policySummaryView{
-					Name:    name,
-					Default: cfg.Policies[name].Default,
-					Rules:   len(cfg.Policies[name].Rules),
-					Clients: clients,
+					Name:    d.Name,
+					Default: d.Default,
+					Rules:   len(d.Rules),
+					Clients: d.Clients,
 				})
 			}
 
@@ -94,36 +87,21 @@ func newPolicyShowCmd() *cobra.Command {
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completePolicyNames,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name := strings.TrimSpace(args[0])
-			if name == "" {
-				return errors.New("policy name must not be empty")
-			}
-			cfg, err := config.Load(GlobalOpts.ConfigPath)
+			detail, err := newAdminService(cmd).GetPolicy(args[0])
 			if err != nil {
 				return err
 			}
-			prof, ok := cfg.Policies[name]
-			if !ok {
-				return fmt.Errorf("policy %q not found", name)
-			}
-			rules := prof.Rules
-			if rules == nil {
-				rules = []config.PolicyRule{}
-			}
-			clients := policyClientsMap(cfg)[name]
-			if clients == nil {
-				clients = []string{}
-			}
 
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), map[string]any{
-					"name":    name,
-					"default": prof.Default,
-					"clients": clients,
-					"rules":   rules,
-				})
+				return printJSONTo(cmd.OutOrStdout(), detail)
 			}
-			return printPolicyShowText(cmd.OutOrStdout(), name, prof.Default, clients, rules)
+			return printPolicyShowText(
+				cmd.OutOrStdout(),
+				detail.Name,
+				detail.Default,
+				detail.Clients,
+				detail.Rules,
+			)
 		},
 	}
 }
@@ -141,24 +119,9 @@ func newPolicyAddCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
-			if name == "" {
-				return errors.New("policy name must not be empty")
-			}
 			defaultAction := strings.ToLower(strings.TrimSpace(defAction))
 
-			res, err := applyConfigChange(cmd, noReload, func(cfg *config.Config) error {
-				if _, exists := cfg.Policies[name]; exists {
-					return fmt.Errorf("policy %q already exists", name)
-				}
-				if cfg.Policies == nil {
-					cfg.Policies = make(map[string]config.PolicyProfile)
-				}
-				cfg.Policies[name] = config.PolicyProfile{
-					Default: defaultAction,
-					Rules:   []config.PolicyRule{},
-				}
-				return nil
-			})
+			res, err := newAdminService(cmd).UpsertPolicy(name, defaultAction, true, noReload)
 			if err != nil {
 				return err
 			}
@@ -205,20 +168,9 @@ func newPolicySetCmd() *cobra.Command {
 		ValidArgsFunction: completePolicyNames,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
-			if name == "" {
-				return errors.New("policy name must not be empty")
-			}
 			defaultAction := strings.ToLower(strings.TrimSpace(defAction))
 
-			res, err := applyConfigChange(cmd, noReload, func(cfg *config.Config) error {
-				prof, exists := cfg.Policies[name]
-				if !exists {
-					return fmt.Errorf("policy %q not found", name)
-				}
-				prof.Default = defaultAction
-				cfg.Policies[name] = prof
-				return nil
-			})
+			res, err := newAdminService(cmd).UpsertPolicy(name, defaultAction, false, noReload)
 			if err != nil {
 				return err
 			}
@@ -258,22 +210,7 @@ func newPolicyRmCmd() *cobra.Command {
 		ValidArgsFunction: completePolicyNames,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
-			if name == "" {
-				return errors.New("policy name must not be empty")
-			}
-			res, err := applyConfigChange(cmd, noReload, func(cfg *config.Config) error {
-				if _, exists := cfg.Policies[name]; !exists {
-					return fmt.Errorf("policy %q not found", name)
-				}
-				if clients := policyClientsMap(cfg)[name]; len(clients) > 0 {
-					return fmt.Errorf(
-						"cannot remove policy %q: still bound to client(s): %s",
-						name, strings.Join(clients, ", "),
-					)
-				}
-				delete(cfg.Policies, name)
-				return nil
-			})
+			res, err := newAdminService(cmd).DeletePolicy(name, noReload)
 			if err != nil {
 				return err
 			}
@@ -342,28 +279,7 @@ func newPolicyRuleAddCmd() *cobra.Command {
 				MaxTier:  strings.ToUpper(strings.TrimSpace(maxTier)),
 			}
 
-			var insertedIdx int
-			res, err := applyConfigChange(cmd, noReload, func(cfg *config.Config) error {
-				prof, exists := cfg.Policies[name]
-				if !exists {
-					return fmt.Errorf("policy %q not found", name)
-				}
-				if atIdx == -1 {
-					insertedIdx = len(prof.Rules)
-					prof.Rules = append(prof.Rules, rule)
-				} else {
-					if atIdx < 0 || atIdx > len(prof.Rules) {
-						return fmt.Errorf(
-							"--at index %d out of range [0..%d]",
-							atIdx, len(prof.Rules),
-						)
-					}
-					insertedIdx = atIdx
-					prof.Rules = slices.Insert(prof.Rules, atIdx, rule)
-				}
-				cfg.Policies[name] = prof
-				return nil
-			})
+			insertedIdx, res, err := newAdminService(cmd).AddRule(name, rule, atIdx, noReload)
 			if err != nil {
 				return err
 			}
@@ -424,21 +340,7 @@ func newPolicyRuleRmCmd() *cobra.Command {
 				return fmt.Errorf("invalid rule index %q: must be an integer", args[1])
 			}
 
-			res, err := applyConfigChange(cmd, noReload, func(cfg *config.Config) error {
-				prof, exists := cfg.Policies[name]
-				if !exists {
-					return fmt.Errorf("policy %q not found", name)
-				}
-				if idx < 0 || idx >= len(prof.Rules) {
-					return fmt.Errorf(
-						"rule index %d out of range for policy %q (len=%d)",
-						idx, name, len(prof.Rules),
-					)
-				}
-				prof.Rules = slices.Delete(prof.Rules, idx, idx+1)
-				cfg.Policies[name] = prof
-				return nil
-			})
+			res, err := newAdminService(cmd).DeleteRule(name, idx, noReload)
 			if err != nil {
 				return err
 			}
@@ -467,7 +369,7 @@ func newPolicyRuleRmCmd() *cobra.Command {
 
 // newPolicyCheckCmd builds `outpost policy check <client-id> <upstream>
 // <tool>`, dry-running offline rule evaluation via
-// [interceptor.EvaluatePolicy].
+// [admin.Service.CheckPolicy].
 func newPolicyCheckCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "check <client-id> <upstream> <tool>",
@@ -486,32 +388,23 @@ func newPolicyCheckCmd() *cobra.Command {
 			}
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			clientID := strings.TrimSpace(args[0])
 			upstream := strings.TrimSpace(args[1])
-			tool := strings.TrimSpace(args[2])
-			if clientID == "" || upstream == "" || tool == "" {
-				return errors.New("client-id, upstream, and tool must not be empty")
-			}
-
-			cfg, err := config.Load(GlobalOpts.ConfigPath)
+			res, err := newAdminService(cmd).CheckPolicy(args[0], upstream, args[2])
 			if err != nil {
 				return err
 			}
-			if _, ok := cfg.Upstreams[upstream]; !ok {
+			if res.UnknownUpstream {
 				cmd.PrintErrf("warning: upstream %q is not defined in config\n", upstream)
 			}
-			res := interceptor.EvaluatePolicy(cfg, clientID, upstream, tool)
-			if res.Allowed {
-				if tier := findRuleMaxTier(cfg, res.Profile, res.Rule); tier != "" {
-					cmd.PrintErrf(
-						"warning: matched rule enforces max_tier=%s at runtime "+
-							"(depends on discovered tool schema)\n",
-						tier,
-					)
-				}
+			if res.MatchedRuleMaxTier != "" {
+				cmd.PrintErrf(
+					"warning: matched rule enforces max_tier=%s at runtime "+
+						"(depends on discovered tool schema)\n",
+					res.MatchedRuleMaxTier,
+				)
 			}
 			if GlobalOpts.JSON {
-				return printJSONTo(cmd.OutOrStdout(), res)
+				return printJSONTo(cmd.OutOrStdout(), res.PolicyCheckResponse)
 			}
 
 			verdict := "DENY"
@@ -534,19 +427,6 @@ func newPolicyCheckCmd() *cobra.Command {
 }
 
 // === Helpers =================================================================
-
-// policyClientsMap groups sorted client IDs by trimmed policy profile name.
-func policyClientsMap(cfg *config.Config) map[string][]string {
-	out := make(map[string][]string)
-	for _, cl := range cfg.Auth.Clients {
-		prof := strings.TrimSpace(cl.PolicyProfile)
-		out[prof] = append(out[prof], cl.ID)
-	}
-	for k := range out {
-		slices.Sort(out[k])
-	}
-	return out
-}
 
 // printPolicyLsText writes aligned summary rows for `outpost policy ls`.
 func printPolicyLsText(w io.Writer, list []policySummaryView) error {
@@ -614,23 +494,10 @@ func printPolicyShowText(
 	return tw.Flush()
 }
 
-// findRuleMaxTier extracts the configured MaxTier for a `rule[N] (...)`
-// match descriptor returned by [interceptor.EvaluatePolicy], or "" if none.
 func findRuleMaxTier(cfg *config.Config, profileName, ruleDesc string) string {
-	if cfg == nil || profileName == "" || !strings.HasPrefix(ruleDesc, "rule[") {
-		return ""
-	}
-	prof, ok := cfg.Policies[profileName]
-	if !ok {
-		return ""
-	}
-	endIdx := strings.IndexByte(ruleDesc, ']')
-	if endIdx <= len("rule[") {
-		return ""
-	}
-	idx, err := strconv.Atoi(ruleDesc[len("rule["):endIdx])
-	if err != nil || idx < 0 || idx >= len(prof.Rules) {
-		return ""
-	}
-	return strings.TrimSpace(prof.Rules[idx].MaxTier)
+	return admin.FindRuleMaxTier(cfg, profileName, ruleDesc)
+}
+
+func policyClientsMap(cfg *config.Config) map[string][]string {
+	return admin.PolicyClientsMap(cfg)
 }

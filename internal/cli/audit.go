@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 
 	"github.com/ADPer0705/outpost/internal/audit"
 	"github.com/ADPer0705/outpost/internal/config"
-	"github.com/ADPer0705/outpost/internal/control"
 	"github.com/spf13/cobra"
 )
 
@@ -27,8 +25,7 @@ const auditRingBufferCap = 100
 // audit log streaming via [control.Client.StreamAudit] over
 // [resolveSocketPath], cancelling cleanly on `SIGINT`/`SIGTERM`) and
 // `verify [--file] [--pub]` (offline Ed25519 signature and hash-chain
-// verification via [audit.LoadPublicKey] and [audit.VerifyChain]). Registered
-// in [NewRootCmd].
+// verification via [admin.Service.VerifyAuditChain]). Registered in [NewRootCmd].
 func newAuditCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "audit",
@@ -64,7 +61,7 @@ func newAuditTailCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(baseCtx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
-			sock, err := resolveSocketPath(cmd)
+			svc, err := newAdminServiceWithSocket(cmd, true)
 			if err != nil {
 				return err
 			}
@@ -76,7 +73,10 @@ func newAuditTailCmd() *cobra.Command {
 			}
 
 			out := cmd.OutOrStdout()
-			client := control.NewClient(sock)
+			client, err := svc.ControlClient()
+			if err != nil {
+				return err
+			}
 			defer client.Close()
 
 			err = client.StreamAudit(ctx, lines, follow, func(ev audit.Event) error {
@@ -100,7 +100,7 @@ func newAuditTailCmd() *cobra.Command {
 
 // newAuditVerifyCmd builds `outpost audit verify`, resolving log and public
 // key paths from explicit flags or `outpost.yaml` and verifying the Ed25519
-// hash chain via [audit.VerifyChain].
+// hash chain via [admin.Service.VerifyAuditChain].
 func newAuditVerifyCmd() *cobra.Command {
 	var (
 		logFile string
@@ -112,45 +112,49 @@ func newAuditVerifyCmd() *cobra.Command {
 		Short: "Cryptographically verify Ed25519 signatures and hash chain of audit.jsonl",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resolvedLog, resolvedPub, err := resolveAuditVerifyPaths(cmd, logFile, pubFile)
-			if err != nil {
-				return err
+			if cmd != nil && cmd.Flags().Changed("file") &&
+				config.ExpandPath(strings.TrimSpace(logFile)) == "" {
+				return errors.New("--file must not be empty")
+			}
+			if cmd != nil && cmd.Flags().Changed("pub") &&
+				config.ExpandPath(strings.TrimSpace(pubFile)) == "" {
+				return errors.New("--pub must not be empty")
 			}
 
-			pub, err := audit.LoadPublicKey(resolvedPub)
+			res, err := newAdminService(cmd).VerifyAuditChain(logFile, pubFile)
 			if err != nil {
 				return err
 			}
-			count, err := audit.VerifyChain(resolvedLog, pub)
-			if err != nil {
+			if !res.Valid {
+				vErr := errors.New(res.Error)
 				if GlobalOpts.JSON {
 					jErr := printJSONTo(cmd.OutOrStdout(), map[string]any{
 						"valid":           false,
-						"verified_events": count,
-						"file":            resolvedLog,
-						"error":           err.Error(),
+						"verified_events": res.VerifiedEvents,
+						"file":            res.File,
+						"error":           res.Error,
 					})
 					if jErr != nil {
-						return fmt.Errorf("%w (write json: %w)", err, jErr)
+						return fmt.Errorf("%w (write json: %w)", vErr, jErr)
 					}
-					return &ExitError{Code: 1, Err: err}
+					return &ExitError{Code: 1, Err: vErr}
 				}
-				return err
+				return vErr
 			}
 
 			if GlobalOpts.JSON {
 				return printJSONTo(cmd.OutOrStdout(), map[string]any{
 					"valid":           true,
-					"empty":           count == 0,
-					"verified_events": count,
-					"file":            resolvedLog,
+					"empty":           res.Empty,
+					"verified_events": res.VerifiedEvents,
+					"file":            res.File,
 				})
 			}
-			if count == 0 {
-				cmd.Printf("Warning: audit log %s is empty (0 events verified)\n", resolvedLog)
+			if res.VerifiedEvents == 0 {
+				cmd.Printf("Warning: audit log %s is empty (0 events verified)\n", res.File)
 				return nil
 			}
-			cmd.Printf("Audit chain verified OK (%d events in %s)\n", count, resolvedLog)
+			cmd.Printf("Audit chain verified OK (%d events in %s)\n", res.VerifiedEvents, res.File)
 			return nil
 		},
 	}
@@ -172,52 +176,19 @@ func newAuditVerifyCmd() *cobra.Command {
 
 // === Helpers =================================================================
 
-// resolveAuditVerifyPaths determines the audit log and Ed25519 public key
-// paths from explicit `--file`/`--pub` flags or [GlobalOpts].ConfigPath.
 func resolveAuditVerifyPaths(
 	cmd *cobra.Command,
 	logFile, pubFile string,
 ) (string, string, error) {
-	resolvedLog := config.ExpandPath(strings.TrimSpace(logFile))
-	resolvedPub := config.ExpandPath(strings.TrimSpace(pubFile))
-
-	if cmd != nil && cmd.Flags().Changed("file") && resolvedLog == "" {
+	if cmd != nil && cmd.Flags().Changed("file") &&
+		config.ExpandPath(strings.TrimSpace(logFile)) == "" {
 		return "", "", errors.New("--file must not be empty")
 	}
-	if cmd != nil && cmd.Flags().Changed("pub") && resolvedPub == "" {
+	if cmd != nil && cmd.Flags().Changed("pub") &&
+		config.ExpandPath(strings.TrimSpace(pubFile)) == "" {
 		return "", "", errors.New("--pub must not be empty")
 	}
-
-	if resolvedLog == "" || resolvedPub == "" {
-		cfg, err := config.Load(GlobalOpts.ConfigPath)
-		if err != nil {
-			return "", "", err
-		}
-		if resolvedLog == "" {
-			resolvedLog = config.ExpandPath(strings.TrimSpace(cfg.Observability.AuditLog))
-		}
-		if resolvedPub == "" {
-			pubCfg := strings.TrimSpace(cfg.Security.AuditSign.PublicKeyPath)
-			resolvedPub = config.ExpandPath(pubCfg)
-			masterKey := config.ExpandPath(strings.TrimSpace(cfg.Secrets.MasterKeyPath))
-			if resolvedPub == "" && masterKey != "" {
-				resolvedPub = filepath.Join(filepath.Dir(masterKey), "audit.pub")
-			}
-		}
-	}
-
-	if resolvedLog == "" {
-		return "", "", errors.New(
-			"audit log path not configured (pass --file or set observability.audit_log)",
-		)
-	}
-	if resolvedPub == "" {
-		return "", "", errors.New(
-			"audit public key path not configured " +
-				"(pass --pub or set security.audit_sign.public_key_path)",
-		)
-	}
-	return resolvedLog, resolvedPub, nil
+	return newAdminService(cmd).ResolveAuditVerifyPaths(logFile, pubFile)
 }
 
 // formatAuditEventLine formats a single [audit.Event] for human-readable
