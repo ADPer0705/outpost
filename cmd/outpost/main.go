@@ -19,15 +19,13 @@ func main() {
 }
 
 // run executes the root Cobra command from [cli.NewRootCmd] with args, ver,
-// stdout, and stderr. It returns 0 on success, exitErr.Code when the error
-// wraps [cli.ExitError], or 1 otherwise.
+// stdout, and stderr. It returns 0 on success, exitErr.Code without extra
+// formatting when the error wraps [cli.ExitError], or 1 otherwise.
 //
-// When [cli.GlobalOpts].JSON is set, errors are encoded to stdout as a JSON
-// object with an error field (unless the command returned a silent
-// [cli.ExitError] after writing its own structured JSON); otherwise errors are
-// formatted to stderr with an "error: " prefix. This keeps human terminal
-// pipelines readable while giving --json callers machine-parseable errors on
-// stdout.
+// When [cli.GlobalOpts].JSON is set, plain errors are encoded to stdout as a
+// JSON object with an error field; otherwise plain errors are formatted to
+// stderr with an "error: " prefix. This keeps human terminal pipelines readable
+// while giving --json callers machine-parseable errors on stdout.
 //
 // # Concurrency and Preconditions
 //
@@ -40,12 +38,8 @@ func run(args []string, ver string, stdout, stderr io.Writer) int {
 	cmd.SetOut(stdout)
 	cmd.SetErr(stderr)
 	if err := cmd.Execute(); err != nil {
-		code := 1
 		if exitErr, ok := errors.AsType[*cli.ExitError](err); ok {
-			code = exitErr.Code
-			if exitErr.Silent {
-				return code
-			}
+			return exitErr.Code
 		}
 		if cli.GlobalOpts.JSON {
 			enc := json.NewEncoder(stdout)
@@ -55,7 +49,7 @@ func run(args []string, ver string, stdout, stderr io.Writer) int {
 		} else {
 			_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		}
-		return code
+		return 1
 	}
 	return 0
 }
