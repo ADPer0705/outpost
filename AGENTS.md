@@ -17,5 +17,5 @@ Use the repository's documented maintenance process to refresh generated pages a
 
 ## Frontend & Wiki Design Contract
 
-All wiki UI, stylesheets, and frontend components in `site/` follow [DESIGN.md](DESIGN.md) (strict three-tone modern documentation system: two base colors + one accent color in both light and dark modes, `Inter` / `JetBrains Mono`).
+All wiki UI, stylesheets, and frontend components in `site/` follow [site/src/styles/tokens.css](site/src/styles/tokens.css) (strict three-tone modern documentation system: two base shades + one accent color in both light and dark modes, `Inter` / `JetBrains Mono`).
 
