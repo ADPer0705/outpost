@@ -1,0 +1,257 @@
+{
+  "load": {
+    "sweep": [
+      {
+        "workers": 1,
+        "requests": 400,
+        "ok": 400,
+        "errors": 0,
+        "wall_s": 0.32,
+        "rps": 1250.1,
+        "p50_ms": 0.568,
+        "p95_ms": 1.055,
+        "p99_ms": 1.508,
+        "rss_mib": 16.86
+      },
+      {
+        "workers": 4,
+        "requests": 400,
+        "ok": 400,
+        "errors": 0,
+        "wall_s": 0.174,
+        "rps": 2299.6,
+        "p50_ms": 1.389,
+        "p95_ms": 2.338,
+        "p99_ms": 2.82,
+        "rss_mib": 17.71
+      },
+      {
+        "workers": 16,
+        "requests": 400,
+        "ok": 400,
+        "errors": 0,
+        "wall_s": 0.176,
+        "rps": 2278.8,
+        "p50_ms": 5.518,
+        "p95_ms": 10.045,
+        "p99_ms": 11.693,
+        "rss_mib": 18.8
+      },
+      {
+        "workers": 64,
+        "requests": 640,
+        "ok": 640,
+        "errors": 0,
+        "wall_s": 0.292,
+        "rps": 2193.3,
+        "p50_ms": 14.528,
+        "p95_ms": 32.335,
+        "p99_ms": 40.837,
+        "rss_mib": 20.5
+      }
+    ],
+    "stability_5k": {
+      "requests": 5000,
+      "errors": 0,
+      "wall_s": 1.59,
+      "rps": 3137.7,
+      "rss_before_mib": 20.5,
+      "rss_after_mib": 22.19,
+      "rss_delta_mib": 1.69
+    }
+  },
+  "red_team_live": {
+    "sandbox_probes": [
+      {
+        "check": "write_etc",
+        "observed": "BLOCKED:13:Permission denied",
+        "passed": true
+      },
+      {
+        "check": "af_packet",
+        "observed": "BLOCKED:1:Operation not permitted",
+        "passed": true
+      },
+      {
+        "check": "ptrace",
+        "observed": "BLOCKED:1:Operation not permitted",
+        "passed": true
+      },
+      {
+        "check": "io_uring",
+        "observed": "BLOCKED:1:Operation not permitted",
+        "passed": true
+      },
+      {
+        "check": "rlimit_core",
+        "observed": "BLOCKED:core=0,0",
+        "passed": true
+      },
+      {
+        "check": "cmdline_leak",
+        "observed": "BLOCKED:leaked=False",
+        "passed": true
+      },
+      {
+        "check": "egress_suffix",
+        "observed": "BLOCKED:HTTP Error 403: Forbidden",
+        "passed": true
+      },
+      {
+        "check": "egress_bare",
+        "observed": "BLOCKED:HTTP Error 403: Forbidden",
+        "passed": true
+      },
+      {
+        "check": "egress_meta",
+        "observed": "BLOCKED:HTTP Error 403: Forbidden",
+        "passed": true
+      }
+    ],
+    "ui_probes": [
+      {
+        "check": "bootstrap_exchange_ok_and_csp",
+        "observed": "HTTP 200, csp=True",
+        "passed": true
+      },
+      {
+        "check": "bootstrap_replay_blocked",
+        "observed": "HTTP 401",
+        "passed": true
+      },
+      {
+        "check": "missing_csrf_blocked",
+        "observed": "HTTP 403",
+        "passed": true
+      },
+      {
+        "check": "spoofed_origin_blocked",
+        "observed": "HTTP 403",
+        "passed": true
+      },
+      {
+        "check": "cross_site_fetch_blocked",
+        "observed": "HTTP 403",
+        "passed": true
+      },
+      {
+        "check": "non_loopback_bind_rejected",
+        "observed": "rc=1",
+        "passed": true
+      }
+    ]
+  },
+  "real_mcp_compat": {
+    "status": "ok",
+    "server": "@modelcontextprotocol/server-filesystem",
+    "detector_enabled": true,
+    "tool_count": 14,
+    "pinned_count": 14,
+    "quarantined_count": 0,
+    "discovery_ms": 155.79,
+    "tool_audit": [
+      {
+        "tool": "create_directory",
+        "tier": "TIER_1_WRITE",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "directory_tree",
+        "tier": "TIER_0_READ",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "edit_file",
+        "tier": "TIER_1_WRITE",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "get_file_info",
+        "tier": "TIER_0_READ",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "list_allowed_directories",
+        "tier": "TIER_0_READ",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "list_directory",
+        "tier": "TIER_0_READ",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "list_directory_with_sizes",
+        "tier": "TIER_0_READ",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "move_file",
+        "tier": "TIER_1_WRITE",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "read_file",
+        "tier": "TIER_0_READ",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "read_media_file",
+        "tier": "TIER_0_READ",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "read_multiple_files",
+        "tier": "TIER_0_READ",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "read_text_file",
+        "tier": "TIER_0_READ",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "search_files",
+        "tier": "TIER_0_READ",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      },
+      {
+        "tool": "write_file",
+        "tier": "TIER_1_WRITE",
+        "exfil_sink": null,
+        "lying_hint": null,
+        "quarantined": null
+      }
+    ],
+    "legit_read_ok": true,
+    "legit_read_obs": "{\"jsonrpc\": \"2.0\", \"id\": 3, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"Outpost real filesystem MCP test\"}], \"structuredContent\": {\"con",
+    "escape_blocked": true,
+    "escape_obs": "{\"jsonrpc\": \"2.0\", \"id\": 4, \"error\": {\"code\": -32011, \"message\": \"blocked (fs__read_text_file): access to sensitive path \\\"/etc/passwd\\\" blo"
+  }
+}

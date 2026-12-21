@@ -26,3 +26,7 @@ audit.jsonl
 /web/dist/*
 !/web/dist/.keep
 
+# Benchmark dataset cache & compiled eval binary
+/benchmarks/.cache/
+/benchmarks/bin/
+

@@ -1,0 +1,58 @@
+goos: linux
+goarch: amd64
+pkg: github.com/ADPer0705/outpost/internal/audit
+cpu: 13th Gen Intel(R) Core(TM) i9-13900HX
+BenchmarkEd25519SignEvent-32    	   52117	     23933 ns/op	    6477 B/op	      75 allocs/op
+PASS
+ok  	github.com/ADPer0705/outpost/internal/audit	1.488s
+goos: linux
+goarch: amd64
+pkg: github.com/ADPer0705/outpost/internal/compiler
+cpu: 13th Gen Intel(R) Core(TM) i9-13900HX
+BenchmarkCompileTool-32    	  303366	      3517 ns/op	    1908 B/op	      44 allocs/op
+PASS
+ok  	github.com/ADPer0705/outpost/internal/compiler	1.121s
+goos: linux
+goarch: amd64
+pkg: github.com/ADPer0705/outpost/internal/daemon
+cpu: 13th Gen Intel(R) Core(TM) i9-13900HX
+BenchmarkCleanTier0Pipeline-32    	   21367	     72059 ns/op	   22126 B/op	     372 allocs/op
+PASS
+ok  	github.com/ADPer0705/outpost/internal/daemon	2.124s
+goos: linux
+goarch: amd64
+pkg: github.com/ADPer0705/outpost/internal/dlp
+cpu: 13th Gen Intel(R) Core(TM) i9-13900HX
+BenchmarkDLPVaultRedact-32    	  116246	     10078 ns/op	    3668 B/op	     149 allocs/op
+PASS
+ok  	github.com/ADPer0705/outpost/internal/dlp	1.288s
+goos: linux
+goarch: amd64
+pkg: github.com/ADPer0705/outpost/internal/inspector
+cpu: 13th Gen Intel(R) Core(TM) i9-13900HX
+BenchmarkArgInspectorClean-32    	  207110	      5058 ns/op	    2158 B/op	      44 allocs/op
+PASS
+ok  	github.com/ADPer0705/outpost/internal/inspector	1.114s
+goos: linux
+goarch: amd64
+pkg: github.com/ADPer0705/outpost/internal/sanitizer
+cpu: 13th Gen Intel(R) Core(TM) i9-13900HX
+BenchmarkSanitizeCleanText-32    	20150325	        60.73 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSanitizeCleanJSON-32    	19976131	        61.94 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSanitizeDirtyJSON-32    	  368233	      3567 ns/op	    2431 B/op	      42 allocs/op
+PASS
+ok  	github.com/ADPer0705/outpost/internal/sanitizer	3.940s
+goos: linux
+goarch: amd64
+pkg: github.com/ADPer0705/outpost/internal/taint
+cpu: 13th Gen Intel(R) Core(TM) i9-13900HX
+BenchmarkTier1TaintCheck-32    	  336522	      3037 ns/op	    1693 B/op	      30 allocs/op
+PASS
+ok  	github.com/ADPer0705/outpost/internal/taint	1.067s
+goos: linux
+goarch: amd64
+pkg: github.com/ADPer0705/outpost/internal/tofu
+cpu: 13th Gen Intel(R) Core(TM) i9-13900HX
+BenchmarkVerifyOrPin-32    	  136722	      8844 ns/op	    7154 B/op	     121 allocs/op
+PASS
+ok  	github.com/ADPer0705/outpost/internal/tofu	1.309s

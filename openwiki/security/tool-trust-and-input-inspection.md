@@ -32,7 +32,7 @@ An upstream's tool definitions are attack surface: hidden instructions in descri
 
 Nothing reaches compilation, pinning, or the LLM unsanitised. The sanitizer strips in one linear pass: Unicode Tags (`U+E0000–E007F`), variation selectors, bidi controls, zero-width/format chars, C0/C1/DEL controls, ANSI escape sequences (CSI/OSC/DCS/PM/APC/SOS/Fe/bare ESC), and invalid UTF-8. Clean ASCII fast-paths are allocation-free; JSON sanitization preserves pre-existing clean keys and refuses dirty-key collisions (a spoofed `"role\u200b"` cannot overwrite `"role"`), and fails *open* (returns input unchanged) only on malformed/multi-value JSON. On responses it records `sanitized_count`/`sanitized_kinds` labels that feed session risk.
 
-Discovery applies the same pass to names (CR/LF/TAB stripped), descriptions, schemas, and annotations; empty or colliding names are quarantined and colliding pins revoked.
+Discovery applies the same pass to names (CR/LF/TAB stripped), descriptions, schemas, and annotations; empty or colliding names are quarantined and colliding pins revoked. When the detector service is healthy, `internal/daemon` also wires `discovery.Guard.SetInjectionScorer` (default threshold `0.70`) to quarantine tool descriptions exhibiting embedded prompt-injection payloads before LLM ingestion.
 
 ## Adversarial compilation (`internal/compiler`)
 
@@ -55,6 +55,6 @@ Lifecycle: first sight pins `trusted` (or `quarantined` with `pin_new_as_quarant
 `ArgInspector` runs after policy, consuming the compiled tier and per-upstream sandbox posture read live from config:
 
 - **Recursive unwrapping** — deterministic traversal to depth 16 / 1024 leaves; per string leaf up to 2 BFS decode passes over fullwidth folding, URL, HTML entities, Base64 (all encodings), hex, and nested JSON. Decoded candidates (≤64 KiB) must be valid UTF-8 and ≥85 % printable. The same unwrapper feeds taint and DLP, so all stages judge the same variants.
-- **Checks per variant, in order:** NUL bytes (always block); path safety (`file://`, `..` segments checked pre-clean, sensitive fragments incl. `~/.ssh`, `/etc/shadow`, vault/key filenames, symlink-resolved sandbox bind escapes); URL/SSRF safety (bad schemes, missing hosts, cloud-metadata and private/CGNAT/link-local targets); read-only SQL enforcement on `TIER_0_READ` SQL tools (writes/DDL blocked); shell metacharacter rules by tier/posture.
+- **Checks per variant, in order:** NUL bytes (always block); path safety (`file://`, `..` segments checked pre-clean, sensitive fragments incl. `~/.ssh`, `/etc/shadow`, vault/key filenames, symlink-resolved sandbox bind escapes); URL/SSRF safety (bad schemes, missing hosts, cloud-metadata and private/CGNAT/link-local targets); read-only SQL enforcement on `TIER_0_READ` SQL tools (writes/DDL blocked after stripping comments and single-/dollar-quoted string literals); shell metacharacter rules by tier/posture.
 
 Any hit denies with `-32011` before upstream contact. The design assumption is adversarial encoding: if a value *can* decode to something dangerous within the bounds, it is treated as dangerous.

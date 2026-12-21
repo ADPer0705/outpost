@@ -23,7 +23,9 @@ taint embeddings.
 - **Discovery sanitization, adversarial tiering & TOFU pinning:** Strips invisible Unicode
   Tags (`U+E0000–U+E007F`), bidi controls, zero-width chars, variation selectors, and ANSI
   escapes before LLM ingestion; compiles each tool's verified `BlastRadius` (`TIER_0_READ`
-  to `TIER_3_DESTRUCTIVE`) and `ExfilSink` flag regardless of lying server annotations; and
+  to `TIER_3_DESTRUCTIVE`) and `ExfilSink` flag regardless of lying server annotations;
+  optionally scores tool descriptions for prompt-injection payloads during discovery
+  (quarantining hits at `>= 0.70` when the detector model is healthy); and
   quarantines mutated definitions with HMAC-SHA256 / RFC 8785 JCS TOFU pins (`-32010`).
 - **Pre-execution request inspection & rate/loop limits:** Per-(client, tool) token buckets,
   canonical-argument loop breakers, retry idempotency caching (`-32014`), deny-by-default
@@ -231,6 +233,23 @@ Global flags: `--config/-c`, `--socket/-s`, `--json`.
 - **Encrypted at rest, clean in `/proc`:** Credentials live in an AES-256-GCM JSON vault keyed by a `0600` master key. Child environment variables pass via `exec.Cmd.Env` rather than `bwrap --setenv` CLI args, preventing `/proc/<pid>/cmdline` leakage.
 - **No silent rug-pulls or covert exfiltration:** Discovered tool definitions are canonicalized (RFC 8785) and HMAC-pinned; `ExfilSink` covers remote HTTP and network-enabled read sinks (such as search/fetch) as well as writes; DLP scrubs outbound responses and audit reasons.
 - **Verifiable logs:** Audit entries chain via SHA-256 (`prev_hash` -> `hash`) and carry Ed25519 signatures verifiable offline with `audit.pub`.
+
+## Benchmarks & Evaluation
+
+Full methodology, before/after hardening deltas, failure analysis, and reproducible scripts live in
+[docs/EVALUATION.md](docs/EVALUATION.md), [docs/LITERATURE_REVIEW.md](docs/LITERATURE_REVIEW.md),
+and [`benchmarks/`](benchmarks/). Highlights on Linux (i9-13900HX, `bwrap` + `seccomp-bpf` + Landlock ABI v11):
+
+| Dimension | Measured result |
+| --- | --- |
+| Full 7-stage pipeline (`go test -bench`) | **72.06 µs/op** (`SanitizeCleanText`: `60.73 ns/op`, 0 allocs) |
+| Live concurrency & 5k soak (sandboxed `stdio`) | **2,300 req/s** @4w (`1.39 ms` p50) · **3,138 req/s** soak · **+1.69 MiB** RSS · 0 errors |
+| Live kernel sandbox & Web UI probes | **9 / 9** sandbox · **6 / 6** Web UI hardening checks passed |
+| Real `@modelcontextprotocol/server-filesystem` | **14 / 14** tools visible (`detector=on`), **0** quarantined, **0** false `LyingHint`s |
+| Deterministic red-team & benign FPR | ArgInspector **39/40** (0 FP) · DLP **16/17** (0 FP) · Taint **7/8** (0 FP) |
+| Model2Vec detector (`deepset`, `NotInject`, `MCPTox`, `InjecAgent`) | `deepset` AUROC **0.7882** (`0.3%` FPR / **98.1%** precision @0.70) · `NotInject` **15.0%** FPR @0.50 · `MCPTox` **70.9%** @0.25 / **37.3%** @0.70 |
+
+*(Known trade-offs: the default `potion-base-8M` detector is English-only and tuned conservatively for low false positives, trading lower single-turn recall on `InjecAgent` (`45.6%` @0.25); see [docs/EVALUATION.md](docs/EVALUATION.md) for the full `v2.2.0` baseline vs. hardened table.)*
 
 ## Operations
 
