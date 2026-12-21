@@ -22,7 +22,7 @@ generated: { by: "opencode", at: "2026-12-19T09:21:32.749Z" }
 
 # Development
 
-Outpost is a single Go module (`github.com/ADPer0705/outpost`, Go 1.26+) producing one `CGO_ENABLED=0` binary, plus a React/Vite web UI embedded into that binary. Linux is required at runtime (Bubblewrap, Landlock, seccomp, Unix sockets).
+Outpost is a single Go module (`github.com/ADPer0705/outpost`, Go 1.26+) producing one `CGO_ENABLED=0` binary, plus a React/Vite web UI (Node.js 22+) embedded into that binary. Linux is required at runtime (Bubblewrap, Landlock, seccomp, Unix sockets).
 
 ## Build and test
 
@@ -53,7 +53,7 @@ Version metadata is injected at link time (`-X â€¦/internal/version.Version/-X â
 ## Releases
 
 ```bash
-make release-tarball   # dist/outpost-v2.1.0-linux-amd64.tar.gz + SHA256SUMS (binary, unit, README, LICENSE)
+make release-tarball   # dist/outpost-v2.2.0-linux-amd64.tar.gz + SHA256SUMS (binary, unit, README, LICENSE)
 make service-install   # systemd user unit to ~/.config/systemd/user
 ```
 

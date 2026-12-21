@@ -28,11 +28,11 @@ Base: the loopback UI listener (`outpost ui` or `serve --ui`). All routes are JS
 
 | Route | Behavior |
 |---|---|
-| `POST /api/auth/exchange` | `{token}` from the `/#bootstrap=<64-hex>` URL fragment → single-use bootstrap exchange; sets `HttpOnly; SameSite=Strict` `outpost_ui_session` cookie and returns `{csrf_token, expires…}`. Replays and expired tokens fail. |
+| `POST /api/auth/exchange` | `{token}` from the `/#bootstrap=<64-hex>` URL fragment → single-use bootstrap exchange; sets `HttpOnly; SameSite=Strict` `outpost_ui_session` cookie and returns `{"authenticated": true, "csrf_token": "<token>"}`. Replays and expired tokens fail. |
 | `GET /api/auth/session` | Current session + CSRF token. |
 | `POST /api/auth/logout` | Revoke session (CSRF required). |
 
-Mutations require header `X-Outpost-CSRF: <token from exchange/session>`. Bootstrap tokens: 32 CSPRNG bytes, 5-min TTL, single-use, max 64 outstanding. Sessions: 12 h sliding idle TTL.
+Mutations require header `X-Outpost-CSRF: <token from exchange/session>`. Bootstrap tokens: 32 CSPRNG bytes, 5-min TTL, single-use, max 64 outstanding. Sessions: 12 h sliding idle TTL. Creation endpoints (`POST /api/upstreams`, `POST /api/policies`, `POST /api/policies/{name}/rules`, `POST /api/clients`) return `201 Created`.
 
 ## Route groups
 

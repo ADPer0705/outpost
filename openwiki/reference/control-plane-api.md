@@ -36,14 +36,14 @@ Treat socket access as root-equivalent operator access: anyone who can write to 
 |---|---|
 | `GET /v1/status` | `DaemonStatus {version, pid, uptime_sec, listen_addr, socket_path, upstreams[]}` |
 | `GET /v1/upstreams` | `[]UpstreamStatus {name, transport, state, pid, tool_count, restart_count, last_error, last_healthy_at}` |
-| `POST /v1/upstreams/{name}/{action}` | `action ∈ start\|stop\|restart` → `{status:"ok", upstream, action}` |
+| `POST /v1/upstreams/{name}/{action}` | `action ∈ start\|stop\|restart` → `{status:"ok", upstream, action}`; `400` on invalid action or failure |
 | `POST /v1/reload` | `{status:"reloaded"}`; HTTP 500 on error (prior config keeps running) |
 | `GET /v1/audit/tail?lines=<n>&follow=<bool>` | `application/x-ndjson` stream of audit events; defaults `lines=20`, `follow=false`; 400 on invalid params |
-| `GET /v1/tofu` | `[]TOFUPin {upstream, tool, status, canonical_hash, pending_hash, tier, exfil_sink, lying_hint, quarantine_reason, first_seen, updated_at, compiler_reasons, declared_read_only, declared_destructive}` |
-| `POST /v1/tofu/{action}` | `action ∈ approve\|revoke\|reset` with JSON `{tool, upstream}`; `tool` required for approve/revoke, empty body allowed on reset → `{status:"ok", action}` |
+| `GET /v1/tofu` | `[]TOFUPin {upstream, tool, status, canonical_hash, pending_hash, tier, exfil_sink, lying_hint, quarantine_reason, first_seen, updated_at, compiler_reasons, declared_read_only, declared_destructive}`; sets `X-Outpost-TOFU-Tampered: true\|false` |
+| `POST /v1/tofu/{action}` | `action ∈ approve\|revoke\|reset` with JSON `{tool, upstream}`; `tool` required for approve/revoke, empty body allowed on reset → `{status:"ok", action}`; `400` on invalid action or failure |
 | `GET /v1/tools` | Compiled tool manifests (`[]compiler.ToolManifest`) |
 | `GET /v1/approvals` | `[]PendingApprovalView {id, trace_id, client_id, session_id, upstream, tool, redacted_args, tier, reason, requires_otp, created_at, expires_at}` |
-| `POST /v1/approvals/{id}/decide` | JSON `{approve, otp?, reason?}` → `{status:"decided", id, approve}` |
+| `POST /v1/approvals/{id}/decide` | JSON `{approve, otp?, reason?}` → `{status:"decided", id, approve}`; `400` on rejection/failure |
 | `GET /v1/sessions` | `[]SessionView {session_key, client_id, session_id, risk_score, state, untrusted_input_ingested, max_sensitivity_read, post_untrusted_sink_calls, last_activity}` |
 | `POST /v1/sessions/{id}/reset` | `{status:"reset", session_id}`; 400 blank id, 404 unknown, 503 unavailable |
 

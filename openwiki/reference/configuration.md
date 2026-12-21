@@ -64,7 +64,7 @@ Names must not contain `__`. `transport: "stdio"|"streamable_http"`; `command`/`
 | `dlp` | `enabled` (→true), `max_response_bytes` (524288), `entropy_threshold` (4.5) | 🔁 |
 | `taint` | `enabled` (→true), `semantic_suspend_threshold` (0.80), `semantic_block_threshold` (0.88), `post_untrusted_sink_call_budget` (5) | 🔁 |
 | `detector` | `enabled` (false in starter until `outpost model pull`), `model_dir`, `fail_mode: escalate\|closed\|open` (default escalate) | ⛔ |
-| `hitl` | `timeout` (`120s`), `notify_desktop`, `require_totp_for_destructive` | 🔁 (gate vault) |
+| `hitl` | `timeout` (`120s`), `notify_desktop`, `require_totp_for_destructive` (starter: `false`; `outpost.example.yaml`: `true`) | 🔁 (gate vault) |
 | `rate_limit` | `enabled` (→true), `requests_per_sec` (20), `burst` (40), `loop_threshold` (3), `loop_window` (`10s`), `idempotency_ttl` (`60s`) | 🔁 |
 | `audit_sign` | `enabled` (→true), `private_key_path`/`public_key_path` (default `audit.key`/`audit.pub` beside master key) | ⛔ |
 

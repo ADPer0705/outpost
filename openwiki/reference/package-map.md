@@ -57,6 +57,7 @@ generated: { by: "opencode", at: "2026-12-19T09:21:32.749Z" }
 | `ui` | Loopback Web UI server: bootstrap/session/CSRF auth, `/api/*`, SPA serving | `NewServer`, `SessionManager` |
 | `cli` | Cobra command tree, JSON contract, mutation orchestration | `NewRootCmd` |
 | `daemon` | Composition root: wiring, listeners, lifecycle, reload | `New`, `Daemon.Run`, `Reload` |
+| `web/` *(top-level)* | Embedded React 19 + TypeScript + Vite Web UI console (fallback stub when unbuilt) | `web.DistFS`, `web/embed.go` |
 
 ## Dependency rules of thumb
 

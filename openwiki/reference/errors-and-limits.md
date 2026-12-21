@@ -46,9 +46,9 @@ Defined in `internal/core/types.go`. Upstream-originated JSON-RPC errors that pa
 
 ## HTTP status matrix
 
-**MCP ingress:** `200` JSON-RPC result/error · `202` notification · `400` strict-parse/session problems · `401` bad/duplicate bearer (`WWW-Authenticate: Bearer realm="outpost"`) · `403` Host/Origin rejection · `404` session bound to another client · `405` on `GET /mcp` · `413` body over `max_body_bytes`.
+**MCP ingress:** `200` JSON-RPC result/error · `202` notification · `400` strict-parse/session problems · `401` bad/duplicate bearer (`WWW-Authenticate: Bearer realm="outpost"`) · `403` Host/Origin rejection or quarantined client `initialize` · `404` session bound to another client · `405` on `GET /mcp` · `413` body over `max_body_bytes` · `429` `initialize` rate limit or session-cap exhaustion (`-32014`) · `500` handler/dispatch error.
 
-**Control plane (/v1):** `200` ok · `400` invalid params (blank session id, bad `lines`/`follow`) · `404` unknown session · `413` JSON body over 64 KiB · `500` reload/controller failure · `503` sessions unavailable.
+**Control plane (/v1):** `200` ok · `400` invalid params or rejected upstream/TOFU/approval action · `404` unknown session · `413` JSON body over 64 KiB · `500` reload/controller failure · `503` sessions unavailable.
 
 **Web UI (/api):** auth/CSRF failures `401`/`403`, validation `400`/`422`, unavailable subsystems `503`, internal `500` — all as JSON `{"error": …}` via the shared writer. Unknown `/api/*` paths return the API 404 handler, never the SPA.
 
@@ -73,4 +73,4 @@ Defined in `internal/core/types.go`. Upstream-originated JSON-RPC errors that pa
 | Argument unwrapping | depth 16, 1024 leaves, 2 decode passes, 64 KiB variants | inspector |
 | Schema compile walk | depth 12 | compiler |
 | Supervisor backoff | 500 ms ×2ⁿ capped 10 s; 5 restarts/1m default | supervisor |
-| Frame size (HTTP transport) | 10 MiB | transport |
+| Frame size (stdio & HTTP transports) | 10 MiB | transport |

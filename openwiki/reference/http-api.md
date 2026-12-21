@@ -37,8 +37,8 @@ Checks run in a fixed order; the first failure wins:
 3. **Body limit** (`413`) — `server.max_body_bytes`, default 4 MiB. Oversize is rejected, never truncated.
 4. **Strict JSON-RPC** (`400`/`-32700`/`-32600`) — single frame, scalar `id`, no batch arrays, `jsonrpc: "2.0"`.
 5. **`Mcp-Method` consistency** (`400`) — if the header is sent, it must equal the body's method.
-6. **Session** — `initialize` mints a client-bound `Mcp-Session-Id` (30 min idle TTL, blocked while the client is quarantined); later requests must present their own session (`404` cross-client, `400` if `require_session_id`); duplicate headers rejected.
-7. **Propagation** — W3C `traceparent` and `X-Idempotency-Key` are forwarded into request metadata. Notifications (no `id`) return `202 Accepted`.
+6. **Session** — `initialize` mints a client-bound `Mcp-Session-Id` (`30 min` idle TTL, blocked with `403` while the client has a quarantined session, rate-limited at `2/s` burst `5` and capped at `1024` global / `64` per client with `429`/`-32014`); later requests must present their own session (`404` cross-client, `400` if `require_session_id`); duplicate headers rejected.
+7. **Propagation** — W3C `traceparent` and `X-Idempotency-Key` are forwarded into request metadata. Notifications (no `id`) return `202 Accepted`. Unhandled ingress/dispatcher errors return `500`.
 
 ## Methods
 
