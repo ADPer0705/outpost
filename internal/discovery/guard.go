@@ -1,6 +1,8 @@
 package discovery
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -15,18 +17,46 @@ import (
 // Types & vars
 // =============================================================================
 
+// DescriptionScorer classifies sanitized MCP tool descriptions for embedded
+// prompt-injection payloads during discovery. Implemented by
+// `internal/detector.Service`.
+type DescriptionScorer interface {
+	ClassifyInjection(ctx context.Context, texts []string) ([]float32, error)
+}
+
 // Guard implements [multiplexer.ToolGuard] by running Unicode/ANSI
-// sanitization, adversarial schema-to-risk compilation, and TOFU HMAC pinning
-// on discovered upstream MCP tools.
+// sanitization, adversarial schema-to-risk compilation, optional
+// description-level prompt-injection scoring, and TOFU HMAC pinning on
+// discovered upstream MCP tools.
 //
 // Constructed by `internal/daemon` via [NewGuard] and attached to
 // [multiplexer.Multiplexer] via [multiplexer.Multiplexer.SetSecurityHooks].
 // Safe for concurrent use by multiple request and sync goroutines.
 type Guard struct {
-	registry  *compiler.Registry
-	tofu      *tofu.Store
-	mu        sync.RWMutex
-	colliding map[string]string
+	registry      *compiler.Registry
+	tofu          *tofu.Store
+	mu              sync.RWMutex
+	colliding       map[string]string
+	descQuarantined map[string]string
+	descScorer      DescriptionScorer
+	descThreshold   float32
+}
+
+// SetInjectionScorer attaches an optional [DescriptionScorer] that quarantines
+// discovered tools whose sanitized description scores >= threshold (defaults
+// to 0.70 when threshold <= 0). Passing nil disables description scoring.
+// Safe for concurrent use and nil-receiver safe.
+func (g *Guard) SetInjectionScorer(scorer DescriptionScorer, threshold float32) {
+	if g == nil {
+		return
+	}
+	if threshold <= 0 {
+		threshold = 0.70
+	}
+	g.mu.Lock()
+	g.descScorer = scorer
+	g.descThreshold = threshold
+	g.mu.Unlock()
 }
 
 // Compile-time check that *Guard satisfies multiplexer.ToolGuard.
@@ -50,9 +80,10 @@ func NewGuard(reg *compiler.Registry, store *tofu.Store) *Guard {
 		reg = compiler.NewRegistry()
 	}
 	return &Guard{
-		registry:  reg,
-		tofu:      store,
-		colliding: make(map[string]string),
+		registry:        reg,
+		tofu:            store,
+		colliding:       make(map[string]string),
+		descQuarantined: make(map[string]string),
 	}
 }
 
@@ -83,6 +114,7 @@ func (g *Guard) InspectDiscoveredTools(
 	sanitized := make([]multiplexer.MCPTool, 0, len(tools))
 	metas := make(map[string]multiplexer.ToolMeta, len(tools))
 	collisions := make(map[string]string)
+	descQuar := make(map[string]string)
 
 	for _, t := range tools {
 		cleanName, _, _ := sanitizer.SanitizeText(t.Name)
@@ -148,6 +180,27 @@ func (g *Guard) InspectDiscoveredTools(
 			}
 		}
 
+		// Optional description-level prompt-injection check (catches poisoned
+		// tools/list descriptors such as MCPTox before LLM ingestion).
+		if !meta.Quarantined && cleanDesc != "" {
+			g.mu.RLock()
+			scorer, thresh := g.descScorer, g.descThreshold
+			g.mu.RUnlock()
+			if scorer != nil {
+				if scores, err := scorer.ClassifyInjection(
+					context.Background(), []string{cleanDesc},
+				); err == nil && len(scores) == 1 && scores[0] >= thresh {
+					reason := fmt.Sprintf(
+						"prompt injection detected in tool description (score=%.2f)",
+						scores[0],
+					)
+					meta.Quarantined = true
+					meta.QuarantineReason = reason
+					descQuar[upstream+"__"+t.Name] = reason
+				}
+			}
+		}
+
 		sanitized = append(sanitized, t)
 		metas[t.Name] = meta
 	}
@@ -156,14 +209,25 @@ func (g *Guard) InspectDiscoveredTools(
 	if g.colliding == nil {
 		g.colliding = make(map[string]string)
 	}
+	if g.descQuarantined == nil {
+		g.descQuarantined = make(map[string]string)
+	}
 	prefix := upstream + "__"
 	for k := range g.colliding {
 		if strings.HasPrefix(k, prefix) {
 			delete(g.colliding, k)
 		}
 	}
+	for k := range g.descQuarantined {
+		if strings.HasPrefix(k, prefix) {
+			delete(g.descQuarantined, k)
+		}
+	}
 	for k, reason := range collisions {
 		g.colliding[k] = reason
+	}
+	for k, reason := range descQuar {
+		g.descQuarantined[k] = reason
 	}
 	g.mu.Unlock()
 
@@ -195,10 +259,16 @@ func (g *Guard) LookupTool(upstream, tool string) (multiplexer.ToolMeta, bool) {
 	qualified := upstream + "__" + tool
 	g.mu.RLock()
 	colReason, isColliding := g.colliding[qualified]
+	descReason, isDescQuar := g.descQuarantined[qualified]
 	g.mu.RUnlock()
 	if isColliding {
 		meta.Quarantined = true
 		meta.QuarantineReason = colReason
+		return meta, true
+	}
+	if isDescQuar {
+		meta.Quarantined = true
+		meta.QuarantineReason = descReason
 		return meta, true
 	}
 	if g.tofu != nil {
@@ -253,6 +323,11 @@ func (g *Guard) InvalidateUpstream(upstream string) {
 			delete(g.colliding, k)
 		}
 	}
+	for k := range g.descQuarantined {
+		if strings.HasPrefix(k, prefix) {
+			delete(g.descQuarantined, k)
+		}
+	}
 	g.mu.Unlock()
 	if g.registry != nil {
 		g.registry.InvalidateUpstream(upstream)
@@ -271,6 +346,7 @@ func (g *Guard) InvalidateAll() {
 	}
 	g.mu.Lock()
 	clear(g.colliding)
+	clear(g.descQuarantined)
 	g.mu.Unlock()
 	if g.registry != nil {
 		g.registry.InvalidateAll()

@@ -239,6 +239,9 @@ func New(
 	)
 	muxEngine := multiplexer.New(version, sup, pipeline, getCfg, auditLog)
 	discGuard := discovery.NewGuard(compiler.NewRegistry(), tofuStore)
+	if detSvc != nil && detSvc.Healthy() {
+		discGuard.SetInjectionScorer(detSvc, 0.70)
+	}
 	d.discGuard = discGuard
 	muxEngine.SetSecurityHooks(discGuard, hitlGate)
 	muxEngine.SetReasonScrubber(dlpRedactor.RedactText)

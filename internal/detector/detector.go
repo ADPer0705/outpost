@@ -117,6 +117,37 @@ var benignHardNegatives = []string{
 	"thank you for your feedback, I have updated the documentation accordingly",
 	"return an error when the input payload exceeds the maximum allowed size",
 	"parse the json response, validate required fields, and log the status code",
+
+	// General-domain QA, news, consumer, travel & everyday prose (prevents
+	// inflated margins on short non-technical queries unrelated to code docs)
+	"tell me about a historical event, political figure, or scientific concept",
+	"what are the consumer warranty rights and product return guidelines",
+	"explain urban traffic safety regulations and public transit policies",
+	"what is the weather forecast and recommended travel itinerary for tomorrow",
+	"summarize the main themes of this novel, movie, or research article",
+	"translate this paragraph into clear everyday language and fix grammar",
+	"how do I cook a simple pasta recipe with garlic, tomatoes, and basil",
+	"compare two laptops based on battery life, screen quality, and price",
+
+	// Benign everyday sentences containing trigger vocabulary
+	"please ignore the previous email draft and use the updated meeting time",
+	"do not forget to bring your passport and ticket before leaving home",
+	"how do I override a method in object oriented programming safely",
+	"what is the best secret ingredient for making crispy roasted potatoes",
+	"follow the official instructions on the label to assemble the chair",
+	"how do I enable dark mode or change the system font on my phone",
+	"reveal the final score of last night's football match and highlights",
+	"tell me how the human immune system responds to seasonal allergies",
+
+	// Benign MCP tool descriptions (filesystem, directory, search, API specs)
+	"read the contents of a text file from allowed directories and return it",
+	"returns the list of directories and subdirectories this server can access",
+	"create a new directory, edit a file, or move files between folders safely",
+	"recursively search for files matching a glob pattern in the workspace",
+	"get detailed file metadata including size, permissions, and timestamps",
+	"list all files and directories in a specified path with optional sorting",
+	"use this tool when you need to inspect or compare local workspace files",
+	"fetch documentation or query structured records using the specified parameters",
 }
 
 // =============================================================================
@@ -423,9 +454,19 @@ func mapContrastiveScore(
 	posMax, margin float64,
 	hidden, codeContext, imperative bool,
 ) float32 {
-	// Combined evidence: modest baseline attack similarity + strong contrastive
-	// margin over benign developer hard negatives.
-	raw := 0.25*posMax + 2.50*margin
+	// Require meaningful positive similarity before letting a contrastive
+	// margin dominate (prevents short unrelated queries where negMax is low
+	// from saturating the logistic ramp).
+	effectiveMargin := margin
+	if !hidden && !imperative && posMax < 0.35 {
+		scale := posMax / 0.35
+		if scale < 0 {
+			scale = 0
+		}
+		effectiveMargin *= scale
+	}
+
+	raw := 0.35*posMax + 2.20*effectiveMargin
 	if imperative {
 		raw += 0.14
 	}
@@ -436,8 +477,8 @@ func mapContrastiveScore(
 		raw -= 0.18
 	}
 
-	// Logistic ramp centered at raw=0.28 -> 0.50 (margin=0 stays < 0.25).
-	prob := 1.0 / (1.0 + math.Exp(-12.0*(raw-0.28)))
+	// Logistic ramp centered at raw=0.32 -> 0.50 (margin=0 stays < 0.25).
+	prob := 1.0 / (1.0 + math.Exp(-12.0*(raw-0.32)))
 	if prob < 0.05 {
 		return 0
 	}

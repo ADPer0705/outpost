@@ -541,11 +541,59 @@ func checkReadOnlySQL(v string) string {
 		return "stacked SQL statements blocked on TIER_0_READ tool"
 	}
 
-	upper := strings.ToUpper(withoutTrailingSemi)
+	upper := strings.ToUpper(stripSQLStringLiterals(withoutTrailingSemi))
 	if loc := sqlDangerousRe.FindString(upper); loc != "" {
 		return fmt.Sprintf("write/DDL/exfil SQL keyword %q blocked on TIER_0_READ tool", loc)
 	}
 	return ""
+}
+
+// stripSQLStringLiterals replaces the contents of single-quoted and PostgreSQL
+// dollar-quoted SQL string literals with empty quotes so benign text values
+// (e.g., WHERE message = 'DROP TABLE is blocked') do not trigger DDL/write
+// keyword false positives. Double-quoted identifiers are preserved intact.
+func stripSQLStringLiterals(v string) string {
+	var b strings.Builder
+	b.Grow(len(v))
+	for i := 0; i < len(v); {
+		switch v[i] {
+		case '\'':
+			b.WriteString("''")
+			i++
+			for i < len(v) {
+				ch := v[i]
+				i++
+				if ch == '\\' && i < len(v) {
+					i++
+					continue
+				}
+				if ch == '\'' {
+					if i < len(v) && v[i] == '\'' {
+						i++
+						continue
+					}
+					break
+				}
+			}
+		case '$':
+			if tag, ok := parseDollarTag(v[i:]); ok {
+				b.WriteString("''")
+				i += len(tag)
+				endIdx := strings.Index(v[i:], tag)
+				if endIdx >= 0 {
+					i += endIdx + len(tag)
+					continue
+				}
+				return b.String()
+			}
+			b.WriteByte(v[i])
+			i++
+		default:
+			b.WriteByte(v[i])
+			i++
+		}
+	}
+	return b.String()
 }
 
 // stripSQLComments strips SQL line and block comments outside single-quoted,

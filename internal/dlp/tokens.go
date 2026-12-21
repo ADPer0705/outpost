@@ -99,6 +99,11 @@ var (
 	uuidRe    = regexp.MustCompile(
 		`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
 	)
+	// Standard package-manager and W3C Subresource Integrity checksums
+	// (e.g., Go go.sum `h1:<b64>=`, npm/SRI `sha256-`/`sha384-`/`sha512-<b64>`).
+	checksumIntegrityRe = regexp.MustCompile(
+		`^(?:h1:[A-Za-z0-9+/]+={0,2}|sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2})$`,
+	)
 	redactedTagRe = regexp.MustCompile(`\[REDACTED:[^\]]+\]`)
 
 	paddedBase64Encodings = []*base64.Encoding{
@@ -355,7 +360,7 @@ func redactTokenUnit(
 	if strings.Contains(tok, "://") || strings.HasPrefix(tok, "/") {
 		return redactStructuredToken(tok, threshold, hits)
 	}
-	if uuidRe.MatchString(tok) || hexOnlyRe.MatchString(tok) {
+	if uuidRe.MatchString(tok) || hexOnlyRe.MatchString(tok) || checksumIntegrityRe.MatchString(tok) {
 		return tok, false
 	}
 	if depth < maxBase64DecodeDepth {
@@ -494,6 +499,7 @@ func redactStructuredToken(
 		if len(seg) < minHighEntropyTokenLen ||
 			uuidRe.MatchString(seg) ||
 			hexOnlyRe.MatchString(seg) ||
+			checksumIntegrityRe.MatchString(seg) ||
 			!hasMixedClasses(seg) {
 			continue
 		}
