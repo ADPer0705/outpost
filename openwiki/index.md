@@ -1,12 +1,12 @@
 ---
 okf_version: "0.3"
 title: Outpost Documentation
-description: Architecture, guides, security deep dives, and API reference for Outpost — a zero-trust MCP security gateway and proxy (v2.2.0).
+description: Architecture, guides, security deep dives, and API reference for Outpost — a zero-trust MCP security gateway and proxy (v2.3.0).
 ---
 
 # Outpost Documentation
 
-**Outpost `v2.2.0`** is a zero-trust MCP security gateway and proxy written in pure Go (`CGO_ENABLED=0`). It exposes local and remote upstream MCP servers behind a single hardened Streamable HTTP endpoint (`POST /mcp`), enforces compiled tool risk tiers and TOFU pinning, isolates `stdio` servers in Linux sandboxes, brokers credentials without bearer passthrough, and records an Ed25519 hash-chained audit trail.
+**Outpost `v2.3.0`** is a zero-trust MCP security gateway and proxy written in pure Go (`CGO_ENABLED=0`). It exposes local and remote upstream MCP servers behind a single hardened Streamable HTTP endpoint (`POST /mcp`), enforces compiled tool risk tiers and TOFU pinning, isolates `stdio` servers in Linux sandboxes, brokers credentials without bearer passthrough, and records an Ed25519 hash-chained audit trail.
 
 > [!TIP]
 > New to Outpost? Go straight to the **[Quickstart](quickstart.md)** — you will go from install to a policy-checked, audited MCP tool call in a few minutes.

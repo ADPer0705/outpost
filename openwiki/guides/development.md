@@ -53,7 +53,7 @@ Version metadata is injected at link time (`-X â€¦/internal/version.Version/-X â
 ## Releases
 
 ```bash
-make release-tarball   # dist/outpost-v2.2.0-linux-amd64.tar.gz + SHA256SUMS (binary, unit, README, LICENSE)
+make release-tarball   # dist/outpost-v2.3.0-linux-amd64.tar.gz + SHA256SUMS (binary, unit, README, LICENSE)
 make service-install   # systemd user unit to ~/.config/systemd/user
 ```
 

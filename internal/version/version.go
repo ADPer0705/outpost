@@ -12,7 +12,7 @@ var (
 	//
 	// Override at build time with `make build VERSION=x.y.z` or
 	// `-ldflags "-X .../internal/version.Version=x.y.z"`.
-	Version = "2.2.0"
+	Version = "2.3.0"
 
 	// Commit is the short git commit hash the binary was built from (defaults
 	// to "unknown").

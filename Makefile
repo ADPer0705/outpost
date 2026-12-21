@@ -1,5 +1,5 @@
 MODULE  := github.com/ADPer0705/outpost
-VERSION ?= 2.2.0
+VERSION ?= 2.3.0
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 
 LDFLAGS := -X $(MODULE)/internal/version.Version=$(VERSION) \

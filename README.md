@@ -1,6 +1,6 @@
 # Outpost
 
-**Current version: `2.2.0`**
+**Current version: `2.3.0`**
 
 Outpost is a zero-trust MCP security gateway and proxy. It exposes tools from any number of
 local and remote upstream MCP servers behind one hardened Streamable HTTP endpoint, compiles
@@ -105,7 +105,7 @@ Individual developer targets:
 make build            # writes ./outpost with version metadata
 make test             # go test -race -v ./...
 make vet              # go vet ./...
-make release-tarball  # builds dist/outpost-v2.2.0-linux-amd64.tar.gz + dist/SHA256SUMS
+make release-tarball  # builds dist/outpost-v2.3.0-linux-amd64.tar.gz + dist/SHA256SUMS
 make service-install  # installs a systemd user unit
 ```
 

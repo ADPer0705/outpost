@@ -38,7 +38,7 @@ Outpost ships as **one binary** (`outpost`, pure Go, `CGO_ENABLED=0`) with the w
 curl -fsSL https://raw.githubusercontent.com/ADPer0705/outpost/main/deploy/install.sh | sh
 ```
 
-This downloads the latest GitHub release (pin one with `OUTPOST_VERSION=v2.2.0`), verifies its SHA-256 against `SHA256SUMS`, and installs to `~/.local/bin` (override with `INSTALL_DIR`). Add `--with-systemd` to also install the user service unit into `~/.config/systemd/user`.
+This downloads the latest GitHub release (pin one with `OUTPOST_VERSION=v2.3.0`), verifies its SHA-256 against `SHA256SUMS`, and installs to `~/.local/bin` (override with `INSTALL_DIR`). Add `--with-systemd` to also install the user service unit into `~/.config/systemd/user`.
 
 ## Build from source
 
@@ -63,7 +63,7 @@ The unit sets `UMask=0077`, `Restart=on-failure`, a 15 s stop timeout, and keeps
 
 ## Release artifacts
 
-`make release-tarball` produces `dist/outpost-v2.2.0-linux-amd64.tar.gz` plus `dist/SHA256SUMS`, containing the binary, the systemd unit, `README.md`, and `LICENSE`. The default listener is `127.0.0.1:30000`; the daemon binds before starting eager upstreams and logs a `listening` lifecycle event.
+`make release-tarball` produces `dist/outpost-v2.3.0-linux-amd64.tar.gz` plus `dist/SHA256SUMS`, containing the binary, the systemd unit, `README.md`, and `LICENSE`. The default listener is `127.0.0.1:30000`; the daemon binds before starting eager upstreams and logs a `listening` lifecycle event.
 
 ## Upgrade notes
 

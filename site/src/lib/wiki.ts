@@ -19,7 +19,7 @@ import {
 
 export const WIKI_ROOT = path.resolve(process.cwd(), "../openwiki");
 export const REPO_URL = "https://github.com/ADPer0705/outpost";
-export const OUTPOST_VERSION = "v2.2.0";
+export const OUTPOST_VERSION = "v2.3.0";
 
 export interface TocHeading {
   depth: 2 | 3;
