@@ -225,7 +225,7 @@ func New(
 
 	// Onion pipeline:
 	//   Request  (forward): rateLimit -> policy -> argInspector -> taint ->
-	//                       sessionFSM
+	//                       sessionFSM -> dlpRedactor -> sanitizer
 	//   Response (reverse): sanitizer -> dlpRedactor -> sessionFSM -> taint ->
 	//                       rateLimit
 	pipeline := interceptor.NewPipeline(

@@ -16,7 +16,7 @@ for arg in "$@"; do
 Usage: install.sh [--with-systemd]
 
 Environment variables:
-  OUTPOST_VERSION  Tag to install (e.g. v2.1.0). Defaults to latest GitHub release.
+  OUTPOST_VERSION  Tag to install (e.g. v2.2.0). Defaults to latest GitHub release.
   INSTALL_DIR      Destination directory for binaries (default: ~/.local/bin).
   UNIT_DIR         Destination directory for systemd user unit
                    (default: ~/.config/systemd/user).

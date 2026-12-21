@@ -32,7 +32,8 @@ const (
 )
 
 // SemanticEmbedder provides optional Tier-2 clause embeddings (implemented in
-// production by `internal/detector.Service` via the ONNX worker sidecar).
+// production by `internal/detector.Service` using the in-process pure-Go
+// Model2Vec engine).
 //
 // Attached to [Store] via [Store.SetEmbedder].
 type SemanticEmbedder interface {

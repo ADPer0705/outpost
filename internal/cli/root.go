@@ -41,7 +41,7 @@ var GlobalOpts Options
 
 // NewRootCmd constructs the root outpost Cobra command with persistent flags
 // (--config/-c, --socket/-s, --json), SilenceUsage, SilenceErrors, workflow
-// command groups, and all registered subcommands (16 visible commands plus the
+// command groups, and all registered subcommands (17 visible commands plus the
 // hidden __sandbox-exec shim). Called by cmd/outpost.
 func NewRootCmd(version string) *cobra.Command {
 	GlobalOpts = Options{}

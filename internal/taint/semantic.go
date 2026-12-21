@@ -14,7 +14,7 @@ import (
 // =============================================================================
 
 // maxClausesPerCall caps the number of clauses extracted and embedded per tool
-// call or response so large payloads cannot stall the sidecar embedder.
+// call or response so large payloads cannot stall the semantic embedder.
 const maxClausesPerCall = 64
 
 // =============================================================================
